@@ -22,7 +22,7 @@ if /i not "%~1"=="fast" (
 )
 
 if exist dist\ResearchManager rmdir /s /q dist\ResearchManager
-uv run pyinstaller packaging\ResearchManager.spec --noconfirm --distpath dist --workpath build\pyinstaller
+uv run pyinstaller packaging\ResearchManager.spec --noconfirm --clean --distpath dist --workpath build\pyinstaller
 if errorlevel 1 (echo ERROR: PyInstaller failed. & exit /b 1)
 
 uv run python packaging\build_check.py dist\ResearchManager
