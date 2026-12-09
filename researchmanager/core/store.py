@@ -10,6 +10,7 @@ Every mutation goes through ``insert`` / ``update`` / ``set_archived`` so that i
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from collections.abc import Iterable, Mapping
 
@@ -165,14 +166,25 @@ def clean_text(value: object, *, required: bool = False, field: str = "name", ma
     return text
 
 
+_ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
 def check_date(value: object, *, field: str) -> str | None:
-    """ISO ``YYYY-MM-DD`` or None; anything else raises ValidationError('bad_date')."""
+    """ISO ``YYYY-MM-DD`` or None; anything else raises ValidationError('bad_date').
+
+    The shape is checked with a strict regex first: ``date.fromisoformat`` (Python 3.11+) also accepts ISO *week*
+    dates ('2026-W01-1', ten characters like a calendar date) and compact forms, none of which the database CHECK
+    (``date(x) IS x``) would store.
+    """
     if value in (None, ""):
         return None
     from datetime import date
 
+    text = str(value)
+    if not _ISO_DATE.fullmatch(text):
+        return _bad(field)
     try:
-        return date.fromisoformat(str(value)).isoformat() if len(str(value)) == 10 else _bad(field)
+        return date.fromisoformat(text).isoformat()
     except ValueError:
         return _bad(field)
 

@@ -376,21 +376,26 @@ def _migrate_with_backup(
     from_version = info.schema_version
     backup_path = pre_migration_backup_path(path, from_version)
     copy_workspace(path, backup_path, kind=CopyKind.PRE_MIGRATION, actor=actor, progress=progress)
-    try:
-        applied = migrate(conn)
-        with tx(conn):
-            from researchmanager.core.seed import apply_defaults
 
-            apply_defaults(conn)  # idempotent: gives pre-existing workspaces the default configuration once
-            audit(
-                conn,
-                actor=actor,
-                entity_kind="workspace",
-                entity_id=None,
-                operation="workspace_migrated",
-                changes={"schema_version": (from_version, applied[-1] if applied else from_version)},
-                reason=backup_path.name,
-            )
+    def seed_and_record(c: sqlite3.Connection, applied: list[int]) -> None:
+        """Runs inside migrate()'s own transaction: the default configuration and the audit row are committed
+        together with the schema change or not at all (a failing seed rolls the upgrade back, so the next open
+        migrates and seeds again instead of leaving a migrated workspace that never got its defaults)."""
+        from researchmanager.core.seed import apply_defaults
+
+        apply_defaults(c)  # idempotent: gives pre-existing workspaces the default configuration once
+        audit(
+            c,
+            actor=actor,
+            entity_kind="workspace",
+            entity_id=None,
+            operation="workspace_migrated",
+            changes={"schema_version": (from_version, applied[-1] if applied else from_version)},
+            reason=backup_path.name,
+        )
+
+    try:
+        migrate(conn, finalize=seed_and_record)
         if not integrity_check(conn):
             raise WorkspaceError("migration_failed", detail="integrity check after migration")
     except WorkspaceError:

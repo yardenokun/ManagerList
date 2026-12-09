@@ -286,10 +286,28 @@ from researchmanager.i18n import (  # noqa: E402
     he_projects,
     he_tasks,
     he_workflow,
+    he_widgets,
+    he_flowchart,
+    he_runtime,
+    he_seed,
+    he_ui_classification,
+    he_ui_designer,
+    he_ui_people,
+    he_ui_worktypes,
+    he_ui_history,
+    he_ui_workflow_panel,
+    he_ui_new_item,
+    he_ui_worktypes_page,
+    he_ui_projects,
+    he_ui_tasks,
     he_worktypes,
 )
 
-for _part in (he_people, he_classification, he_worktypes, he_projects, he_tasks, he_workflow, he_engine, he_progress, he_deadlines):
+for _part in (
+    he_widgets, he_people, he_classification, he_worktypes, he_projects, he_tasks, he_workflow, he_engine,
+    he_progress, he_deadlines, he_runtime, he_seed, he_ui_people, he_ui_classification, he_ui_worktypes,
+    he_ui_designer, he_flowchart, he_ui_history, he_ui_workflow_panel, he_ui_new_item, he_ui_worktypes_page, he_ui_projects, he_ui_tasks,
+):
     for _key, _value in _part.PART.items():
         if _key in _S:
             raise RuntimeError(f"duplicate i18n key: {_key} ({_part.__name__})")

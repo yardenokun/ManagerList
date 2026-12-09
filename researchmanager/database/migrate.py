@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import sqlite3
+from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import cache
 from types import ModuleType
@@ -37,11 +38,18 @@ def migrate(
     target: int | None = None,
     migrations: list[ModuleType] | None = None,
     app_version: str = __version__,
+    finalize: Callable[[sqlite3.Connection, list[int]], None] | None = None,
 ) -> list[int]:
     """Apply pending migrations in ONE transaction. Returns the applied versions.
 
     Either all pending migrations apply or none do (DDL is transactional in SQLite).
     Foreign keys are disabled during the migration and verified before commit.
+
+    *finalize* (``finalize(conn, applied_versions)``) runs inside the same transaction after the last migration and
+    before the foreign-key check and the COMMIT, and only when something is pending. The caller uses it for work
+    that must succeed or fail together with the schema change (seeding the default configuration, the audit row):
+    if it raises, the whole upgrade rolls back, the file stays at its old version and the next open retries it. It
+    must not begin or commit a transaction of its own.
     """
     ms = sorted(MIGRATIONS if migrations is None else migrations, key=lambda m: m.VERSION)
     versions = [m.VERSION for m in ms]
@@ -64,6 +72,8 @@ def migrate(
                     "INSERT INTO schema_migration(version, name, checksum, applied_at, app_version) VALUES (?,?,?,?,?)",
                     (module.VERSION, module.NAME, checksum(module), _now(), app_version),
                 )
+            if finalize is not None:
+                finalize(conn, [m.VERSION for m in pending])
             violations = conn.execute("PRAGMA foreign_key_check").fetchall()
             if violations:
                 raise RMError("migration_failed", detail=f"foreign key violations: {len(violations)}")

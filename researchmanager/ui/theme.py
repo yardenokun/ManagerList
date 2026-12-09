@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
+from researchmanager import app_paths
+
 
 @dataclass(frozen=True)
 class Theme:
@@ -87,6 +89,20 @@ def current() -> Theme:
     return _current
 
 
+def _arrow_rules(th: Theme) -> str:
+    """Borderless drop-downs with our own arrow (Fusion's bevel clashes with the rounded field border).
+
+    Skipped when the arrow file is missing, which keeps Qt's default look instead of an arrow-less box.
+    """
+    arrow = app_paths.resources_dir() / "theme" / f"arrow-down-{th.name}.svg"
+    if not arrow.is_file():
+        return ""
+    return (
+        "QComboBox::drop-down, QDateEdit::drop-down { border: none; background: transparent; width: 26px; }\n"
+        f'QComboBox::down-arrow, QDateEdit::down-arrow {{ image: url("{arrow.as_posix()}"); width: 14px; height: 14px; }}'
+    )
+
+
 def stylesheet(th: Theme) -> str:
     return f"""
 * {{ font-size: 14px; }}
@@ -98,6 +114,7 @@ QLabel#subheading {{ font-size: 16px; font-weight: 600; }}
 QLabel#muted {{ color: {th.muted}; }}
 QLabel#kpi {{ font-size: 28px; font-weight: 600; }}
 QLabel#ltr {{ color: {th.text}; }}
+QLabel#error {{ color: {th.danger}; font-weight: 600; }}
 QFrame#card {{ background: {th.surface}; border: 1px solid {th.border}; border-radius: 10px; }}
 QFrame#banner {{ background: {th.banner_bg}; border: 1px solid {th.warning}; border-radius: 8px; }}
 QFrame#banner QLabel {{ color: {th.banner_text}; }}
@@ -115,11 +132,13 @@ QPushButton#danger {{ color: {th.danger}; }}
 QToolButton {{ background: transparent; border: 1px solid transparent; border-radius: 8px; padding: 6px; }}
 QToolButton:hover {{ background: {th.surface_alt}; }}
 QToolButton:focus {{ border: 2px solid {th.accent}; }}
+QToolButton:checked {{ background: {th.accent_soft}; border: 1px solid {th.accent}; }}
 QLineEdit, QPlainTextEdit, QTextEdit, QComboBox, QSpinBox, QDateEdit {{
     background: {th.surface}; border: 1px solid {th.border}; border-radius: 6px; padding: 6px 8px;
     selection-background-color: {th.selection}; selection-color: {th.selection_text};
 }}
 QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QSpinBox:focus {{ border: 2px solid {th.accent}; padding: 5px 7px; }}
+{_arrow_rules(th)}
 QComboBox QAbstractItemView {{ background: {th.surface}; selection-background-color: {th.selection}; selection-color: {th.selection_text}; }}
 QCheckBox {{ spacing: 8px; }}
 QTableWidget, QTableView, QListWidget, QTreeView {{

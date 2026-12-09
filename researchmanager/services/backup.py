@@ -83,9 +83,22 @@ def default_backup_name(workspace_name: str, now: datetime | None = None) -> str
 
 
 def pre_migration_backup_path(db_path: str | Path, from_version: int, now: datetime | None = None) -> Path:
+    """Where the verified pre-migration backup goes: beside the workspace, one name per second.
+
+    The stamp has a one-second resolution, so a retry in the same second (a double click, an automatic retry after
+    a failed migration) would compute the name of the backup the first attempt already wrote, and ``copy_workspace``
+    refuses to overwrite. On a collision ``-2``, ``-3`` ... is appended: an existing backup is never replaced and a
+    retry is never blocked by it.
+    """
     p = Path(db_path)
     stamp = (now or datetime.now()).strftime("%Y%m%d-%H%M%S")
-    return p.with_name(f"{p.stem}.pre-v{from_version}-{stamp}{BACKUP_EXT}")
+    base = f"{p.stem}.pre-v{from_version}-{stamp}"
+    candidate = p.with_name(base + BACKUP_EXT)
+    number = 2
+    while os.path.lexists(candidate):
+        candidate = p.with_name(f"{base}-{number}{BACKUP_EXT}")
+        number += 1
+    return candidate
 
 
 def read_summary(path: str | Path) -> Summary:

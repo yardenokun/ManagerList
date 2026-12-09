@@ -6,6 +6,18 @@
 * Read-only connections use ``mode=ro`` plus ``query_only``. They never create, migrate or write.
 * Read-write connections use ``mode=rw``: opening never creates a missing database.
   ``mode=rwc`` is used only by the workspace creator on a fresh temporary file.
+* **Every** application connection (``connect`` in every mode, ``memory_connection``) sets
+  ``PRAGMA recursive_triggers=ON``. SQLite fires the DELETE triggers of rows removed by an ``INSERT OR REPLACE`` /
+  ``REPLACE`` conflict only when that pragma is on; with the default (OFF) a REPLACE silently rewrites rows that the
+  append-only history tables, the workflow-version lock and the field-definition immutability protect with
+  BEFORE DELETE / BEFORE UPDATE triggers. The schema does not rely on the pragma alone: the append-only and locked
+  tables (audit_log, histories, published versions and their children) also carry a BEFORE INSERT trigger that
+  refuses an insert whose id/uid already exists (see m0002/m0003), so a connection opened by another tool with the
+  default pragma cannot rewrite them either. MUTABLE rows (task, project, field_definition, field_choice,
+  workflow_instance) keep only an explicit-id guard, because a trigger cannot tell REPLACE from the idempotent
+  ``INSERT OR IGNORE`` / upsert; for them the pragma (and ``foreign_keys=ON``) is the defence, which is one more
+  reason every application connection that can write turns both on (``tests/test_schema_hardening_limits.py``).
+  ``tests/test_db_foundation.py`` proves that every connection path sets the pragma.
 """
 
 from __future__ import annotations
@@ -55,6 +67,7 @@ def connect(path: str | Path, mode: str = "rw", *, check_same_thread: bool = Tru
     conn.create_function("rm_norm", 1, rm_norm, deterministic=True)
     conn.execute("PRAGMA trusted_schema=OFF")
     conn.execute("PRAGMA temp_store=MEMORY")
+    conn.execute("PRAGMA recursive_triggers=ON")  # DELETE triggers must fire for rows removed by REPLACE
     if mode == "ro":
         conn.execute("PRAGMA query_only=ON")
     else:
@@ -68,6 +81,7 @@ def memory_connection() -> sqlite3.Connection:
     conn = sqlite3.connect(":memory:", autocommit=True)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA recursive_triggers=ON")
     conn.create_function("rm_norm", 1, rm_norm, deterministic=True)
     return conn
 

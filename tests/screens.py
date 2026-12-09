@@ -87,13 +87,21 @@ MIN_SIZE = {"OverviewPage": (960 - 220, 600 - 90)}
 
 # Per-area registries (each area owns its file, so independent work never edits the same lines).
 import screens_classification  # noqa: E402
+import screens_flowchart  # noqa: E402
+import screens_history  # noqa: E402
+import screens_new_item  # noqa: E402
+import screens_workflow_panel  # noqa: E402
 import screens_people  # noqa: E402
 import screens_projects  # noqa: E402
 import screens_tasks  # noqa: E402
+import screens_widgets  # noqa: E402
 import screens_workflow  # noqa: E402
 import screens_worktypes  # noqa: E402
 
-for _area in (screens_people, screens_classification, screens_worktypes, screens_projects, screens_tasks, screens_workflow):
+for _area in (
+    screens_widgets, screens_flowchart, screens_history, screens_new_item, screens_workflow_panel, screens_people, screens_classification, screens_worktypes, screens_projects, screens_tasks,
+    screens_workflow,
+):
     for _name, _factories in _area.SCREENS.items():
         assert _name not in SCREENS, f"screen {_name} registered twice"
         SCREENS[_name] = _factories

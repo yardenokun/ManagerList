@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import inspect
 import pkgutil
+import re
 
 import pytest
 from PySide6.QtWidgets import QMessageBox, QWidget
@@ -125,6 +126,8 @@ def test_message_boxes_and_all_error_dialogs_are_hebrew(rtl_app, monkeypatch):
     for key in [k for k in STRINGS if k.startswith("error.")]:
         code = key.split(".", 1)[1]
         params = {"found": 2, "supported": 1, "drive": "Q", "length": 300, "limit": 259}
+        # area catalogs add their own placeholders ({state_label}, {field} ...): supply a dummy for each one
+        params |= {name: "דוגמה" for name in re.findall(r"\{([a-z_]+)\}", STRINGS[key]) if name not in params}
         err = WorkspaceError(code, **params)
         # a catalog placeholder nobody supplies would silently degrade to the generic "unexpected" text
         assert err.user_message() != STRINGS["error.unexpected"] or code == "unexpected", code
