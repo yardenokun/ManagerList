@@ -1,0 +1,18 @@
+# Python / tooling
+__pycache__/
+*.py[cod]
+.venv/
+.ruff_cache/
+.pytest_cache/
+# Build output
+build/
+dist/
+*.spec.bak
+# Test artifacts (screenshots etc.)
+tests/artifacts/
+# Never commit workspaces, backups or locks
+*.rmdb
+*.rmbak
+*.rmdb-lock
+*.partial-*
+*.creating-*
