@@ -10,6 +10,7 @@ import threading
 import pytest
 
 from researchmanager.core import workspace as ws
+from researchmanager.database.migrate import latest_version
 from researchmanager.database.connection import connect, get_meta
 from researchmanager.errors import Cancelled, WorkspaceError
 from researchmanager.services import backup as bk
@@ -139,7 +140,7 @@ def test_restore_preview_does_not_modify_backup_and_restore_never_overwrites(ws_
     bk.copy_workspace(workspace_path, backup, kind=bk.CopyKind.BACKUP)
     before = sha(backup)
     summary = bk.read_summary(backup)
-    assert summary.is_backup and summary.name == "מחלקת מחקר" and summary.schema_version == 1
+    assert summary.is_backup and summary.name == "מחלקת מחקר" and summary.schema_version == latest_version()
     assert sha(backup) == before and listing(ws_dir) == sorted([workspace_path.name, "orig.rmbak"])
 
     restored = ws_dir / "restored.rmdb"

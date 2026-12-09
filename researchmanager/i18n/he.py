@@ -267,6 +267,32 @@ _S: dict[str, str] = {
     "selftest.failed": "הבדיקה העצמית נכשלה.",
     # ------------------------------------------------------------------ workers
     "worker.failed": "הפעולה נכשלה.",
+    # ------------------------------------------------------------------ navigation (work pages)
+    "nav.projects": "פרויקטים",
+    "nav.tasks": "משימות",
+    "nav.people": "אנשים",
+    "nav.classification": "סיווג",
+    "nav.worktypes": "סוגי משימות ותהליכים",
+    "common.coming_soon": "בפיתוח",
 }
+
+# Area catalogs live in separate modules so independent work never edits the same file.
+from researchmanager.i18n import (  # noqa: E402
+    he_classification,
+    he_deadlines,
+    he_engine,
+    he_people,
+    he_progress,
+    he_projects,
+    he_tasks,
+    he_workflow,
+    he_worktypes,
+)
+
+for _part in (he_people, he_classification, he_worktypes, he_projects, he_tasks, he_workflow, he_engine, he_progress, he_deadlines):
+    for _key, _value in _part.PART.items():
+        if _key in _S:
+            raise RuntimeError(f"duplicate i18n key: {_key} ({_part.__name__})")
+        _S[_key] = _value
 
 STRINGS = MappingProxyType(_S)

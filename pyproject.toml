@@ -39,3 +39,7 @@ ignore = ["S101", "S603", "S607", "E501", "S311", "B904"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S", "B"]
+# Identifiers here are validated against the real schema (pragma_table_info) and values are always parameters.
+"researchmanager/core/store.py" = ["S608"]
+# Migrations are static DDL assembled from module constants (no user input).
+"researchmanager/database/migrations/*.py" = ["S608"]

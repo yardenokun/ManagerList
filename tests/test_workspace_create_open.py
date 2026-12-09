@@ -272,7 +272,9 @@ def test_read_only_open_does_not_migrate_old_schema(ws_dir, tmp_path, monkeypatc
 
     fake_v2 = type("M", (), {"VERSION": 2, "NAME": "x", "SQL": "CREATE TABLE extra(a INTEGER) STRICT;"})
     path = ws_dir / "old.rmdb"
-    ws.create_workspace(path, "ישן", actor="t")  # created at v1 (only m0001 exists)
+    monkeypatch.setattr(mig, "MIGRATIONS", [m0001_core])  # the app "of the past": only m0001 exists
+    mig.expected_fingerprint.cache_clear()
+    ws.create_workspace(path, "ישן", actor="t", seed=None)  # created at v1
     monkeypatch.setattr(mig, "MIGRATIONS", [m0001_core, fake_v2])
     mig.expected_fingerprint.cache_clear()
     monkeypatch.setattr(ws, "latest_version", lambda: 2)

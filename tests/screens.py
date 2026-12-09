@@ -6,29 +6,17 @@ A coverage test fails when a QWidget subclass is added to researchmanager.ui wit
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from pathlib import Path
-
-from researchmanager.core import workspace as ws
 from researchmanager.services import backup as bk
 from researchmanager.ui import dialogs
 from researchmanager.ui.launcher import CreateDialog, LauncherWindow, OpenPathDialog, SettingsDialog
 from researchmanager.ui.main_window import MainWindow
 from researchmanager.ui.pages.overview import OverviewPage
 from researchmanager import settings as st
-
-
-@dataclass
-class ScreenEnv:
-    controller: object
-    workspace: Path
-    sessions: list
+from screen_env import ScreenEnv, open_session
 
 
 def _session(env: ScreenEnv, read_only: bool = False):
-    s = ws.open_workspace(env.workspace, read_only=read_only, actor="דנה כהן")
-    env.sessions.append(s)
-    return s
+    return open_session(env, read_only)
 
 
 def launcher(env):
@@ -95,3 +83,20 @@ EXEMPT = {"LtrLabel", "StartLabel", "LtrLineEdit"}
 # Smallest size a screen is ever shown at. Pages live inside the main window (minimum 960x600, minus the wide
 # sidebar and toolbar), so a page's own minimumSizeHint is not a size users can reach.
 MIN_SIZE = {"OverviewPage": (960 - 220, 600 - 90)}
+
+
+# Per-area registries (each area owns its file, so independent work never edits the same lines).
+import screens_classification  # noqa: E402
+import screens_people  # noqa: E402
+import screens_projects  # noqa: E402
+import screens_tasks  # noqa: E402
+import screens_workflow  # noqa: E402
+import screens_worktypes  # noqa: E402
+
+for _area in (screens_people, screens_classification, screens_worktypes, screens_projects, screens_tasks, screens_workflow):
+    for _name, _factories in _area.SCREENS.items():
+        assert _name not in SCREENS, f"screen {_name} registered twice"
+        SCREENS[_name] = _factories
+    EXEMPT |= _area.EXEMPT
+    MIN_SIZE.update(_area.MIN_SIZE)
+

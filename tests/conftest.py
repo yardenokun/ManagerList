@@ -48,10 +48,10 @@ def make_workspace(ws_dir):
     """Factory creating real workspace files; returns the path."""
     counter = {"n": 0}
 
-    def _make(name: str = "מחלקת מחקר", filename: str | None = None) -> Path:
+    def _make(name: str = "מחלקת מחקר", filename: str | None = None, seed=ws.DEFAULT_SEED) -> Path:
         counter["n"] += 1
         path = ws_dir / (filename or f"ws{counter['n']}.rmdb")
-        ws.create_workspace(path, name, actor="tester")
+        ws.create_workspace(path, name, actor="tester", seed=seed)
         return path
 
     return _make
@@ -60,6 +60,30 @@ def make_workspace(ws_dir):
 @pytest.fixture
 def workspace_path(make_workspace) -> Path:
     return make_workspace()
+
+
+@pytest.fixture
+def session(make_workspace):
+    """A writable session on a fresh workspace WITH the default seed (Hebrew categories, labels, templates...)."""
+    s = ws.open_workspace(make_workspace(), read_only=False, actor="בודק")
+    yield s
+    s.close()
+
+
+@pytest.fixture
+def bare_session(make_workspace):
+    """A writable session on a fresh workspace WITHOUT any seeded configuration (exact-count tests)."""
+    s = ws.open_workspace(make_workspace(seed=None), read_only=False, actor="בודק")
+    yield s
+    s.close()
+
+
+@pytest.fixture
+def ro_session(make_workspace):
+    """A read-only session on a seeded workspace (every service mutation must refuse it)."""
+    s = ws.open_workspace(make_workspace(), read_only=True, actor="בודק")
+    yield s
+    s.close()
 
 
 # --------------------------------------------------------------------------------------------------

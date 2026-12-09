@@ -379,6 +379,9 @@ def _migrate_with_backup(
     try:
         applied = migrate(conn)
         with tx(conn):
+            from researchmanager.core.seed import apply_defaults
+
+            apply_defaults(conn)  # idempotent: gives pre-existing workspaces the default configuration once
             audit(
                 conn,
                 actor=actor,
@@ -400,6 +403,9 @@ def _migrate_with_backup(
 # --------------------------------------------------------------------------- create
 
 
+DEFAULT_SEED = object()  # sentinel: create_workspace(seed=DEFAULT_SEED) applies core.seed.apply_defaults
+
+
 def default_workspace_file(folder: str | Path, name: str) -> Path:
     return Path(folder) / (pathsafety.safe_file_stem(name) + WORKSPACE_EXT)
 
@@ -410,7 +416,7 @@ def create_workspace(
     *,
     actor: str,
     make_parents: bool = False,
-    seed: Callable[[sqlite3.Connection], None] | None = None,
+    seed: Callable[[sqlite3.Connection], None] | None | object = DEFAULT_SEED,
 ) -> WorkspaceInfo:
     """Create a brand-new workspace file. Refuses to touch anything that already exists."""
     final = Path(path)
@@ -468,8 +474,12 @@ def create_workspace(
                 ("is_demo", "0"),
             ):
                 set_meta(conn, key, value)
-            if seed is not None:
-                seed(conn)
+            if seed is DEFAULT_SEED:
+                from researchmanager.core.seed import apply_defaults
+
+                apply_defaults(conn)
+            elif seed is not None:
+                seed(conn)  # type: ignore[operator]
             audit(
                 conn,
                 actor=actor,

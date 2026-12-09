@@ -26,7 +26,12 @@ from PySide6.QtWidgets import (
 from researchmanager.core import workspace as ws
 from researchmanager.i18n import t
 from researchmanager.ui import flows, icons
+from researchmanager.ui.pages.classification import ClassificationPage
 from researchmanager.ui.pages.overview import OverviewPage
+from researchmanager.ui.pages.people import PeoplePage
+from researchmanager.ui.pages.projects import ProjectsPage
+from researchmanager.ui.pages.tasks import TasksPage
+from researchmanager.ui.pages.worktypes import WorkTypesPage
 
 SIDEBAR_WIDE = 210
 SIDEBAR_NARROW = 64
@@ -34,6 +39,11 @@ SIDEBAR_NARROW = 64
 # (key, i18n label key, icon, page factory). Pages are added here as they are implemented.
 PAGES = [
     ("overview", "nav.overview", "layout-dashboard", OverviewPage),
+    ("projects", "nav.projects", "briefcase", ProjectsPage),
+    ("tasks", "nav.tasks", "checklist", TasksPage),
+    ("people", "nav.people", "users", PeoplePage),
+    ("classification", "nav.classification", "tag", ClassificationPage),
+    ("worktypes", "nav.worktypes", "route", WorkTypesPage),
 ]
 
 
