@@ -63,14 +63,14 @@ def focused_picture(qtbot, widget: QWidget):
 def test_reset_button_shows_the_keyboard_focus(panel, qtbot):
     """Guard: the harness works - a focused reset button looks different from an unfocused one."""
     focused = focused_picture(qtbot, panel.reset_button)
-    panel.combos["branch_id"].setFocus(Qt.FocusReason.TabFocusReason)
+    panel.combos["project_id"].setFocus(Qt.FocusReason.TabFocusReason)
     qtbot.waitUntil(lambda: not panel.reset_button.hasFocus(), timeout=2000)
     assert focused != panel.reset_button.grab().toImage()
 
 
 def test_combos_and_dates_show_the_keyboard_focus(panel, qtbot):
-    """Guard: combos, date fields and the date clear buttons draw a focus border."""
-    for widget in (panel.combos["branch_id"], panel.date_from.findChild(QDateEdit)):
+    """Guard: combos, the task-name box, date fields and the date clear buttons draw a focus border."""
+    for widget in (panel.combos["project_id"], panel.title_edit, panel.date_from.findChild(QDateEdit)):
         focused = focused_picture(qtbot, widget)
         panel.reset_button.setFocus(Qt.FocusReason.TabFocusReason)
         qtbot.waitUntil(lambda: not widget.hasFocus(), timeout=2000)
@@ -151,6 +151,7 @@ def test_every_control_of_the_panel_has_an_accessible_name(panel):
     for widget in (
         panel.toggle_button,
         panel.reset_button,
+        panel.title_edit,
         *panel.combos.values(),
         panel.date_from,
         panel.date_to,
@@ -175,8 +176,9 @@ def test_the_clear_buttons_of_the_dates_have_an_accessible_name(panel):
 
 
 def test_tab_walks_toggle_reset_fields_in_reading_order_and_each_clear_button_follows_its_date(panel):
-    """Guard: Tab order = toggle, reset, the 13 combos in grid order, then from-edit, from-clear, to-edit,
-    to-clear (the clear button is left of its field in RTL, i.e. next in reading order)."""
+    """Guard: Tab order = toggle, reset, the ten combos and the task-name box in grid order (the name box
+    between project and status), then from-edit, from-clear, to-edit, to-clear (the clear button is left of its
+    field in RTL, i.e. next in reading order)."""
     start, chain, widget = panel.toggle_button, [], panel.toggle_button
     while widget not in chain:
         chain.append(widget)
@@ -188,10 +190,16 @@ def test_tab_walks_toggle_reset_fields_in_reading_order_and_each_clear_button_fo
     ]
     edit_from, edit_to = panel.date_from.findChild(QDateEdit), panel.date_to.findChild(QDateEdit)
     named = [w for w in tabbable if w not in (edit_from.lineEdit(), edit_to.lineEdit())]
+    combos = panel.combos
     assert named[:2] == [start, panel.reset_button]
-    assert named[2:15] == list(panel.combos.values())
-    assert named[15] is edit_from and named[17] is edit_to
-    assert named[16].toolTip() == "ניקוי התאריך" and named[18].toolTip() == "ניקוי התאריך"
+    assert named[2:13] == [
+        *(combos[f] for f in ("responsible_id", "issuer_id", "type_id", "subject_id", "subtopic_id", "project_id")),
+        panel.title_edit,
+        *(combos[f] for f in ("status_id", "priority_id", "month", "year")),
+    ]
+    assert named[13] is edit_from and named[15] is edit_to
+    assert named[14].toolTip() == "ניקוי התאריך" and named[16].toolTip() == "ניקוי התאריך"
+    assert len(named) == 17
 
 
 def test_date_boxes_line_up_with_the_combo_boxes_of_their_row(panel):
@@ -226,7 +234,7 @@ def test_every_field_stays_inside_the_card_from_620_to_1920_px(qtbot, ctx):
 
 
 def test_a_selected_filter_value_that_does_not_fit_is_still_readable(qtbot, ctx):
-    """Screenshot 1366: the branch box shows 'ענף חומרים מתקדמ' - hard-clipped mid-letter, no ellipsis - and an
+    """Screenshot 1366: a project box shows 'פרויקט חומרים מתקדמ' - hard-clipped mid-letter, no ellipsis - and an
     archived marker '(בארכיון)' at the end of the text is the first thing to be cut off. The full value must
     then at least be available as a tooltip (or fit)."""
     ctx.set_today(TODAY)

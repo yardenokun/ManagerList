@@ -72,15 +72,12 @@ def row_of(ctx, task_id: int):
 
 @pytest.fixture
 def org(ctx) -> SimpleNamespace:
-    """Branches, departments, groups, people (one archived), subjects with subtopics, a project."""
+    """People (one archived), subjects with subtopics, a project."""
     r = ctx.repo
     o = SimpleNamespace(repo=r)
-    o.north, o.south = r.add_item("branch", "ענף צפון"), r.add_item("branch", "ענף דרום")
-    o.bio, o.chem = r.add_item("department", "מחלקת ביולוגיה"), r.add_item("department", "מחלקת כימיה")
-    o.cells, o.proteins = r.add_item("grp", "קבוצת תאים"), r.add_item("grp", "קבוצת חלבונים")
-    o.dana = r.add_person("דנה כהן", o.north, o.bio, o.cells)
+    o.dana = r.add_person("דנה כהן")
     o.yossi = r.add_person("יוסי לוי")
-    o.alon = r.add_person("אלון נחום", o.south, None, o.proteins)
+    o.alon = r.add_person("אלון נחום")
     o.michal = r.add_person("מיכל אברהם")
     r.set_person_archived(o.michal, True)
     o.subject, o.subject2 = r.add_item("subject", "חלבונים"), r.add_item("subject", "תרביות")
@@ -102,9 +99,8 @@ def full_task(o) -> dict:
         "title": "בדיקת יציבות", "description": "תיאור\nבשתי שורות", "notes": "הערה חשובה",
         "folder": "D:\\Projects\\אלפא", "type_id": o.experiments, "subject_id": o.subject,
         "subtopic_id": o.purify, "project_id": o.project, "issuer_id": o.yossi, "responsible_id": o.dana,
-        "branch_id": o.south, "department_id": o.chem, "group_id": o.proteins, "priority_id": o.high,
-        "status_id": o.in_progress, "received_date": "2026-11-01", "start_date": "2026-11-05",
-        "original_due": "2026-12-01", "current_due": "2026-12-20",
+        "priority_id": o.high, "status_id": o.in_progress, "received_date": "2026-11-01",
+        "start_date": "2026-11-05", "original_due": "2026-12-01", "current_due": "2026-12-20",
     }  # fmt: skip
 
 
@@ -159,7 +155,6 @@ def test_create_with_everything(ctx, org, qtbot):
     pick(dlg.combos["issuer_id"], "יוסי לוי")
     pick(dlg.combos["responsible_id"], "דנה כהן")
     tick(dlg, "אלון נחום")
-    pick(dlg.combos["branch_id"], "ענף דרום")  # chosen by the user: not replaced by the person's unit
     pick(dlg.combos["priority_id"], "גבוהה")
     pick(dlg.combos["status_id"], "בתהליך")
     for field, value in (("received_date", "2026-11-01"), ("start_date", "2026-11-05"),
@@ -177,7 +172,6 @@ def test_create_with_everything(ctx, org, qtbot):
     assert (task["type_id"], task["subject_id"], task["subtopic_id"], task["project_id"]) == (
         org.experiments, org.subject, org.purify, org.project)  # fmt: skip
     assert (task["issuer_id"], task["responsible_id"], task["participants"]) == (org.yossi, org.dana, [org.alon])
-    assert (task["branch_id"], task["department_id"], task["group_id"]) == (org.south, org.bio, org.cells)
     assert (task["priority_id"], task["status_id"]) == (org.high, org.in_progress)
     assert (task["received_date"], task["start_date"], task["current_due"]) == ("2026-11-01", "2026-11-05", "2026-12-20")
     assert task["original_due"] == "2026-12-20" and task["completed_date"] is None
@@ -278,7 +272,7 @@ def test_issuer_and_responsible_may_be_the_same_person_or_empty(ctx, org, qtbot)
     assert task["issuer_id"] == task["responsible_id"] == org.dana
 
 
-# ------------------------------------------------------------------------------------------------ people and units
+# ------------------------------------------------------------------------------------------------ people
 
 
 def test_participants_never_offer_the_responsible_person(ctx, org, qtbot):
@@ -337,45 +331,66 @@ def test_archived_people_and_items_are_offered_only_when_already_selected(ctx, o
     assert task["participants"] == [org.michal]
 
 
-def test_units_follow_the_responsible_person_until_the_user_chooses(ctx, org, qtbot):
+def test_choosing_the_responsible_person_fills_in_nothing_else(ctx, org, qtbot):
     dlg = new_dialog(ctx, qtbot)
-    pick(dlg.combos["responsible_id"], "דנה כהן")
-    assert [dlg.combos[f].currentText() for f in ("branch_id", "department_id", "group_id")] == [
-        "ענף צפון", "מחלקת ביולוגיה", "קבוצת תאים"]  # fmt: skip
-    pick(dlg.combos["responsible_id"], "אלון נחום")  # filled-in values follow the new person
-    assert [dlg.combos[f].currentText() for f in ("branch_id", "department_id", "group_id")] == [
-        "ענף דרום", "ללא", "קבוצת חלבונים"]  # fmt: skip
-    pick(dlg.combos["department_id"], "מחלקת כימיה")  # now the user's own choice
-    pick(dlg.combos["responsible_id"], "דנה כהן")
-    assert dlg.combos["department_id"].currentText() == "מחלקת כימיה"
-    assert dlg.combos["branch_id"].currentText() == "ענף צפון"
-    pick(dlg.combos["responsible_id"], "ללא")
-    assert dlg.combos["department_id"].currentText() == "מחלקת כימיה"
-    assert dlg.combos["branch_id"].currentText() == "ללא"
+    pick(dlg.combos["project_id"], "פרויקט אלפא")
+    pick(dlg.combos["priority_id"], "גבוהה")
+    before = {field: combo.currentData() for field, combo in dlg.combos.items() if field != "responsible_id"}
+    for name in ("דנה כהן", "אלון נחום", "ללא"):
+        pick(dlg.combos["responsible_id"], name)
+        assert {f: c.currentData() for f, c in dlg.combos.items() if f != "responsible_id"} == before
 
 
-def test_units_set_before_the_responsible_person_are_never_overridden(ctx, org, qtbot):
+def test_the_task_form_has_no_branch_department_or_group(ctx, org, qtbot):
     dlg = new_dialog(ctx, qtbot)
-    pick(dlg.combos["branch_id"], "ענף דרום")
-    pick(dlg.combos["responsible_id"], "דנה כהן")
-    assert dlg.combos["branch_id"].currentText() == "ענף דרום"
-    assert dlg.combos["department_id"].currentText() == "מחלקת ביולוגיה"
+    assert set(dlg.combos) == {
+        "type_id", "subject_id", "subtopic_id", "project_id", "issuer_id", "responsible_id", "priority_id",
+        "status_id"}  # fmt: skip
+    assert {"branch_id", "department_id", "group_id"}.isdisjoint(task_dialog.LABELS)
+    texts = [label.text() for label in dlg.findChildren(QLabel)]
+    texts += [dlg.tabs.tabText(i) for i in range(dlg.tabs.count())]
+    for word in ("ענף", "מחלקה", "קבוצה"):
+        assert not [text for text in texts if word in text], word
+    dlg.title.setText("בלי יחידות")
+    dlg.save_button.click()
+    task = ctx.repo.get_task(dlg.saved_ids[0])
+    assert {"branch_id", "department_id", "group_id"}.isdisjoint(task)
 
 
-def test_saved_units_of_an_existing_task_are_not_overridden(ctx, org, qtbot):
-    task_id = ctx.repo.save_task({"title": "t", "responsible_id": org.dana, "branch_id": org.south}, [], [])
-    dlg = new_dialog(ctx, qtbot, task_id)
-    pick(dlg.combos["responsible_id"], "אלון נחום")
-    assert dlg.combos["branch_id"].currentText() == "ענף דרום"  # was saved: kept
-    assert dlg.combos["group_id"].currentText() == "קבוצת חלבונים"  # was empty: filled in
-
-
-def test_an_archived_unit_of_the_person_is_not_filled_in(ctx, org, qtbot):
-    ctx.repo.set_archived("branch", org.north, True)
+def test_the_people_tab_holds_the_issuer_the_search_and_the_list(ctx, org, qtbot):
     dlg = new_dialog(ctx, qtbot)
-    pick(dlg.combos["responsible_id"], "דנה כהן")
-    assert dlg.combos["branch_id"].currentText() == "ללא"
-    assert dlg.combos["department_id"].currentText() == "מחלקת ביולוגיה"
+    dlg.resize(dlg.minimumSize())
+    dlg.show()
+    qtbot.waitExposed(dlg)
+    assert [dlg.tabs.tabText(i) for i in range(dlg.tabs.count())] == [
+        "פרטים", "אחריות", "תאריכים", "שלבי ביצוע", "הערות ותיקייה"]  # fmt: skip
+    dlg.tabs.setCurrentIndex(1)
+    qtbot.wait(10)
+    page = dlg.tabs.currentWidget()
+    top_to_bottom = [dlg.combos["issuer_id"], dlg.participant_search, dlg.participants]
+    assert all(page.isAncestorOf(widget) and widget.isVisible() for widget in top_to_bottom)
+    tops = [widget.mapTo(page, QPoint(0, 0)).y() for widget in top_to_bottom]
+    assert tops[0] < tops[1] < tops[2]
+    labels = [label.text() for label in page.findChildren(QLabel)]
+    assert labels == ["נותן המשימה", "משתתפים נוספים"]
+    dlg.hide()
+
+
+def test_tab_visits_the_people_tab_in_reading_order(ctx, org, qtbot):
+    dlg = new_dialog(ctx, qtbot)
+    dlg.resize(dlg.minimumSize())
+    dlg.show()
+    qtbot.waitExposed(dlg)
+    dlg.tabs.setCurrentIndex(1)
+    qtbot.wait(10)
+    wanted = [dlg.combos["issuer_id"], dlg.participant_search, dlg.participants]
+    chain, widget = [], dlg.combos["issuer_id"]
+    while widget not in chain:
+        chain.append(widget)
+        widget = widget.nextInFocusChain()
+    visited = [w for w in chain if w in wanted]
+    assert visited == wanted
+    dlg.hide()
 
 
 # ------------------------------------------------------------------------------------------------ subtopics
@@ -737,23 +752,28 @@ def test_save_and_add_another_keeps_the_context_and_clears_the_rest(ctx, org, qt
     assert people_items(dlg)["אלון נחום"].checkState() == Qt.CheckState.Checked  # people of the series stay
     # kept
     kept = {f: dlg.combos[f].currentText() for f in ("type_id", "subject_id", "subtopic_id", "project_id",
-            "issuer_id", "responsible_id", "priority_id", "branch_id", "department_id", "group_id")}  # fmt: skip
+            "issuer_id", "responsible_id", "priority_id")}  # fmt: skip
     assert kept == {"type_id": "ניהול ניסויים", "subject_id": "חלבונים", "subtopic_id": "ביטוי",
                     "project_id": "פרויקט אלפא", "issuer_id": "יוסי לוי", "responsible_id": "דנה כהן",
-                    "priority_id": "גבוהה", "branch_id": "ענף צפון", "department_id": "מחלקת ביולוגיה",
-                    "group_id": "קבוצת תאים"}  # fmt: skip
+                    "priority_id": "גבוהה"}  # fmt: skip
     assert len(step_texts(dlg)) == 6 and not any(s["done"] for s in dlg.steps.steps())  # fresh default steps
     assert dlg.cancel_button.text() == "סגירה"
+    assert people_items(dlg)["דנה כהן"].isHidden()  # the kept responsible person is not offered again
 
     dlg.title.setText("משימה שנייה")
-    pick(dlg.combos["responsible_id"], "יוסי לוי")  # units that were only filled in follow the new person
-    assert dlg.combos["branch_id"].currentText() == "ללא"
+    pick(dlg.combos["responsible_id"], "יוסי לוי")  # the next task may have another responsible person
+    assert not people_items(dlg)["דנה כהן"].isHidden()
+    assert people_items(dlg)["יוסי לוי"].isHidden()
     dlg.save_button.click()
     assert dlg.result() == dlg.DialogCode.Accepted and len(dlg.saved_ids) == 2
     second = ctx.repo.get_task(dlg.saved_ids[1])
     assert second["title"] == "משימה שנייה" and second["type_id"] == org.experiments
+    assert (second["subject_id"], second["subtopic_id"], second["project_id"]) == (
+        org.subject, org.expression, org.project)  # fmt: skip
+    assert second["priority_id"] == org.high and second["status_id"] == org.not_started
     assert second["issuer_id"] == org.yossi and second["responsible_id"] == org.yossi
-    assert second["participants"] == [org.alon] and second["notes"] == "" and second["branch_id"] is None
+    assert second["participants"] == [org.alon] and second["notes"] == ""
+    assert second["description"] == "" and second["folder"] == "" and second["current_due"] is None
     assert {t.id for t in ctx.repo.all_tasks(TODAY)} == set(dlg.saved_ids)
 
 

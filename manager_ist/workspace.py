@@ -19,7 +19,7 @@ import sys
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
 
-from manager_ist import APP_NAME, db
+from manager_ist import APP_NAME, db, logic
 from manager_ist.repo import Repo, UserError
 
 DB_NAME = "workspace.db"
@@ -32,7 +32,7 @@ MAX_FOLDER_PATH = 200  # Windows stops at 260 characters in total; backups add a
 
 DEFAULT_PREFS = {
     "task_columns": [],  # keys of the visible task-table columns; empty = the table's own default columns
-    "group_by": "department",  # the dashboard's "התפלגות לפי" selection
+    "group_by": "status",  # the dashboard's "התפלגות לפי" selection
     "workbook": {"signature": "", "refreshed_at": "", "stale": True},  # state of the workbook (WORKBOOK_NAME)
 }
 _BACKUP_NAME = re.compile(r"^workspace-\d{8}-\d{6}\.db$")
@@ -79,7 +79,7 @@ def _clean_prefs(loaded: dict | None) -> dict:
     columns, group_by, state = loaded.get("task_columns"), loaded.get("group_by"), loaded.get("workbook")
     if isinstance(columns, list):
         prefs["task_columns"] = [key for key in columns if isinstance(key, str)]
-    if isinstance(group_by, str):
+    if isinstance(group_by, str) and group_by in logic.GROUPINGS:  # a grouping that no longer exists (an older workspace) is dropped
         prefs["group_by"] = group_by
     if isinstance(state, dict):
         for key, default in DEFAULT_PREFS["workbook"].items():

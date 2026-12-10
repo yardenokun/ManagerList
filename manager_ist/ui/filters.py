@@ -29,13 +29,10 @@ from PySide6.QtWidgets import (
 
 from manager_ist.logic import parse_date
 from manager_ist.ui.app import icon
-from manager_ist.ui.widgets import NullableDateEdit
+from manager_ist.ui.widgets import NullableDateEdit, SearchBox
 
 # (filter field, Hebrew label, where the choices come from: a lookup table of the repo, "person" or "subtopic")
 ID_FIELDS = [
-    ("branch_id", "ענף", "branch"),
-    ("department_id", "מחלקה", "department"),
-    ("group_id", "קבוצה", "grp"),
     ("responsible_id", "אחראי משימה", "person"),
     ("issuer_id", "נותן המשימה", "person"),
     ("type_id", "סוג משימה", "task_type"),
@@ -52,6 +49,8 @@ MONTHS = [
 ALL = "הכל"
 ARCHIVED = " (בארכיון)"
 DUE_DATE_TIP = "הסינון לפי מועד היעד הנוכחי של המשימה"
+TITLE_LABEL = "שם משימה"
+TITLE_TIP = "מציג משימות ששמן מכיל את הטקסט שהוקלד"
 RANGE_WARNING = "תאריך הסיום מוקדם מתאריך ההתחלה, ולכן לא יוצגו משימות"
 _CELL_WIDTH = 130  # the widest grid that still gives every field about this much room is used
 
@@ -129,7 +128,8 @@ def _fill(combo: QComboBox, choices: list[tuple[str, int]]) -> None:
 
 
 class FilterPanel(QFrame):
-    """Combo boxes for the eleven id filters, month, year and a date range, with a reset button."""
+    """Combo boxes for the id filters, a box for part of the task name, month, year and a date range, with a
+    reset button."""
 
     def __init__(self, ctx, parent=None) -> None:
         super().__init__(parent)
@@ -144,7 +144,12 @@ class FilterPanel(QFrame):
         self.combos: dict[str, QComboBox] = {}  # filter field -> combo box (also "month" and "year")
         self._cells: list[QWidget] = []
 
+        self.title_edit = SearchBox(placeholder="חלק משם המשימה...")
+        self.title_edit.setAccessibleName(TITLE_LABEL)
+        self.title_edit.text_changed.connect(lambda text: self._user_changed("title", text))
         for field, label, _source in ID_FIELDS:
+            if field == "status_id":  # the task name sits between the project and the status
+                self._cells.append(_cell(TITLE_LABEL, self.title_edit, TITLE_TIP))
             self._cells.append(_cell(label, self._add_combo(field, label)))
         month = self._add_combo("month", "חודש")
         _fill(month, [(name, number) for number, name in enumerate(MONTHS, 1)])
@@ -162,7 +167,7 @@ class FilterPanel(QFrame):
         self.range_warning.setObjectName("error")
         self.reset_button = QPushButton()
         self.reset_button.setAutoDefault(True)
-        self.reset_button.clicked.connect(ctx.filters.reset)
+        self.reset_button.clicked.connect(self._reset)
         header = QHBoxLayout()
         header.setSpacing(12)
         header.addWidget(self.toggle_button)
@@ -186,7 +191,9 @@ class FilterPanel(QFrame):
         ctx.filters.changed.connect(self._sync)
         ctx.data_changed.connect(self._reload)
         self._arrange()  # puts the fields into the grid, which makes them part of this window
-        order = [self.toggle_button, self.reset_button, *self.combos.values(), self.date_from, self.date_to]
+        fields = [*self.combos.values(), self.date_from, self.date_to]
+        fields.insert(list(self.combos).index("status_id"), self.title_edit)  # in the order they are shown
+        order = [self.toggle_button, self.reset_button, *fields]
         for before, after in pairwise(order):  # Tab: the buttons first, then the fields in reading order
             self.setTabOrder(before, after)
         self._reload()
@@ -269,8 +276,14 @@ class FilterPanel(QFrame):
             combo.setCurrentIndex(max(combo.findData(getattr(f, field)), 0))
         self.date_from.set_date_iso(f.date_from)
         self.date_to.set_date_iso(f.date_to)
+        if self.title_edit.text() != f.title and not self.title_edit.pending():  # typing is never overwritten
+            self.title_edit.show_text(f.title)
         self._busy = False
         self._update_header()
+
+    def _reset(self) -> None:
+        self.title_edit.flush()  # a name typed a moment ago is part of the state, so that the reset removes it
+        self.ctx.filters.reset()
 
     def _user_changed(self, field: str, value) -> None:
         """The user changed one widget: write it to the filter state."""

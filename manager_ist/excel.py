@@ -41,8 +41,8 @@ MAX_CELL_CHARS = 32_767  # Excel's limit for one cell
 TASK_COLUMNS = [
     ("id", "מספר משימה"), ("title", "שם המשימה"), ("description", "תיאור"), ("type", "סוג משימה"),
     ("subject", "נושא"), ("subtopic", "תת־נושא"), ("project", "פרויקט"), ("issuer", "נותן המשימה"),
-    ("responsible", "אחראי משימה"), ("participants", "משתתפים נוספים"), ("branch", "ענף"),
-    ("department", "מחלקה"), ("group", "קבוצה"), ("received", "תאריך קבלה"), ("start", "תאריך התחלה"),
+    ("responsible", "אחראי משימה"), ("participants", "משתתפים נוספים"), ("received", "תאריך קבלה"),
+    ("start", "תאריך התחלה"),
     ("original_due", "מועד יעד מקורי"), ("current_due", "מועד יעד נוכחי"), ("completed", "תאריך השלמה"),
     ("priority", "עדיפות"), ("status", "סטטוס"), ("progress", "התקדמות"), ("steps", "שלבי ביצוע"),
     ("deadline", "מצב מועד יעד"), ("notes", "הערות"), ("folder", "תיקייה"), ("archived", "בארכיון"),
@@ -60,8 +60,7 @@ _DATE_COLUMNS = {
 _NAME_FIELDS = {
     "type": ("task_type", "type_id"), "subject": ("subject", "subject_id"), "project": ("project", "project_id"),
     "issuer": ("person", "issuer_id"), "responsible": ("person", "responsible_id"),
-    "branch": ("branch", "branch_id"), "department": ("department", "department_id"),
-    "group": ("grp", "group_id"), "priority": ("priority", "priority_id"), "status": ("status", "status_id"),
+    "priority": ("priority", "priority_id"), "status": ("status", "status_id"),
 }  # fmt: skip
 _MUST_EXIST = ("priority", "status")
 
@@ -103,7 +102,6 @@ def export_rows(repo: Repo, rows: list[logic.TaskRow]) -> list[dict]:
             "subject": r.subject_name, "subtopic": r.subtopic_name, "project": r.project_name,
             "issuer": r.issuer_name, "responsible": r.responsible_name,
             "participants": "; ".join(people[i] for i in task["participants"]),
-            "branch": r.branch_name, "department": r.department_name, "group": r.group_name,
             "received": logic.parse_date(r.received_date), "start": logic.parse_date(r.start_date),
             "original_due": logic.parse_date(r.original_due), "current_due": logic.parse_date(r.current_due),
             "completed": logic.parse_date(r.completed_date), "priority": r.priority_name,
@@ -233,7 +231,7 @@ def refresh_workbook(ws: Workspace, rows: list[dict], overwrite: bool = False) -
 _COLUMN_HELP = (
     "שם המשימה: חובה. כל שאר העמודות אופציונליות.",
     "תיאור, הערות: טקסט חופשי. תיקייה: נתיב מלא של תיקייה המשויכת למשימה.",
-    "סוג משימה, נושא, נותן המשימה, אחראי משימה, ענף, מחלקה, קבוצה: שמות.",
+    "סוג משימה, נושא, נותן המשימה, אחראי משימה: שמות.",
     "תת־נושא: חייב להופיע יחד עם נושא (אלא אם יש בסביבת העבודה נושא אחד שכבר מכיל אותו).",
     "משתתפים נוספים: שמות מופרדים בנקודה־פסיק (;).",
     "תאריך קבלה, תאריך התחלה, מועד יעד מקורי, מועד יעד נוכחי, תאריך השלמה: תאריך של Excel או 31/12/2026. "

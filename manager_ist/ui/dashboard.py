@@ -16,7 +16,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QProgressBar,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -35,9 +34,9 @@ from manager_ist.ui.task_table import EMPTY_TEXT, FIRST_USE_TEXT, TaskTable
 _BOTH = "סטטוס הביצוע ומצב מועד היעד נבדקים בנפרד: משימה בתהליך שעבר מועד היעד שלה נספרת גם ב״בתהליך״ וגם ב״באיחור״."
 # Summary field, Hebrew label, colour of the dot, tooltip.
 CARDS = [
-    ("total", "סך המשימות", COLORS["muted"], "כל המשימות התואמות את המסננים, כולל משימות שהושלמו ושבוטלו."),
+    ("total", "סך המשימות", COLORS["blue"], "כל המשימות התואמות את המסננים, כולל משימות שהושלמו ושבוטלו."),
     ("done", "הושלמו", DEADLINE_COLORS[logic.DEADLINE_OK][0], "משימות בסטטוס שמסמן השלמה."),
-    ("in_progress", "בתהליך", COLORS["accent"], "משימות בתהליך, ממתינות או מעוכבות. " + _BOTH),
+    ("in_progress", "בתהליך", COLORS["yellow"], "משימות בתהליך, ממתינות או מעוכבות. " + _BOTH),
     ("not_started", "טרם החלו", GREY, "משימות שטרם החלו."),
     (
         "soon",
@@ -52,9 +51,6 @@ CARDS = [
         "משימות פתוחות שמועד היעד שלהן עבר. " + _BOTH,
     ),
 ]
-RATE_LABEL = "שיעור השלמה"
-RATE_NOTE = "ללא משימות שבוטלו"
-RATE_TIP = "אחוז המשימות שהושלמו מתוך כל המשימות שלא בוטלו."
 URGENT_EMPTY = "אין משימות דחופות"
 DRILL_HINT = "לחיצה על פרוסה בתרשים (או על שורה במקרא) מסננת את המשימות"
 BACK_TEXT = "חזרה צעד אחורה"
@@ -140,11 +136,6 @@ class _SummaryCard(QFrame):
     def set_value(self, text: str) -> None:
         self.value.setText(text)
         self.setAccessibleName(f"{self.label}: {text}")
-
-
-def _rate_percent(rate: float) -> int:
-    """The completion rate in whole percent. It never reads 100% while a task is still open (99.6 shows 99)."""
-    return 100 if rate >= 100 else min(int(rate + 0.5), 99)  # half-up, like the progress of a task
 
 
 def _details(row: logic.TaskRow) -> str:
@@ -242,8 +233,6 @@ class DashboardPage(QScrollArea):
 
         self.filter_panel = FilterPanel(ctx)
         self.cards = {key: _SummaryCard(label, color, tip) for key, label, color, tip in CARDS}
-        self.rate_bar = QProgressBar()
-        self.cards["rate"] = self._rate_card()
         self.group_combo = self._group_combo()
         self.donut = DonutChart()
         self.back_button = QPushButton(BACK_TEXT)
@@ -280,20 +269,6 @@ class DashboardPage(QScrollArea):
 
     # ---- building the page ------------------------------------------------------------------------------
 
-    def _rate_card(self) -> _SummaryCard:
-        card = _SummaryCard(RATE_LABEL, COLORS["accent"], RATE_TIP)
-        self.rate_bar.setRange(0, 100)
-        self.rate_bar.setAccessibleName(RATE_LABEL)
-        note = QLabel(RATE_NOTE)
-        note.setObjectName("muted")
-        font = note.font()
-        font.setPointSize(9)
-        note.setFont(font)
-        note.setWordWrap(True)
-        card.layout().addWidget(self.rate_bar)
-        card.layout().addWidget(note)
-        return card
-
     def _group_combo(self) -> QComboBox:
         combo = _GroupCombo()
         combo.setAccessibleName("התפלגות לפי")
@@ -302,7 +277,7 @@ class DashboardPage(QScrollArea):
         saved = self.ctx.workspace.prefs.get("group_by")
         index = combo.findData(saved)
         if index < 0:  # nothing saved yet, or a grouping that no longer exists
-            index = combo.findData("department")
+            index = combo.findData("status")
         combo.setCurrentIndex(index)
         combo.currentIndexChanged.connect(self._group_changed)
         self.ctx.prefs_changed.connect(self._group_pref_changed)
@@ -403,9 +378,6 @@ class DashboardPage(QScrollArea):
     def _show_cards(self, summary: logic.Summary) -> None:
         for key, _label, _color, _tip in CARDS:
             self.cards[key].set_value(str(getattr(summary, key)))
-        rate = None if summary.completion_rate is None else _rate_percent(summary.completion_rate)
-        self.cards["rate"].set_value("—" if rate is None else f"{rate}%")
-        self.rate_bar.setValue(rate or 0)
 
     def _show_distribution(self, rows: list[logic.TaskRow]) -> None:
         self.donut.set_slices(logic.distribution(rows, self.group_combo.currentData()), len(rows))

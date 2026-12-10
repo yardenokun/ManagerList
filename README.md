@@ -14,10 +14,9 @@ Requirements: [docs/PHASE1_SPEC.md](docs/PHASE1_SPEC.md) (the user's words). Des
   "סביבות עבודה אחרונות" (kept as plain text; never opened or checked at start-up).
 - **Workspace folder:** `workspace.db` (SQLite, the source of truth), `מנהל-יסט.xlsx` (created empty with the workspace, refreshed on request),
   `workspace.json` (view settings), `backups\` (the newest 10, made when a workspace with changes is closed).
-- **Three pages:** dashboard (13 filters, 7 summary cards, interactive donut with 11 groupings (a click on a slice filters the page, a back button takes the last chart click back), urgent tasks with
+- **Three pages:** dashboard (13 filters, 6 summary cards, interactive donut with 8 groupings (a click on a slice filters the page, a back button takes the last chart click back), urgent tasks with
   configurable ordering, compact task table), tasks (sortable, searchable, filterable, configurable columns, mark done,
-  archive, open the linked folder, export the filtered tasks) and settings (12 sections: organisational structure,
-  people, projects, task types, default steps, subjects and subtopics, statuses, priority orders, urgency rules,
+  archive, open the linked folder, export the filtered tasks) and settings (11 sections: people, projects, task types, default steps, subjects and subtopics, statuses, priority orders, urgency rules,
   alerts and deadlines, paths and folders (with "back up now"), display).
 - **Task dialog:** all listed fields, execution steps, save / save and add another / cancel.
 - **Excel:** export all or filtered tasks, refresh the workspace workbook, import with preview, column mapping,
@@ -36,13 +35,13 @@ All of this ran on one machine: Windows 11 Home x64, 16 GB, 10 December 2026.
 
 | Check | Result |
 |---|---|
-| `uv run pytest -q` (offscreen Qt) | 1603 tests, all passed, 0 failed, 0 skipped |
+| `uv run pytest -q` (offscreen Qt) | 1638 tests, all passed, 0 failed, 0 skipped |
 | `uv run ruff check .` | clean |
-| `dist\Manager-ist.exe` | one file, 37.4 MB (37,405,304 bytes), SHA-256 in `dist\SHA256SUMS.txt` |
+| `dist\Manager-ist.exe` | one file, 37.4 MB (37,404,495 bytes), SHA-256 in `dist\SHA256SUMS.txt` |
 | Bundle audit (`packaging\build_check.py`) | OK: Qt Windows plugin, SVG, SQLite, Excel library, Hebrew translation, icon set present; no test code, no database files, no ssl / tkinter |
 | `Manager-ist.exe --self-test` | passed (7 checks: SQLite, rules, Qt and icons, Excel round trip, backup and reopen, main window painting, no network modules loaded) |
 | Without administrator rights | the test session was not elevated (Medium integrity), so tests, build, exe self-test and start-up all ran without them; creating a workspace in `C:\Program Files` or `C:\Windows` gives a Hebrew message and leaves nothing behind; a read-only database opens and a save gives a Hebrew message |
-| Start-up to first window (the exe, three runs) | 2.25 / 2.19 / 2.27 s |
+| Start-up to first window (the exe, three runs) | 2.27 / 2.21 / 2.18 s |
 | Name of the exe | Windows shows the Hebrew product name in the file properties and `Manager-ist.exe` as the original file name; the launcher window title is "מנהל-יסט"; a copy renamed to `מנהל-יסט.exe` also ran and passed its self-test (checked on the previous build; the file name does not matter to the program) |
 
 **Not verified:** Windows 10 on a clean machine, a managed computer's own rules (software allow-lists, a blocked or read-only `%TEMP%`, SmartScreen or antivirus on an unsigned exe), native file dialogs (tests replace them), opening the exported

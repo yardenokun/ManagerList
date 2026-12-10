@@ -239,23 +239,10 @@ def test_summary_deadline_cards_ignore_closed_tasks():
     assert (s.overdue, s.soon) == (0, 0)
 
 
-def test_summary_completion_rate():
-    rows = [
-        row(1, "done"),
-        row(2, "done"),
-        row(3, "in_progress"),
-        row(4, "not_started"),
-        row(5, "waiting"),
-        row(6, "cancelled"),
-    ]
-    assert logic.summarize(rows).completion_rate == pytest.approx(40.0)  # 2 of the 5 non-cancelled
-
-
-def test_summary_completion_rate_undefined_without_countable_tasks():
-    assert logic.summarize([]).completion_rate is None
-    assert logic.summarize([row(1, "cancelled"), row(2, "cancelled")]).completion_rate is None
-    assert logic.summarize([row(1, "cancelled"), row(2, "done")]).completion_rate == pytest.approx(100.0)
-    assert logic.summarize([]).total == 0
+def test_summary_of_nothing_is_all_zero():
+    s = logic.summarize([])
+    assert (s.total, s.done, s.in_progress, s.not_started, s.soon, s.overdue, s.cancelled) == (0,) * 7
+    assert not hasattr(s, "completion_rate")  # there is no completion-rate card any more
 
 
 # ------------------------------------------------------------------------------------------ distribution
@@ -263,14 +250,14 @@ def test_summary_completion_rate_undefined_without_countable_tasks():
 
 def test_distribution_counts_every_task_once_and_sorts():
     rows = [
-        row(1, department_id=1, department_name="ב"),
-        row(2, department_id=2, department_name="א"),
-        row(3, department_id=1, department_name="ב"),
-        row(4, department_id=3, department_name="ג"),
-        row(5, department_id=3, department_name="ג"),
-        row(6, department_id=1, department_name="ב"),
+        row(1, project_id=1, project_name="ב"),
+        row(2, project_id=2, project_name="א"),
+        row(3, project_id=1, project_name="ב"),
+        row(4, project_id=3, project_name="ג"),
+        row(5, project_id=3, project_name="ג"),
+        row(6, project_id=1, project_name="ב"),
     ]
-    slices = logic.distribution(rows, "department")
+    slices = logic.distribution(rows, "project")
     assert [(s.key, s.count) for s in slices] == [(1, 3), (3, 2), (2, 1)]
     assert sum(s.count for s in slices) == len(rows)
     assert sum(s.percent for s in slices) == pytest.approx(100.0)
@@ -279,16 +266,16 @@ def test_distribution_counts_every_task_once_and_sorts():
 
 def test_distribution_ties_are_ordered_by_label():
     rows = [
-        row(1, branch_id=1, branch_name="תל"),
-        row(2, branch_id=2, branch_name="אבא"),
-        row(3, branch_id=3, branch_name="גן"),
+        row(1, subject_id=1, subject_name="תל"),
+        row(2, subject_id=2, subject_name="אבא"),
+        row(3, subject_id=3, subject_name="גן"),
     ]
-    assert [s.label for s in logic.distribution(rows, "branch")] == ["אבא", "גן", "תל"]
+    assert [s.label for s in logic.distribution(rows, "subject")] == ["אבא", "גן", "תל"]
 
 
 def test_distribution_unassigned_group():
-    rows = [row(1, group_id=None), row(2, group_id=None), row(3, group_id=7, group_name="קבוצה")]
-    slices = logic.distribution(rows, "group")
+    rows = [row(1, project_id=None), row(2, project_id=None), row(3, project_id=7, project_name="פרויקט")]
+    slices = logic.distribution(rows, "project")
     assert slices[0].key is None
     assert slices[0].label == logic.UNASSIGNED_LABEL
     assert slices[0].count == 2
@@ -333,6 +320,15 @@ def test_every_grouping_works_and_is_complete(group_by):
     rows = [row(i, **{id_attr: i % 3 or None, name_attr: f"שם {i % 3}"}) for i in range(1, 10)]
     slices = logic.distribution(rows, group_by)
     assert sum(s.count for s in slices) == 9
+
+
+def test_the_groupings_offer_no_organisation_unit():
+    assert set(logic.GROUPINGS) == {
+        "responsible", "issuer", "type", "subject", "subtopic", "project", "status", "priority",
+    }  # fmt: skip
+    for removed in ("branch", "department", "group"):
+        assert removed not in logic.GROUPINGS
+    assert all(label for label, _id_attr, _name_attr in logic.GROUPINGS.values())
 
 
 # ------------------------------------------------------------------------------------------ urgent tasks
@@ -456,9 +452,6 @@ def table():
     return [
         row(
             1,
-            branch_id=1,
-            department_id=1,
-            group_id=1,
             responsible_id=1,
             responsible_name="דנה",
             issuer_id=2,
@@ -473,8 +466,6 @@ def table():
         ),
         row(
             2,
-            branch_id=1,
-            department_id=2,
             responsible_id=2,
             responsible_name="נועם",
             issuer_id=1,
@@ -488,8 +479,6 @@ def table():
         ),
         row(
             3,
-            branch_id=2,
-            department_id=3,
             responsible_id=3,
             responsible_name="הילה",
             type_id=1,
@@ -501,8 +490,6 @@ def table():
         ),
         row(
             4,
-            branch_id=2,
-            department_id=3,
             responsible_id=1,
             responsible_name="דנה",
             type_id=3,
@@ -512,17 +499,15 @@ def table():
         ),
         row(
             5,
-            branch_id=1,
-            department_id=1,
             responsible_id=1,
             responsible_name="דנה",
             status_id=1,
             priority_id=1,
             offset=None,
         ),
-        row(6, kind="done", branch_id=1, status_id=5, priority_id=3, offset=-20),
-        row(7, kind="cancelled", branch_id=2, status_id=6, offset=75),
-        row(8, archived=True, branch_id=1, department_id=1, status_id=1, offset=10),
+        row(6, kind="done", status_id=5, priority_id=3, offset=-20),
+        row(7, kind="cancelled", status_id=6, offset=75),
+        row(8, archived=True, responsible_id=1, responsible_name="דנה", status_id=1, offset=10),
     ]
 
 
@@ -539,9 +524,6 @@ def test_no_filters_returns_everything_but_archived(table):
 @pytest.mark.parametrize(
     ("field", "value", "expected"),
     [
-        ("branch_id", 2, [3, 4, 7]),
-        ("department_id", 1, [1, 5]),
-        ("group_id", 1, [1]),
         ("responsible_id", 1, [1, 4, 5]),
         ("issuer_id", 2, [1]),
         ("type_id", 1, [1, 3]),
@@ -550,7 +532,7 @@ def test_no_filters_returns_everything_but_archived(table):
         ("project_id", 1, [1, 2]),
         ("status_id", 1, [1, 3, 5]),
         ("priority_id", 2, [2, 3]),
-        ("branch_id", 99, []),
+        ("project_id", 99, []),
     ],
 )
 def test_each_id_filter(table, field, value, expected):
@@ -558,14 +540,15 @@ def test_each_id_filter(table, field, value, expected):
 
 
 def test_filters_combine_with_and(table):
-    assert result(table, branch_id=1, responsible_id=1) == [1, 5]
-    assert result(table, branch_id=2, subject_id=2, status_id=3) == [4]
-    assert result(table, branch_id=1, status_id=1, priority_id=1, department_id=1) == [1, 5]
-    assert result(table, branch_id=1, department_id=3) == []
+    assert result(table, responsible_id=1, status_id=1) == [1, 5]
+    assert result(table, responsible_id=1, subject_id=2, status_id=3) == [4]
+    assert result(table, responsible_id=1, status_id=1, priority_id=1, type_id=1) == [1]
+    assert result(table, responsible_id=1, type_id=2) == []
 
 
 def test_archived_tasks_follow_the_filters_when_included(table):
-    assert result(table, include_archived=True, branch_id=1, department_id=1) == [1, 5, 8]
+    assert result(table, responsible_id=1, status_id=1) == [1, 5]
+    assert result(table, include_archived=True, responsible_id=1, status_id=1) == [1, 5, 8]
 
 
 def test_year_month_and_range_filters_use_the_current_due_date():
@@ -617,9 +600,6 @@ def test_text_search_covers_many_fields():
             title="דוח",
             subject_name="אופטיקה",
             subtopic_name="סיבים",
-            branch_name="צפון",
-            department_name="מכניקה",
-            group_name="לייזרים",
             issuer_name="גיל",
         ),
     ]
@@ -631,7 +611,6 @@ def test_text_search_covers_many_fields():
     assert result(rows, text="קריטית") == [4]
     assert result(rows, text="ופיתוח") == [4]
     assert result(rows, text="סיבים") == [5]
-    assert result(rows, text="לייזרים") == [5]
     assert result(rows, text="גיל") == [5]
     assert result(rows, text="לא קיים") == []
 
@@ -668,12 +647,101 @@ def test_text_search_ignores_niqqud_final_letters_case_and_spacing():
 
 
 def test_text_search_is_combined_with_other_filters(table):
-    assert result(table, text="דנה", branch_id=1) == [1, 5]
-    assert result(table, text="דנה", branch_id=2) == [4]
+    assert result(table, text="דנה", status_id=1) == [1, 5]
+    assert result(table, text="דנה", status_id=3) == [4]
 
 
 def test_whitespace_text_is_no_filter(table):
     assert result(table, text="   ") == result(table)
+
+
+# ------------------------------------------------------------------------------------------ title filter
+
+
+@pytest.fixture
+def titled():
+    return [
+        row(1, title="הזמנת ציוד למעבדה"),
+        row(2, title="כיול מד לחץ"),
+        row(3, title="כיול מצלמה", responsible_name="דנה", notes="להזמין מד חדש", description="ציוד ישן"),
+        row(4, title="סיכום חודשי", project_name="מעבדה", status_name="בתהליך"),
+        row(5, title="Review of PLC Firmware"),
+    ]
+
+
+def test_title_filter_matches_a_part_of_the_name(titled):
+    assert result(titled, title="כיול") == [2, 3]
+    assert result(titled, title="עבד") == [1]  # the middle of a word
+    assert result(titled, title="הזמנת ציוד למעבדה") == [1]  # the whole name
+    assert result(titled, title="אין כזה") == []
+
+
+def test_title_filter_needs_every_word_in_any_order(titled):
+    assert result(titled, title="כיול לחץ") == [2]
+    assert result(titled, title="לחץ כיול") == [2]
+    assert result(titled, title="  כיול   מד  ") == [2]
+    assert result(titled, title="כיול מד מצלמה") == []  # no single name has all three words
+    assert result(titled, title="ציוד מעבדה") == [1]
+
+
+def test_title_filter_ignores_niqqud_final_letters_and_case():
+    rows = [
+        row(1, title="שָׁלוֹם עולם"),
+        row(2, title="סיכום חודשי"),
+        row(3, title="Review of PLC Firmware"),
+        row(4, title="מנהלים"),
+    ]
+    assert result(rows, title="שלום") == [1]
+    assert result(rows, title="שָׁלוֹם") == [1]
+    assert result(rows, title="סיכומ") == [2]  # a regular mem instead of the final one
+    assert result(rows, title="מנהלימ חדשים") == []
+    assert result(rows, title="מנהלימ") == [4]
+    assert result(rows, title="plc FIRMWARE") == [3]
+    assert result(rows, title="ךםןףץ") == []
+
+
+def test_title_filter_looks_only_at_the_name(titled):
+    assert result(titled, title="דנה") == []  # the responsible person
+    assert result(titled, title="להזמין") == []  # the notes
+    assert result(titled, title="ישן") == []  # the description
+    assert result(titled, title="בתהליך") == []  # the status
+    assert result(titled, title="3") == []  # the task number
+    assert result(titled, text="דנה") == [3]  # the free-text search is the one that looks everywhere
+    assert result(titled, text="להזמין") == [3]
+
+
+def test_title_filter_combines_with_the_other_filters(table):
+    for r in table:
+        r.title = f"דוח {'חודשי' if r.id % 2 else 'שבועי'} {r.id}"
+    assert result(table, title="חודשי") == [1, 3, 5, 7]
+    assert result(table, title="חודשי", responsible_id=1) == [1, 5]
+    assert result(table, title="חודשי", status_id=1) == [1, 3, 5]
+    assert result(table, title="שבועי", responsible_id=1) == [4]
+    assert result(table, title="חודשי", text="דנה") == [1, 5]  # the title and the free text must both match
+    assert result(table, title="חודשי", responsible_id=3, status_id=3) == []
+
+
+def test_title_filter_hides_archived_tasks_as_before(table):
+    table[7].title = "דוח חודשי מארכיון"  # row 8 is the archived one
+    assert table[7].archived
+    assert result(table, title="מארכיון") == []
+    assert result(table, title="מארכיון", include_archived=True) == [8]
+    assert result(table, title="חודשי") == []
+    assert result(table, title="חודשי", include_archived=True) == [8]
+
+
+def test_empty_or_blank_title_is_no_filter(table):
+    assert result(table, title="") == result(table)
+    assert result(table, title="   \t ") == result(table)
+    assert result(table, title="", include_archived=True) == result(table, include_archived=True)
+
+
+def test_title_is_counted_as_a_filter_of_its_own():
+    assert Filters(title="דוח").active_count() == 1
+    assert Filters(title="   ").active_count() == 0
+    assert Filters(title="דוח", text="דנה").active_count() == 2  # the title and the free text are separate
+    assert Filters(title="דוח", responsible_id=1, year=2026).active_count() == 3
+    assert Filters(title="דוח").copy(title="").active_count() == 0
 
 
 def test_norm():
@@ -687,17 +755,17 @@ def test_norm():
 def test_filter_counting_and_copy():
     assert Filters().active_count() == 0
     assert Filters().active_count() == 0
-    f = Filters(branch_id=1, department_id=2)
+    f = Filters(responsible_id=1, issuer_id=2)
     assert f.active_count() == 2
     assert Filters(year=2026, month=5).active_count() == 1  # month and year are one filter
     assert Filters(year=2026).active_count() == 1
     assert Filters(date_from="2026-01-01", date_to="2026-02-01").active_count() == 1
     assert Filters(text="x").active_count() == 1
     assert Filters(text="   ").active_count() == 0
-    assert Filters(branch_id=1, year=2026, date_from="2026-01-01", text="x").active_count() == 4
-    g = f.copy(branch_id=None, status_id=3)
-    assert (g.branch_id, g.department_id, g.status_id) == (None, 2, 3)
-    assert f.branch_id == 1  # the original is untouched
+    assert Filters(responsible_id=1, year=2026, date_from="2026-01-01", text="x").active_count() == 4
+    g = f.copy(responsible_id=None, status_id=3)
+    assert (g.responsible_id, g.issuer_id, g.status_id) == (None, 2, 3)
+    assert f.responsible_id == 1  # the original is untouched
     assert f.active_count() > 0
 
 

@@ -37,14 +37,14 @@ def make_book(path, sheets: dict[str, list[list]]) -> str:
     return str(path)
 
 
-HEADERS = ["שם המשימה", "אחראי משימה", "מועד יעד נוכחי", "סטטוס", "עדיפות", "ענף", "הערות", "עמודה מיותרת"]
+HEADERS = ["שם המשימה", "אחראי משימה", "מועד יעד נוכחי", "סטטוס", "עדיפות", "פרויקט", "הערות", "עמודה מיותרת"]
 SAMPLE = [
     HEADERS,
-    ["יישור קרן", "דנה אלון", datetime(2026, 12, 31), "בתהליך", "גבוהה", "ענף חומרים", "", "x"],  # row 2: duplicate
-    ["כיול מד הספק", "יואב ברק", "15/01/2027", "בתהליך", "גבוהה", "ענף חומרים", "", ""],  # row 3: ok
+    ["יישור קרן", "דנה אלון", datetime(2026, 12, 31), "בתהליך", "גבוהה", "פרויקט חומרים", "", "x"],  # row 2: duplicate
+    ["כיול מד הספק", "יואב ברק", "15/01/2027", "בתהליך", "גבוהה", "פרויקט חומרים", "", ""],  # row 3: ok
     ["", "דנה אלון", None, None, None, None, "אין שם", None],  # row 4: error
     ["משימה עם תאריך שגוי", None, "מחר", "בבדיקה", None, None, None, None],  # row 5: error, two problems
-    ["משימה תקינה אחרת", "נועה לוי", None, None, "רגילה", "ענף חדש", "הערה", None],  # row 6: ok
+    ["משימה תקינה אחרת", "נועה לוי", None, None, "רגילה", "פרויקט חדש", "הערה", None],  # row 6: ok
 ]
 
 
@@ -353,7 +353,7 @@ def test_the_wizard_walks_through_file_mapping_and_preview(sample_ctx, sample_fi
     assert "כבר קיימת" in rows[0][3] and rows[1][3] == "שם המשימה חסר"
     assert "מחר" in rows[2][3] and "בבדיקה" in rows[2][3]  # both problems of row 5
     assert rows[3][2] == "כיול מד הספק" and rows[3][3] == ""
-    expected = {"כפילות": "#FFF3D1", "שגיאה": "#FDE8E6", "תקין": "#E3F4EC"}
+    expected = {"כפילות": "#FFEDD5", "שגיאה": "#FDE8E6", "תקין": "#E3F4EC"}
     for r, row in enumerate(rows):
         assert wizard.table.item(r, 1).background().color().name().upper() == expected[row[1]]
 
@@ -364,7 +364,7 @@ def test_the_summary_counts_rows_and_lists_what_will_be_created(sample_ctx, samp
     text = wizard.summary.text()
     assert "שורות בקובץ: 5 (תקינות: 2, כפילויות: 1, שגיאות: 2)" in text
     assert "ייובאו 2 משימות" in text and "לא ייובאו" in text
-    assert "אנשים (2): יואב ברק, נועה לוי" in text and "ענפים (2): ענף חומרים, ענף חדש" in text
+    assert "אנשים (2): יואב ברק, נועה לוי" in text and "פרויקטים (2): פרויקט חומרים, פרויקט חדש" in text
     assert wizard.skip_radio.isChecked() and not wizard.import_radio.isChecked()  # skipping is the default
 
 
@@ -403,7 +403,7 @@ def test_duplicates_can_be_imported_on_request_and_the_approval_is_asked_again(s
     wizard.approve.setChecked(True)
     wizard.import_radio.setChecked(True)
     assert not wizard.approve.isChecked() and not wizard.import_button.isEnabled()  # the plan changed
-    assert "ייובאו 3 משימות" in wizard.summary.text() and "ענף חומרים" in wizard.summary.text()
+    assert "ייובאו 3 משימות" in wizard.summary.text() and "פרויקט חומרים" in wizard.summary.text()
     wizard.approve.setChecked(True)
     dialogs.expect("say")
     wizard.import_button.click()

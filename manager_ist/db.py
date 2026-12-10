@@ -21,7 +21,7 @@ _DATE_OK = "CHECK ({col} IS NULL OR date({col}) IS {col})"
 
 
 def _lookup(table: str, extra: str = "") -> str:
-    """The shape shared by every simple list (branches, departments, priorities, ...)."""
+    """The shape shared by every simple list (subjects, priorities, ...)."""
     return f"""
     CREATE TABLE {table} (
         id INTEGER PRIMARY KEY,
@@ -37,7 +37,7 @@ _TASK_DATES = ("received_date", "start_date", "original_due", "current_due", "co
 SCHEMA = (
     """
     CREATE TABLE setting (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;"""
-    + "".join(_lookup(t) for t in ("branch", "department", "grp", "subject", "task_type", "priority"))
+    + "".join(_lookup(t) for t in ("subject", "task_type", "priority"))
     + _lookup("status", f",\n        kind TEXT NOT NULL CHECK (kind IN ({_KINDS}))")
     + _lookup("project", ",\n        folder TEXT NOT NULL DEFAULT ''")
     + """
@@ -53,9 +53,6 @@ SCHEMA = (
     CREATE TABLE person (
         id INTEGER PRIMARY KEY,
         name TEXT COLLATE NOCASE NOT NULL UNIQUE CHECK (trim(name) <> ''),
-        branch_id INTEGER REFERENCES branch(id),
-        department_id INTEGER REFERENCES department(id),
-        group_id INTEGER REFERENCES grp(id),
         archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1))
     ) STRICT;
 
@@ -78,9 +75,6 @@ SCHEMA = (
         project_id INTEGER REFERENCES project(id),
         issuer_id INTEGER REFERENCES person(id),
         responsible_id INTEGER REFERENCES person(id),
-        branch_id INTEGER REFERENCES branch(id),
-        department_id INTEGER REFERENCES department(id),
-        group_id INTEGER REFERENCES grp(id),
         priority_id INTEGER REFERENCES priority(id),
         status_id INTEGER NOT NULL REFERENCES status(id),
         """

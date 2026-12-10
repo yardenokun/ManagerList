@@ -180,7 +180,7 @@ def test_the_backup_just_made_is_never_deleted_by_its_own_retention_pass(ws):
     ws.backup_dir.mkdir(exist_ok=True)
     for i in range(10):
         (ws.backup_dir / f"workspace-30000101-00000{i}.db").write_bytes(b"x")
-    ws.repo.add_item("branch", "שינוי")
+    ws.repo.add_item("project", "שינוי")
     made = backup_now(ws)
     assert made.exists()
     assert len(list_backups(ws)) == 10
@@ -299,7 +299,7 @@ def test_a_failure_while_inserting_the_steps_leaves_no_task_behind(repo):
     assert repo.conn.execute("SELECT COUNT(*) FROM task_person").fetchone()[0] == 0
     assert repo.conn.execute("SELECT COUNT(*) FROM task_step").fetchone()[0] == 0
     assert notified == [] and not repo.conn.in_transaction
-    assert repo.add_item("branch", "אחרי הכשל") > 0  # the connection is still usable
+    assert repo.add_item("project", "אחרי הכשל") > 0  # the connection is still usable
 
 
 def test_a_failure_while_replacing_steps_keeps_the_old_task_exactly(repo):
@@ -325,11 +325,11 @@ def test_a_failure_inside_transaction_rolls_back_every_earlier_call(repo):
     notified = []
     repo.on_change = lambda: notified.append(1)
     with pytest.raises(UnicodeEncodeError), repo.transaction():
-        repo.add_item("branch", "ענף")
+        repo.add_item("project", "פרויקט")
         subject = repo.add_item("subject", "נושא")
         repo.add_subtopic(subject, "תת")
         new_task(repo, "משימה", steps=[{"title": BAD_TEXT}])
-    assert repo.list_items("branch", include_archived=True) == []
+    assert repo.list_items("project", include_archived=True) == []
     assert repo.list_items("subject", include_archived=True) == []
     assert repo.list_subtopics(include_archived=True) == []
     assert repo.all_tasks(date(2026, 1, 1)) == [] and notified == [] and not repo.dirty
@@ -338,11 +338,11 @@ def test_a_failure_inside_transaction_rolls_back_every_earlier_call(repo):
 def test_a_caught_user_error_inside_a_transaction_keeps_the_rest(repo):
     """The Excel import skips a bad row and goes on: one refused call must not poison the transaction."""
     with repo.transaction():
-        repo.add_item("branch", "א")
+        repo.add_item("subject", "א")
         with pytest.raises(UserError):
-            repo.add_item("branch", "א")
-        repo.add_item("branch", "ב")
-    assert [b["name"] for b in repo.list_items("branch")] == ["א", "ב"]
+            repo.add_item("subject", "א")
+        repo.add_item("subject", "ב")
+    assert [s["name"] for s in repo.list_items("subject")] == ["א", "ב"]
 
 
 # ======================================================================================================
@@ -362,21 +362,21 @@ def test_blank_and_whitespace_names_are_refused_everywhere(repo):
 
 
 def test_names_are_trimmed_before_the_duplicate_check(repo):
-    repo.add_item("branch", "ענף א")
-    for variant in ("  ענף א", "ענף א\t", "\u00a0ענף א\u00a0"):
+    repo.add_item("subject", "נושא א")
+    for variant in ("  נושא א", "נושא א\t", "\u00a0נושא א\u00a0"):
         with pytest.raises(UserError) as error:
-            repo.add_item("branch", variant)
+            repo.add_item("subject", variant)
         assert str(error.value) == "שם זה כבר קיים"
 
 
 def test_renaming_to_the_same_name_in_another_case_is_allowed(repo):
-    item = repo.add_item("department", "Lab")
-    repo.update_item("department", item, name="LAB")
-    assert repo.list_items("department")[0]["name"] == "LAB"
-    other = repo.add_item("department", "Other")
+    item = repo.add_item("project", "Lab")
+    repo.update_item("project", item, name="LAB")
+    assert repo.list_items("project")[0]["name"] == "LAB"
+    other = repo.add_item("project", "Other")
     with pytest.raises(UserError):
-        repo.update_item("department", other, name="lab")
-    assert repo.list_items("department")[1]["name"] == "Other"
+        repo.update_item("project", other, name="lab")
+    assert repo.list_items("project")[1]["name"] == "Other"
 
 
 def test_people_sort_hebrew_final_letters_niqqud_and_ties(repo):
@@ -579,10 +579,10 @@ def test_check_workspace_leaves_no_side_files_next_to_a_good_database(tmp_path):
 
 def test_closing_after_a_rolled_back_session_makes_no_backup(ws):
     with pytest.raises(UserError):
-        ws.repo.add_item("branch", "")
-    ws.repo.add_item("branch", "א")
+        ws.repo.add_item("subject", "")
+    ws.repo.add_item("subject", "א")
     with pytest.raises(UserError):
-        ws.repo.add_item("branch", "א")
+        ws.repo.add_item("subject", "א")
     ws.repo.dirty = False
     ws.close()
     assert list_backups(ws) == []

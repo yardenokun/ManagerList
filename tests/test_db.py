@@ -52,8 +52,20 @@ def test_new_database_has_our_identity(conn):
 def test_new_database_has_exactly_the_expected_tables(conn):
     names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert names == {
-        "setting", "branch", "department", "grp", "subject", "task_type", "priority", "status", "project",
+        "setting", "subject", "task_type", "priority", "status", "project",
         "subtopic", "person", "task_type_step", "task", "task_person", "task_step",
+    }  # fmt: skip
+
+
+def test_people_and_tasks_have_no_branch_department_or_group(conn):
+    """The organisational fields (ענף, מחלקה, קבוצה) are gone from the schema, not just hidden."""
+    person = [r["name"] for r in conn.execute("PRAGMA table_info(person)")]
+    assert person == ["id", "name", "archived"]
+    task = {r["name"] for r in conn.execute("PRAGMA table_info(task)")}
+    assert task == {
+        "id", "title", "description", "notes", "folder", "type_id", "subject_id", "subtopic_id", "project_id",
+        "issuer_id", "responsible_id", "priority_id", "status_id", "received_date", "start_date",
+        "original_due", "current_due", "completed_date", "created_at", "updated_at", "archived_at",
     }  # fmt: skip
 
 
@@ -116,9 +128,6 @@ def test_status_kinds_match_the_logic_module(conn):
 @pytest.mark.parametrize(
     "table",
     [
-        "branch",
-        "department",
-        "grp",
         "subject",
         "project",
         "subtopic",
@@ -138,7 +147,7 @@ def test_create_in_a_folder_with_spaces_hebrew_and_url_special_characters(tmp_pa
     db.create_database(folder / "workspace.db", "x")
     assert [p.name for p in folder.iterdir()] == ["workspace.db"]  # no .creating leftover
     connection = db.connect(folder / "workspace.db")
-    connection.execute("INSERT INTO branch (name, sort) VALUES ('ענף', 1)")
+    connection.execute("INSERT INTO project (name, sort) VALUES ('פרויקט', 1)")
     connection.commit()
     connection.close()
     assert db.is_intact(folder / "workspace.db")
@@ -251,12 +260,12 @@ def test_valid_iso_dates_and_null_are_accepted(conn, column):
 
 
 def test_names_cannot_be_blank_or_duplicated(conn):
-    conn.execute("INSERT INTO branch (name, sort) VALUES ('ענף', 1)")
+    conn.execute("INSERT INTO subject (name, sort) VALUES ('נושא', 1)")
     with pytest.raises(sqlite3.IntegrityError):
-        conn.execute("INSERT INTO branch (name, sort) VALUES ('   ', 2)")
+        conn.execute("INSERT INTO subject (name, sort) VALUES ('   ', 2)")
     with pytest.raises(sqlite3.IntegrityError):
-        conn.execute("INSERT INTO branch (name, sort) VALUES ('ענף', 3)")
-    conn.execute("INSERT INTO department (name, sort) VALUES ('ענף', 1)")  # other tables have their own names
+        conn.execute("INSERT INTO subject (name, sort) VALUES ('נושא', 3)")
+    conn.execute("INSERT INTO project (name, sort) VALUES ('נושא', 1)")  # other tables have their own names
 
 
 def test_names_are_unique_ignoring_latin_case(conn):
@@ -274,7 +283,7 @@ def test_status_kind_and_archived_flag_are_constrained(conn):
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("INSERT INTO status (name, sort, kind) VALUES ('x', 9, 'finished')")
     with pytest.raises(sqlite3.IntegrityError):
-        conn.execute("INSERT INTO branch (name, sort, archived) VALUES ('x', 1, 2)")
+        conn.execute("INSERT INTO subject (name, sort, archived) VALUES ('x', 1, 2)")
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("INSERT INTO task_step (task_id, position, title, done) VALUES (1, 1, 'x', 2)")
 
@@ -284,10 +293,10 @@ def test_foreign_keys_are_enforced(conn):
         insert_task(conn, status_id=999)
     with pytest.raises(sqlite3.IntegrityError):
         insert_task(conn, responsible_id=999)
-    conn.execute("INSERT INTO branch (name, sort) VALUES ('ענף', 1)")
-    insert_task(conn, branch_id=1)
+    conn.execute("INSERT INTO project (name, sort) VALUES ('פרויקט', 1)")
+    insert_task(conn, project_id=1)
     with pytest.raises(sqlite3.IntegrityError):  # lookups are archived, never deleted
-        conn.execute("DELETE FROM branch WHERE id = 1")
+        conn.execute("DELETE FROM project WHERE id = 1")
     with pytest.raises(sqlite3.IntegrityError):  # a status in use cannot be deleted either
         conn.execute("DELETE FROM status WHERE id = 1")
 
@@ -309,7 +318,7 @@ def test_steps_and_participants_follow_their_task_and_strict_types_hold(conn):
     assert conn.execute("SELECT COUNT(*) FROM task_step").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM task_person").fetchone()[0] == 0
     with pytest.raises(sqlite3.IntegrityError):  # STRICT: text does not fit an INTEGER column
-        conn.execute("INSERT INTO branch (name, sort) VALUES ('x', 'not a number')")
+        conn.execute("INSERT INTO subject (name, sort) VALUES ('x', 'not a number')")
 
 
 # ------------------------------------------------------------------------------------------ header and integrity

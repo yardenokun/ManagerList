@@ -20,16 +20,9 @@ DEMO_NAME = "סביבת עבודה לדוגמה (נתונים מדומים)"
 SEED = 20260101
 DEMO_FOLDERS = "C:\\Manager-ist-Demo"  # does not exist: shows the "folder not found" message when opened
 
-BRANCHES = ("ענף חומרים מתקדמים", "ענף מערכות חישוב", "ענף ניסויים ומעבדות")
-DEPARTMENTS = ("מחלקת אלקטרו־אופטיקה", "מחלקת מכניקה", "מחלקת תוכנה", "מחלקת כימיה", "מחלקת רכש ולוגיסטיקה")
-GROUPS = ("קבוצת לייזרים", "קבוצת חיישנים", "קבוצת מידול", "קבוצת אפיון", "קבוצת תשתיות", "קבוצת בקרת איכות")
-
-# name, branch, department, group (indexes into the lists above; None = not assigned at that level)
 PEOPLE = (
-    ("דנה אלון", 0, 0, 0), ("יואב ברק", 0, 0, 1), ("מיכל גבע", 0, 3, 3), ("נועם דרור", 1, 2, 2),
-    ("הילה זמיר", 1, 2, 2), ("אורי חן", 1, 1, 4), ("רותם טל", 2, 0, 1), ("שירן יובל", 2, 3, 3),
-    ("עומר כפיר", 2, 1, 4), ("ליאור לביא", 0, 4, 5), ("תמר מגן", 1, None, None), ("אלון נחום", None, 4, 5),
-    ("מאיה סער", 2, None, 5), ("איתי פלד", None, None, None),
+    "דנה אלון", "יואב ברק", "מיכל גבע", "נועם דרור", "הילה זמיר", "אורי חן", "רותם טל",
+    "שירן יובל", "עומר כפיר", "ליאור לביא", "תמר מגן", "אלון נחום", "מאיה סער", "איתי פלד",
 )  # fmt: skip
 
 # name, folder
@@ -103,23 +96,9 @@ KIND_CYCLE = (
 )  # fmt: skip
 
 
-def _add_structure(repo: Repo) -> tuple[list[dict], list[int]]:
-    """Organisation, people, subjects and projects. Returns (people with their units, project ids)."""
-    branches = [repo.add_item("branch", n) for n in BRANCHES]
-    departments = [repo.add_item("department", n) for n in DEPARTMENTS]
-    groups = [repo.add_item("grp", n) for n in GROUPS]
-
-    def unit(ids: list[int], index: int | None) -> int | None:
-        return None if index is None else ids[index]
-
-    people = []
-    for name, b, d, g in PEOPLE:
-        fields = {
-            "branch_id": unit(branches, b),
-            "department_id": unit(departments, d),
-            "group_id": unit(groups, g),
-        }
-        people.append({"id": repo.add_person(name, **fields), **fields})
+def _add_structure(repo: Repo) -> tuple[list[int], list[int]]:
+    """People and projects. Returns (person ids, project ids)."""
+    people = [repo.add_person(name) for name in PEOPLE]
     projects = [repo.add_item("project", name, folder=folder) for name, folder in PROJECTS]
     return people, projects
 
@@ -169,7 +148,7 @@ def _steps(rng: random.Random, kind: str, titles: list[str]) -> list[dict]:
     return [{"title": t, "done": i < done} for i, t in enumerate(titles)]
 
 
-def _add_tasks(repo: Repo, rng: random.Random, today: date, people: list[dict], projects: list[int]) -> None:
+def _add_tasks(repo: Repo, rng: random.Random, today: date, people: list[int], projects: list[int]) -> None:
     status_ids = {s["kind"]: s["id"] for s in repo.list_items("status")}
     type_ids = {t["name"]: t["id"] for t in repo.list_items("task_type")}
     priority_ids = [p["id"] for p in repo.list_items("priority")]
@@ -191,7 +170,7 @@ def _add_tasks(repo: Repo, rng: random.Random, today: date, people: list[dict], 
     for i, (title, type_name, subject_id, subtopic_id, project_id) in enumerate(plan):
         kind = KIND_CYCLE[i % len(KIND_CYCLE)]
         responsible = rng.choice(people) if i % 16 != 5 else None  # a few tasks have nobody responsible yet
-        others = [p["id"] for p in people if p is not responsible]
+        others = [p for p in people if p != responsible]
         data = {
             "title": title,
             "description": f"תיאור לדוגמה למשימה: {title}." if i % 4 == 0 else "",
@@ -202,13 +181,11 @@ def _add_tasks(repo: Repo, rng: random.Random, today: date, people: list[dict], 
             "subtopic_id": subtopic_id,
             "project_id": project_id,
             "issuer_id": rng.choice(others) if i % 11 != 3 else None,
-            "responsible_id": responsible["id"] if responsible else None,
+            "responsible_id": responsible,
             "priority_id": rng.choices(priority_ids, weights=(1, 3, 5, 2))[0] if i % 20 != 9 else None,
             "status_id": status_ids[kind],
             **_dates(rng, today, kind, warn_days),
         }
-        if responsible:  # the task belongs to the responsible person's organisational units
-            data.update({k: responsible[k] for k in ("branch_id", "department_id", "group_id")})
         step_titles = repo.type_steps(type_ids[type_name]) or (
             list(STEP_TITLES[: rng.randint(2, 5)]) if rng.random() < 0.4 else []
         )

@@ -168,9 +168,16 @@ def test_a_title_that_starts_with_markup_is_shown_as_typed(empty_page, ctx, qtbo
     assert label.textFormat() == Qt.TextFormat.PlainText or not GuiQt.mightBeRichText(QLabel.text(label))
 
 
-def test_a_department_name_that_starts_with_markup_is_shown_as_typed_in_the_legend(empty_page, ctx, qtbot):
-    department = ctx.repo.add_item("department", "<b>מחקר</b>")
-    add_task(ctx, "משימה", department_id=department)
+@pytest.mark.parametrize("grouping", ["status", "project"])  # the chart starts on the status
+def test_a_category_name_that_starts_with_markup_is_shown_as_typed_in_the_legend(
+    empty_page, ctx, qtbot, grouping
+):
+    if grouping == "status":
+        fields = {"status_id": ctx.repo.add_item("status", "<b>מחקר</b>", kind="in_progress")}
+    else:
+        fields = {"project_id": ctx.repo.add_item("project", "<b>מחקר</b>")}
+    add_task(ctx, "משימה", **fields)
+    empty_page.group_combo.setCurrentIndex(empty_page.group_combo.findData(grouping))
     settle(qtbot, empty_page)
     (row,) = empty_page.donut.rows
     label = row.findChildren(ElidedLabel)[0]
@@ -193,10 +200,11 @@ def test_a_name_with_an_unclosed_bidi_override_cannot_reverse_the_rest_of_the_li
     assert closers >= openers, f"the name leaks an open bidi control into the rest of the line: {details!r}"
 
 
-def test_a_huge_title_and_a_huge_department_name_do_not_slow_or_widen_the_page(empty_page, ctx, qtbot):
+def test_a_huge_title_and_a_huge_project_name_do_not_slow_or_widen_the_page(empty_page, ctx, qtbot):
     huge = "מילה" * 20000
-    department = ctx.repo.add_item("department", huge)
-    add_task(ctx, huge, department_id=department)
+    project = ctx.repo.add_item("project", huge)
+    add_task(ctx, huge, project_id=project)
+    empty_page.group_combo.setCurrentIndex(empty_page.group_combo.findData("project"))
     t0 = time.perf_counter()
     settle(qtbot, empty_page)
     qtbot.wait(50)
@@ -206,23 +214,6 @@ def test_a_huge_title_and_a_huge_department_name_do_not_slow_or_widen_the_page(e
     assert title_label(item).width() <= item.width()
     assert len(QLabel.text(title_label(item))) < len(huge)
     assert empty_page.donut.rows[0].findChildren(ElidedLabel)[0].width() <= empty_page.donut.rows[0].width()
-
-
-# ------------------------------------------------------------------------------------------------ rates
-
-
-def test_the_completion_rate_never_reads_100_while_a_task_is_still_open(empty_page, ctx, monkeypatch, qtbot):
-    """999 of 1000 tasks done is 99.9 %: '100%' (and a full bar) would say that nothing is left."""
-    rows = [
-        logic.TaskRow(id=i, title=f"משימה {i}", status_kind="done").derive(date.today())
-        for i in range(1, 1000)
-    ]
-    rows.append(logic.TaskRow(id=1000, title="אחרונה", status_kind="in_progress").derive(date.today()))
-    monkeypatch.setattr(ctx, "filtered", lambda *a, **k: rows)
-    empty_page.refresh()
-    assert numbers(empty_page)["done"] == "999"
-    assert numbers(empty_page)["rate"] != "100%"
-    assert empty_page.rate_bar.value() < 100
 
 
 # ------------------------------------------------------------------------------------------------ clicking while data changes
@@ -467,8 +458,8 @@ def test_many_redraws_do_not_pile_up_widgets(page, demo_ctx, qtbot):
 
 def make_big(ws, count: int) -> None:
     repo = ws.repo
-    departments = [repo.add_item("department", f"מחלקה {i}") for i in range(6)]
-    people = [repo.add_person(f"עובד {i}", department_id=departments[i % 6]) for i in range(25)]
+    projects = [repo.add_item("project", f"פרויקט {i}") for i in range(6)]
+    people = [repo.add_person(f"עובד {i}") for i in range(25)]
     statuses = [s["id"] for s in repo.list_items("status")]
     today = date.today()
     with repo.transaction():
@@ -478,7 +469,7 @@ def make_big(ws, count: int) -> None:
                     "title": f"משימה {i}",
                     "status_id": statuses[i % len(statuses)],
                     "responsible_id": people[i % 25],
-                    "department_id": departments[i % 6],
+                    "project_id": projects[i % 6],
                     "current_due": (today + timedelta(days=i % 90 - 45)).isoformat() if i % 5 else None,
                 },
                 [],
@@ -491,7 +482,7 @@ def test_five_hundred_rows_and_rapid_user_actions_stay_consistent(ws, qtbot):
     ctx = AppContext(ws)
     page = make_page(ctx, qtbot)
     rng = random.Random(20261210)
-    departments = [d["id"] for d in ctx.repo.list_items("department")]
+    projects = [p["id"] for p in ctx.repo.list_items("project")]
     people = [p["id"] for p in ctx.repo.list_people()]
     statuses = [s["id"] for s in ctx.repo.list_items("status")]
     keys = list(logic.GROUPINGS)
@@ -499,7 +490,7 @@ def test_five_hundred_rows_and_rapid_user_actions_stay_consistent(ws, qtbot):
     for step in range(120):
         action = rng.choice(
             [
-                "dept",
+                "project",
                 "person",
                 "status",
                 "text",
@@ -514,8 +505,8 @@ def test_five_hundred_rows_and_rapid_user_actions_stay_consistent(ws, qtbot):
                 "day",
             ]
         )
-        if action == "dept":
-            ctx.filters.set(department_id=rng.choice([None, *departments]))
+        if action == "project":
+            ctx.filters.set(project_id=rng.choice([None, *projects]))
         elif action == "person":
             ctx.filters.set(responsible_id=rng.choice([None, *people]))
         elif action == "status":
@@ -527,7 +518,7 @@ def test_five_hundred_rows_and_rapid_user_actions_stay_consistent(ws, qtbot):
         elif action == "group":
             page.group_combo.setCurrentIndex(page.group_combo.findData(rng.choice(keys)))
         elif action == "save":
-            add_task(ctx, f"חדשה {step}", days=rng.randint(-20, 20), department_id=rng.choice(departments))
+            add_task(ctx, f"חדשה {step}", days=rng.randint(-20, 20), project_id=rng.choice(projects))
         elif action == "archive":
             target = rng.choice(ctx.tasks())
             ctx.repo.set_task_archived(target.id, not target.archived)
@@ -637,9 +628,9 @@ def test_every_window_size_paints_without_an_exception(demo_ctx, qtbot, size):
 
 
 def test_the_filter_drop_downs_of_the_page_ignore_the_wheel_without_focus(page, demo_ctx):
-    """The same wheel problem on the 14 filter drop-downs: the numbers of the whole page would change silently."""
+    """The same wheel problem on the 10 filter drop-downs: the numbers of the whole page would change silently."""
     before = numbers(page)
-    for field in ("department_id", "status_id", "branch_id", "year", "month"):
+    for field in ("project_id", "status_id", "responsible_id", "year", "month"):
         combo = page.filter_panel.combos[field]
         assert not combo.hasFocus()
         for delta in (-120, -120, -120):
@@ -656,7 +647,7 @@ def test_a_workspace_file_that_cannot_be_written_is_reported_once_per_change_and
 
     monkeypatch.setattr(demo_ctx.workspace, "save_prefs", refuse)
     dialogs.expect("error", None, None)
-    page.group_combo.setCurrentIndex(page.group_combo.findData("status"))
+    page.group_combo.setCurrentIndex(page.group_combo.findData("responsible"))  # not "status": it is the default
     page.group_combo.setCurrentIndex(page.group_combo.findData("priority"))
     assert dialogs.texts("error") == ["לא ניתן לשמור את העדפות סביבת העבודה"] * 2
     assert page.group_combo.currentData() == "priority"

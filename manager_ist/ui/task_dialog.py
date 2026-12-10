@@ -45,9 +45,6 @@ CHOICES = {
     "project_id": ("פרויקט", "project"),
     "issuer_id": ("נותן המשימה", "person"),
     "responsible_id": ("אחראי משימה", "person"),
-    "branch_id": ("ענף", "branch"),
-    "department_id": ("מחלקה", "department"),
-    "group_id": ("קבוצה", "grp"),
     "priority_id": ("עדיפות", "priority"),
     "status_id": ("סטטוס", "status"),
 }
@@ -60,9 +57,8 @@ DATES = {
 }
 ROW_HEIGHT = 28  # list rows (steps, people): a comfortable click target
 LABELS = {**{field: label for field, (label, _source) in CHOICES.items()}, **DATES, "subtopic_id": "תת־נושא"}
-UNITS = ("branch_id", "department_id", "group_id")  # filled in from the responsible person
 # what "save and add another" keeps for the next task of the same series
-KEPT = ("type_id", "subject_id", "subtopic_id", "project_id", "issuer_id", "responsible_id", *UNITS, "priority_id")
+KEPT = ("type_id", "subject_id", "subtopic_id", "project_id", "issuer_id", "responsible_id", "priority_id")
 
 
 def _button(text: str, icon_name: str | None = None, primary: bool = False) -> QPushButton:
@@ -246,7 +242,6 @@ class TaskDialog(QDialog):
         self.saved_ids: list[int] = []
         self._quiet = True  # True while the form is filled in: the fields do not react to each other
         self._original_follows = False  # the original due date copies the current one until it is set by hand
-        self._user_units: set[str] = set()  # organisational units chosen by the user (never overwritten)
         self.setWindowTitle("הוספת משימה" if task_id is None else f"עריכת משימה #{task_id}")
         self.setModal(True)
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowMinMaxButtonsHint)
@@ -368,12 +363,9 @@ class TaskDialog(QDialog):
         page = QWidget()
         grid = self._grid(page)
         self._field(grid, 0, 0, "issuer_id")
-        self._field(grid, 0, 2, "branch_id")
-        self._field(grid, 1, 0, "department_id")
-        self._field(grid, 1, 2, "group_id")
-        self._pair(grid, 2, 0, "משתתפים נוספים", self.participant_search, span=3)
-        grid.addWidget(self.participants, 3, 0, 1, 4)
-        grid.setRowStretch(3, 1)
+        self._pair(grid, 1, 0, "משתתפים נוספים", self.participant_search, span=3)
+        grid.addWidget(self.participants, 2, 0, 1, 4)
+        grid.setRowStretch(2, 1)
         return page
 
     def _dates_tab(self) -> QWidget:
@@ -427,7 +419,7 @@ class TaskDialog(QDialog):
             self.title, combos["type_id"], combos["responsible_id"], dates["current_due"], combos["priority_id"],
             combos["status_id"], self.tabs,
             self.description, combos["subject_id"], combos["subtopic_id"], combos["project_id"],
-            combos["issuer_id"], combos["branch_id"], combos["department_id"], combos["group_id"],
+            combos["issuer_id"],
             self.participant_search, self.participants,
             dates["received_date"], dates["start_date"], dates["original_due"], dates["completed_date"],
             steps.new_step, steps.add_button, steps.list, steps.remove_button, steps.up_button,
@@ -461,8 +453,6 @@ class TaskDialog(QDialog):
         self.combos["type_id"].currentIndexChanged.connect(self._steps_source_changed)
         self.combos["responsible_id"].currentIndexChanged.connect(self._responsible_changed)
         self.combos["status_id"].currentIndexChanged.connect(self._sync_status)
-        for field in UNITS:
-            self.combos[field].currentIndexChanged.connect(lambda _i, f=field: self._unit_chosen(f))
         self.dates["current_due"].changed.connect(self._due_changed)
         self.dates["original_due"].changed.connect(self._original_changed)
         self.copy_steps.toggled.connect(self._steps_source_changed)
@@ -490,7 +480,6 @@ class TaskDialog(QDialog):
         self.steps.set_steps(task.get("steps", []))
         self.steps.touched = False
         self._original_follows = self.dates["original_due"].date_iso() is None
-        self._user_units = {field for field in UNITS if task.get(field) is not None}
         self._quiet = False
         self._sync_status()
         if self.task_id is None:
@@ -539,22 +528,10 @@ class TaskDialog(QDialog):
         if not self._quiet:
             self._fill_subtopics(self.combos["subtopic_id"].currentData())
 
-    def _unit_chosen(self, field: str) -> None:
-        if not self._quiet:
-            self._user_units.add(field)
-
     def _responsible_changed(self) -> None:
-        """Units the user has not chosen follow the responsible person; people are not listed twice."""
-        if self._quiet:
-            return
-        person = self._people.get(self.combos["responsible_id"].currentData())
-        for field in UNITS:
-            if field not in self._user_units:
-                combo = self.combos[field]
-                combo.blockSignals(True)
-                combo.setCurrentIndex(max(combo.findData(person[field] if person else None), 0))
-                combo.blockSignals(False)
-        self._filter_participants()
+        """People are not listed twice: the responsible person is not offered as an additional participant."""
+        if not self._quiet:
+            self._filter_participants()
 
     def _sync_status(self) -> None:
         """The completion date exists only for a status of kind 'done' (and starts as today)."""
@@ -657,11 +634,9 @@ class TaskDialog(QDialog):
             self.accept()
             return
         self.cancel_button.setText("סגירה")
-        chosen = self._user_units
         # the next task starts with the context of the series (see KEPT) and nothing else
         self._load({**{field: data[field] for field in KEPT}, "participants": participants,
                     "status_id": self._default_status()})  # fmt: skip
-        self._user_units &= chosen  # units that were only filled in from the person stay automatic
         self._initial = self._collect()
         self.tabs.setCurrentIndex(0)
         self.title.setFocus()

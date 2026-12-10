@@ -36,6 +36,8 @@ COLORS = {
     "danger": "#B42318",
     "danger_soft": "#FDE8E6",
     "danger_border": "#E8B4AE",
+    "blue": "#2563EB",  # the total-tasks card
+    "yellow": "#EAB308",  # the in-progress card
 }
 
 # Deadline state (logic.DEADLINE_*) -> (dot colour, text colour, soft background). A colour is always shown
@@ -43,7 +45,7 @@ COLORS = {
 _GREY = ("#98A2B3", "#475467", "#F0F2F6")
 DEADLINE_COLORS = {
     logic.DEADLINE_OK: ("#22A06B", "#146C43", "#E3F4EC"),
-    logic.DEADLINE_SOON: ("#E8A317", "#8A5A00", "#FFF3D1"),
+    logic.DEADLINE_SOON: ("#F97316", "#9A3412", "#FFEDD5"),  # orange
     logic.DEADLINE_OVERDUE: ("#D92D20", "#B42318", "#FDE8E6"),
     logic.DEADLINE_NONE: _GREY,
     logic.DEADLINE_CLOSED: _GREY,

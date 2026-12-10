@@ -50,7 +50,7 @@ def tree(root: Path):
 def closed(tmp_path):
     """A valid workspace folder that is not open (so its files can be damaged)."""
     ws = create_workspace(str(tmp_path), "סביבה סגורה")
-    ws.repo.add_item("branch", "ענף")
+    ws.repo.add_item("project", "פרויקט")
     ws.close()
     return tmp_path / "סביבה סגורה"
 
@@ -99,15 +99,15 @@ def test_a_write_blocked_by_another_connection_fails_cleanly(ws):
     other.execute("BEGIN IMMEDIATE")
     try:
         with pytest.raises(UserError) as caught:
-            ws.repo.add_item("branch", "נחסם")
+            ws.repo.add_item("subject", "נחסם")
         assert HEBREW.search(str(caught.value))
     finally:
         other.execute("ROLLBACK")
         other.close()
     assert not ws.conn.in_transaction
     assert ws.repo.dirty is False and changes == []
-    ws.repo.add_item("branch", "אחרי השחרור")
-    assert [b["name"] for b in ws.repo.list_items("branch")] == ["אחרי השחרור"]
+    ws.repo.add_item("subject", "אחרי השחרור")
+    assert [i["name"] for i in ws.repo.list_items("subject")] == ["אחרי השחרור"]
     assert changes == [1]
 
 
@@ -221,7 +221,7 @@ def test_a_read_only_database_opens_but_cannot_be_changed_silently(closed):
         opened = open_workspace(str(closed))
         try:
             with pytest.raises(UserError):
-                opened.repo.add_item("branch", "לא ייכתב")
+                opened.repo.add_item("subject", "לא ייכתב")
             assert opened.repo.dirty is False
         finally:
             opened.close()  # not dirty: no backup attempt, no exception
@@ -271,7 +271,7 @@ def test_special_characters_in_the_parent_folder_and_every_spelling_of_the_path(
     parent.mkdir()
     ws = create_workspace(str(parent), SPECIAL + " %41%2F")
     folder = ws.folder
-    ws.repo.add_item("branch", "x")
+    ws.repo.add_item("subject", "x")
     assert backup_now(ws).is_file()
     ws.close()
     for spelling in (str(folder), folder.as_posix(), str(folder) + "\\", str(folder).upper()):
@@ -286,15 +286,18 @@ def test_special_characters_in_the_parent_folder_and_every_spelling_of_the_path(
 # ------------------------------------------------------------------------------------------ SQL safety
 
 HOSTILE_TABLES = [
-    "branch; DROP TABLE task; --",
+    "subject; DROP TABLE task; --",
     "sqlite_master",
     "task",
     "person",
     "subtopic",
     "task_step",
-    "BRANCH",
-    "branch ",
-    "grp\x00",
+    "SUBJECT",
+    "subject ",
+    "project\x00",
+    "branch",  # the organisational lists were removed: they are not lookup tables any more
+    "department",
+    "grp",
     "' OR '1'='1",
     "",
 ]
@@ -302,7 +305,7 @@ HOSTILE_TABLES = [
 
 def test_hostile_table_and_field_names_never_reach_sql(ws):
     repo = ws.repo
-    item = repo.add_item("branch", "נקי")
+    item = repo.add_item("subject", "נקי")
     statements = []
     ws.conn.set_trace_callback(statements.append)
     for table in HOSTILE_TABLES:
@@ -320,20 +323,19 @@ def test_hostile_table_and_field_names_never_reach_sql(ws):
                 repo.usage_count(table, item)
     for field in ("name; DROP TABLE task", "archived", "id", "sort", "kind", "folder", "' OR 1=1 --"):
         with pytest.raises(ValueError):
-            repo.update_item("branch", item, **{field: "x"})
+            repo.update_item("subject", item, **{field: "x"})
         with pytest.raises(ValueError):
-            repo.add_item("branch", "z", **{field: "x"})
-        with pytest.raises(ValueError):
+            repo.add_item("subject", "z", **{field: "x"})
+        with pytest.raises(TypeError):  # a person has only a name: any other field is refused by the signature
             repo.update_person(item, **{field: "x"})
     assert statements == []  # all of it was refused before any SQL was built
-    assert [b["name"] for b in repo.list_items("branch")] == ["נקי"]
+    assert [i["name"] for i in repo.list_items("subject")] == ["נקי"]
 
 
 def test_hostile_values_are_stored_as_plain_text(ws):
     repo = ws.repo
     evil = "x'); DROP TABLE task; --"
-    branch = repo.add_item("branch", evil)
-    person = repo.add_person(evil + "2", branch_id=branch)
+    person = repo.add_person(evil + "2")
     subject = repo.add_item("subject", evil + "3")
     repo.add_subtopic(subject, evil + "4")
     repo.add_item("project", evil + "5", folder=evil)
@@ -345,7 +347,8 @@ def test_hostile_values_are_stored_as_plain_text(ws):
     )
     got = repo.get_task(task)
     assert got["title"] == evil and got["description"] == evil and got["steps"][0]["title"] == evil
-    assert repo.list_items("branch")[0]["name"] == evil
+    assert repo.list_people()[0]["name"] == evil + "2"
+    assert repo.list_items("subject")[0]["name"] == evil + "3"
     assert repo.list_items("project")[0]["folder"] == evil
     assert repo.workspace_name() == evil
     tables = {r[0] for r in ws.conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
@@ -356,12 +359,12 @@ def test_hostile_values_are_stored_as_plain_text(ws):
 
 
 def test_moving_by_two_places_keeps_the_other_items_in_order(ws):
-    ids = [ws.repo.add_item("branch", name) for name in "abcd"]
+    ids = [ws.repo.add_item("subject", name) for name in "abcd"]
     try:
-        ws.repo.move_item("branch", ids[0], 2)
+        ws.repo.move_item("subject", ids[0], 2)
     except ValueError:
         return  # refusing anything but -1/+1 is fine too
-    assert [b["name"] for b in ws.repo.list_items("branch")] == ["b", "c", "a", "d"]
+    assert [i["name"] for i in ws.repo.list_items("subject")] == ["b", "c", "a", "d"]
 
 
 def test_a_subtopic_cannot_smuggle_in_an_archived_subject(ws):
@@ -403,7 +406,7 @@ def test_a_connection_cannot_be_used_from_another_thread(ws):
 
     def use():
         try:
-            ws.repo.list_items("branch")
+            ws.repo.list_items("subject")
         except BaseException as e:
             caught.append(e)
 
@@ -427,11 +430,11 @@ def test_check_workspace_is_safe_in_worker_threads_while_the_gui_thread_writes(w
     for thread in threads:
         thread.start()
     for i in range(60):
-        ws.repo.add_item("branch", f"ענף {i}")
+        ws.repo.add_item("subject", f"נושא {i}")
     for thread in threads:
         thread.join(120)
     assert errors == []
-    assert len(ws.repo.list_items("branch")) == 60
+    assert len(ws.repo.list_items("subject")) == 60
 
 
 # ------------------------------------------------------------------------------------------ remembered paths

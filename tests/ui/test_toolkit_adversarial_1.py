@@ -105,14 +105,14 @@ def table(qtbot):
 def data(ctx):
     r = ctx.repo
     d = SimpleNamespace()
-    d.north, d.south = r.add_item("branch", "ענף צפון"), r.add_item("branch", "ענף דרום")
+    d.alpha, d.beta = r.add_item("project", "פרויקט אלפא"), r.add_item("project", "פרויקט בטא")
     d.proteins, d.cultures = r.add_item("subject", "חלבונים"), r.add_item("subject", "תרביות")
     d.expression = r.add_subtopic(d.proteins, "ביטוי")
     d.culture_expression = r.add_subtopic(d.cultures, "ביטוי")
     d.dana = r.add_person("דנה כהן")
     for title, due in (("א", "2025-03-05"), ("ב", "2026-12-20"), ("ג", "2027-01-10")):
         r.save_task(
-            {"title": title, "current_due": due, "responsible_id": d.dana, "branch_id": d.north}, [], []
+            {"title": title, "current_due": due, "responsible_id": d.dana, "project_id": d.alpha}, [], []
         )
     ctx.set_today(TODAY)
     return d
@@ -147,8 +147,8 @@ def scrolled_panel(qtbot, ctx, data):
 
 
 def test_scrolling_the_page_over_a_drop_down_never_changes_a_filter(ctx, scrolled_panel):
-    """A wheel turn over a field that has no focus scrolls the page; it must not silently change 'ענף'."""
-    for field in ("branch_id", "subject_id", "month", "year"):
+    """A wheel turn over a field that has no focus scrolls the page; it must not silently change 'פרויקט'."""
+    for field in ("project_id", "subject_id", "month", "year"):
         for delta in (-120, 120, -120):
             wheel(scrolled_panel.combos[field], delta)
     assert ctx.filters.value.active_count() == 0, ctx.filters.value
@@ -197,9 +197,9 @@ def test_a_failed_reload_does_not_wedge_the_panel(qtbot, ctx, panel, data, monke
     with qtbot.capture_exceptions():
         ctx.data_changed.emit()
     monkeypatch.setattr(ctx.repo, "list_people", real)  # the database is back; nothing reloads the panel yet
-    combo = panel.combos["branch_id"]
-    combo.setCurrentIndex(combo.findData(data.south))
-    assert ctx.filters.value.branch_id == data.south, "the panel ignores the user after one failed reload"
+    combo = panel.combos["project_id"]
+    combo.setCurrentIndex(combo.findData(data.beta))
+    assert ctx.filters.value.project_id == data.beta, "the panel ignores the user after one failed reload"
 
 
 def test_collapse_narrow_expand_in_a_page_arranges_for_the_new_width(qtbot, ctx, data):
@@ -229,14 +229,14 @@ def test_collapse_narrow_expand_in_a_page_arranges_for_the_new_width(qtbot, ctx,
 
 
 def test_a_very_long_name_does_not_make_the_drop_down_wider_than_the_screen(qtbot, ctx, data):
-    ctx.repo.add_item("branch", "ענף " + "מאוד " * 150)  # a pasted paragraph
+    ctx.repo.add_item("project", "פרויקט " + "מאוד " * 150)  # a pasted paragraph
     panel = FilterPanel(ctx)
     qtbot.addWidget(panel)
     panel.resize(1134, 300)
     panel.show()
     qtbot.waitExposed(panel)
     screen = panel.screen().availableGeometry()
-    combo = panel.combos["branch_id"]
+    combo = panel.combos["project_id"]
     assert combo.view().minimumWidth() <= screen.width()
     combo.showPopup()
     try:
@@ -247,24 +247,37 @@ def test_a_very_long_name_does_not_make_the_drop_down_wider_than_the_screen(qtbo
 
 
 def test_hostile_names_are_listed_verbatim_and_select_the_right_id(qtbot, ctx, data):
-    names = ["‏ענף‎ with RTL ‮mark", "<b>bold</b> & ampersand", "שורה\nשנייה", "  ", "א" * 3000]
+    names = ["‏פרויקט‎ with RTL ‮mark", "<b>bold</b> & ampersand", "שורה\nשנייה", "  ", "א" * 3000]
     added = {}
     for name in names:
         try:
-            added[name] = ctx.repo.add_item("branch", name)
+            added[name] = ctx.repo.add_item("project", name)
         except Exception:
             continue
     ctx.refresh()
     panel = FilterPanel(ctx)
     qtbot.addWidget(panel)
-    combo = panel.combos["branch_id"]
+    combo = panel.combos["project_id"]
     for name, item_id in added.items():
         index = combo.findData(item_id)
         assert index > 0 and combo.itemText(index) == name.strip()
         combo.setCurrentIndex(index)
-        assert ctx.filters.value.branch_id == item_id
+        assert ctx.filters.value.project_id == item_id
     combo.setCurrentIndex(0)
-    assert ctx.filters.value.branch_id is None
+    assert ctx.filters.value.project_id is None
+
+
+def test_hostile_text_in_the_name_box_is_taken_as_plain_words(qtbot, ctx, panel, data):
+    """Quotes, wildcards, markup, bidi marks and a huge paste are only text to look for: no error, no match by
+    accident, and the box and the state keep the text exactly as typed."""
+    for text in ("'; DROP TABLE task; --", "%", "_", "<b>א</b>", "‮אב", "\\", "א" * 5000, " " * 40):
+        with qtbot.capture_exceptions() as caught:
+            panel.title_edit.setText(text)
+            qtbot.keyClick(panel.title_edit, Qt.Key.Key_Return)
+        assert caught == [] and ctx.filters.value.title == text == panel.title_edit.text()
+        assert [r.title for r in ctx.filtered()] == ([] if text.strip() else [r.title for r in ctx.tasks()])
+    panel.title_edit.clear()
+    assert len(ctx.filtered()) == 3
 
 
 def test_the_panel_follows_the_state_through_random_user_and_data_actions(qtbot, ctx, panel, data):
@@ -272,11 +285,14 @@ def test_the_panel_follows_the_state_through_random_user_and_data_actions(qtbot,
     rng = random.Random(7)
     ctx.repo.add_person("אבי לוי")
     for _ in range(150):
-        action = rng.choice(["pick", "pick", "pick", "reset", "refresh", "toggle", "external", "date"])
+        action = rng.choice(["pick", "pick", "pick", "reset", "refresh", "toggle", "external", "date", "name"])
         if action == "pick":
             field = rng.choice(list(panel.combos))
             combo = panel.combos[field]
             combo.setCurrentIndex(rng.randrange(combo.count()))
+        elif action == "name":
+            panel.title_edit.setText(rng.choice(["", "א", "משימה", "  ב  ג "]))
+            qtbot.keyClick(panel.title_edit, Qt.Key.Key_Return)  # Enter applies the text without the pause
         elif action == "reset":
             panel.reset_button.click()
         elif action == "refresh":
@@ -285,7 +301,9 @@ def test_the_panel_follows_the_state_through_random_user_and_data_actions(qtbot,
             panel.toggle_button.click()
         elif action == "external":
             ctx.filters.set(
-                branch_id=rng.choice([None, data.north, data.south]), month=rng.choice([None, 3, 12])
+                project_id=rng.choice([None, data.alpha, data.beta]),
+                month=rng.choice([None, 3, 12]),
+                title=rng.choice(["", "ג", "משימה"]),
             )
         else:
             panel.date_from.set_date_iso(rng.choice([None, "2026-01-01", "2026-12-31"]))
@@ -293,6 +311,7 @@ def test_the_panel_follows_the_state_through_random_user_and_data_actions(qtbot,
         for field, combo in panel.combos.items():
             assert combo.currentData() == getattr(f, field), (action, field, f)
         assert panel.date_from.date_iso() == f.date_from and panel.date_to.date_iso() == f.date_to
+        assert panel.title_edit.text() == f.title, (action, f)
         suffix = f" ({f.active_count()})" if f.active_count() else ""
         assert panel.reset_button.text() == "איפוס מסננים" + suffix
         if f.date_from and f.date_to:
@@ -305,7 +324,7 @@ def test_deleting_the_panel_leaves_the_context_quiet(qtbot, ctx, data):
     shiboken6.delete(panel)
     with qtbot.capture_exceptions() as exceptions:
         ctx.refresh()
-        ctx.filters.set(branch_id=data.north)
+        ctx.filters.set(project_id=data.alpha, title="משימה")
         ctx.filters.reset()
         QApplication.processEvents()
     assert exceptions == []
@@ -317,15 +336,20 @@ def test_two_panels_on_one_context_show_the_same_state(qtbot, ctx, data):
         qtbot.addWidget(p)
     seen = []
     ctx.filters.changed.connect(lambda: seen.append(1))
-    first.combos["branch_id"].setCurrentIndex(first.combos["branch_id"].findData(data.south))
-    assert second.combos["branch_id"].currentData() == data.south and len(seen) == 1
+    first.combos["project_id"].setCurrentIndex(first.combos["project_id"].findData(data.beta))
+    assert second.combos["project_id"].currentData() == data.beta and len(seen) == 1
     second.reset_button.click()
-    assert first.combos["branch_id"].currentData() is None and len(seen) == 2
-    ctx.repo.add_item("branch", "ענף מערב")
+    assert first.combos["project_id"].currentData() is None and len(seen) == 2
+    ctx.repo.add_item("project", "פרויקט גמא")
     ctx.refresh()
-    assert "ענף מערב" in [
-        first.combos["branch_id"].itemText(i) for i in range(first.combos["branch_id"].count())
+    assert "פרויקט גמא" in [
+        first.combos["project_id"].itemText(i) for i in range(first.combos["project_id"].count())
     ]
+    first.title_edit.setText("משימה")
+    qtbot.keyClick(first.title_edit, Qt.Key.Key_Return)
+    assert second.title_edit.text() == "משימה" and len(seen) == 3  # the other panel shows the name too
+    second.reset_button.click()
+    assert first.title_edit.text() == "" and len(seen) == 4
 
 
 def test_a_large_organisation_reloads_quickly(qtbot, ctx):
@@ -349,11 +373,11 @@ def test_collapsed_panel_with_every_filter_has_only_hebrew_and_digits(
     qtbot, ctx, panel, data, latin_leftovers
 ):
     ctx.filters.set(
-        branch_id=data.north, subject_id=data.proteins, subtopic_id=data.expression, month=3, year=2026,
-        date_from="2026-01-01", text="תא",
+        project_id=data.alpha, subject_id=data.proteins, subtopic_id=data.expression, month=3, year=2026,
+        date_from="2026-01-01", text="תא", title="משימה",
     )  # fmt: skip
     panel.toggle_button.click()
-    assert panel.toggle_button.text() == "מסננים פעילים: 6"
+    assert panel.toggle_button.text() == "מסננים פעילים: 7"
     assert latin_leftovers(panel) == []
 
 
@@ -456,7 +480,7 @@ def test_random_refreshes_sorts_and_selections_keep_the_selected_set_exact(qtbot
             )
             expected ^= {int(cell(table, row, "id"))}
         elif action == "columns":
-            table.set_visible_columns(rng.sample(KEYS, rng.randrange(0, 16)))
+            table.set_visible_columns(rng.sample(KEYS, rng.randrange(0, len(KEYS) + 1)))
         elif action == "all":
             table.selectAll()
             expected = set(ids(table))

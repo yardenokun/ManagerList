@@ -130,8 +130,8 @@ def test_a_workbook_flag_that_cannot_be_saved_does_not_make_a_committed_write_fa
 
         monkeypatch.setattr(ws, "save_prefs", refuse)
         with qtbot.waitSignal(ctx.data_changed, timeout=2000):
-            ws.repo.add_item("branch", "סניף חדש")  # must not raise
-        assert [b["name"] for b in ws.repo.list_items("branch")] == ["סניף חדש"]
+            ws.repo.add_item("project", "פרויקט חדש")  # must not raise
+        assert [b["name"] for b in ws.repo.list_items("project")] == ["פרויקט חדש"]
     finally:
         ctx.repo.on_change = None
         ctx.deleteLater()

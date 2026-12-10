@@ -555,6 +555,16 @@ def test_a_damaged_column_list_in_the_preferences_is_ignored(ctx, three, qtbot):
     assert make_page(ctx, qtbot).table.visible_columns() == [key for key, _t, shown, _c in COLUMNS if shown]
 
 
+def test_columns_saved_before_the_organisation_fields_were_removed_are_ignored(ctx, three, qtbot):
+    ctx.workspace.prefs["task_columns"] = ["id", "title", "branch", "department", "group", "status"]
+    page = make_page(ctx, qtbot)
+    assert page.table.visible_columns() == ["id", "title", "status"]
+    for removed in ("ענף", "מחלקה", "קבוצה"):
+        assert removed not in menu_texts(page.columns_menu)
+    ctx.workspace.prefs["task_columns"] = ["branch", "department", "group"]  # nothing valid is left: the defaults
+    assert make_page(ctx, qtbot).table.visible_columns() == [key for key, _t, shown, _c in COLUMNS if shown]
+
+
 def test_a_failure_to_save_the_columns_is_reported(ctx, three, qtbot, dialogs, monkeypatch):
     page = make_page(ctx, qtbot)
 
@@ -563,9 +573,9 @@ def test_a_failure_to_save_the_columns_is_reported(ctx, three, qtbot, dialogs, m
 
     monkeypatch.setattr(ctx.workspace, "save_prefs", refuse)
     dialogs.expect("error")
-    action(page.columns_menu, "ענף").setChecked(True)
+    action(page.columns_menu, "סוג משימה").setChecked(True)  # hidden by default
     assert "העדפות" in dialogs.texts("error")[0]
-    assert "branch" in page.table.visible_columns()  # the change itself still applies
+    assert "type" in page.table.visible_columns()  # the change itself still applies
 
 
 # ------------------------------------------------------------------------------------------------ export

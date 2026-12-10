@@ -36,7 +36,7 @@ manager_ist/
   ui/dashboard.py             DashboardPage
   ui/tasks_page.py            TasksPage
   ui/task_dialog.py           TaskDialog (add / edit)
-  ui/settings_page.py         SettingsPage (12 sections)
+  ui/settings_page.py         SettingsPage (11 sections)
   ui/settings_lists.py        the list editors the settings sections are made of
   ui/excel_ui.py              import wizard, export/refresh dialogs
   ui/main_window.py           MainWindow: right sidebar, header, page stack
@@ -52,7 +52,7 @@ Pages are ordinary widgets: `DashboardPage(ctx, parent=None)`, `TasksPage(ctx, p
 <folder chosen by the user>/
   workspace.db          SQLite (authoritative)
   workspace.json        workspace-specific UI preferences + workbook sync state (NOT authoritative; recreated
-                        with defaults if missing or corrupt): {"task_columns": [...], "group_by": "department",
+                        with defaults if missing or corrupt): {"task_columns": [...], "group_by": "status",
                         "workbook": {"signature": "...", "refreshed_at": "...", "stale": true}}
   מנהל-יסט.xlsx          the management workbook (created empty with the workspace, then by explicit refreshes)
   backups/              workspace-YYYYMMDD-HHMMSS.db (sqlite backup API, newest 10 kept)
@@ -74,15 +74,15 @@ setting(key TEXT PRIMARY KEY, value TEXT NOT NULL)                 -- workspace_
                                                                    -- urgent_limit
 -- one shape for every simple list: id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, sort INTEGER NOT NULL,
 -- archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)), CHECK(trim(name) <> '')
-branch, department, grp, subject, task_type, priority            -- (+ the extras below)
+subject, task_type, priority                                     -- (+ the extras below)
 status      (+ kind TEXT NOT NULL CHECK(kind IN (<logic.STATUS_KINDS>)))
 project     (+ folder TEXT NOT NULL DEFAULT '')
 subtopic    (+ subject_id INTEGER NOT NULL REFERENCES subject; UNIQUE(subject_id, name) instead of UNIQUE(name))
-person      (id, name NOT NULL UNIQUE, branch_id, department_id, group_id  -- all optional FKs, archived, sort)
+person      (id, name NOT NULL UNIQUE, archived, sort)
 task_type_step(id, type_id REFERENCES task_type ON DELETE CASCADE, position INTEGER, title TEXT NOT NULL)
 task(id INTEGER PRIMARY KEY, title TEXT NOT NULL CHECK(trim(title)<>''), description TEXT NOT NULL DEFAULT '',
      notes TEXT NOT NULL DEFAULT '', folder TEXT NOT NULL DEFAULT '',
-     type_id, subject_id, subtopic_id, project_id, issuer_id, responsible_id, branch_id, department_id, group_id,
+     type_id, subject_id, subtopic_id, project_id, issuer_id, responsible_id,
      priority_id           -- all nullable FKs
      status_id INTEGER NOT NULL REFERENCES status,
      received_date, start_date, original_due, current_due, completed_date,   -- nullable ISO dates
@@ -96,7 +96,7 @@ Create indexes only where a query needs them (task.status_id, task.current_due, 
 **Defaults seeded into every new workspace (configuration, not data):** 6 statuses (טרם החל / בתהליך / ממתין / מעוכב /
 הושלם / בוטל with kinds not_started / in_progress / waiting / blocked / done / cancelled), 4 priorities (קריטית, גבוהה,
 רגילה, נמוכה), the 10 starter task types of spec §14 with the 6 default steps for ניהול ניסויים, `warn_days=3`,
-`urgency_rules=logic.DEFAULT_URGENCY`, `urgent_limit=8`. **No** branches, people, subjects, projects or tasks:
+`urgency_rules=logic.DEFAULT_URGENCY`, `urgent_limit=8`. **No** people, subjects, projects or tasks:
 nothing organisational is hard-coded and real workspaces never contain demo data.
 **Opening never creates or replaces a database**: `open` uses SQLite URI `mode=rw` (fails if the file is missing);
 only `create` uses `mode=rwc`, and only for a path that does not exist yet (build in `workspace.db.creating`,
@@ -107,7 +107,7 @@ integrity-check, then `os.replace`/rename).
 flag the workbook stale). Writes use `with conn:` (commit/rollback). Validation problems raise
 `UserError("<Hebrew message>")` (a plain Exception subclass defined in repo.py; never a raw sqlite3 error for
 empty/duplicate names, bad dates, in-use items). Generic lookup tables are addressed by a whitelisted table name
-(`LOOKUPS = ("branch","department","grp","subject","task_type","priority","status","project")`); the SQL builds
+(`LOOKUPS = ("subject","task_type","priority","status","project")`); the SQL builds
 identifiers only from that tuple, values are always bound parameters.
 ```python
 # settings
@@ -120,8 +120,8 @@ add_item(table, name, **extras) -> int;  update_item(table, item_id, **fields); 
 move_item(table, item_id, delta: int)            # -1 up / +1 down in the sort order
 list_subtopics(subject_id=None, include_archived=False) -> list[dict];  add_subtopic(subject_id, name) -> int
 update_subtopic(item_id, **fields);  set_subtopic_archived(item_id, flag);  move_subtopic(item_id, delta)
-list_people(include_archived=False) -> list[dict]   # + branch_id, department_id, group_id
-add_person(name, branch_id=None, department_id=None, group_id=None) -> int;  update_person(item_id, **fields);  set_person_archived(item_id, flag)
+list_people(include_archived=False) -> list[dict]   # id, name, archived
+add_person(name) -> int;  update_person(item_id, name);  set_person_archived(item_id, flag)
 type_steps(type_id) -> list[str];  set_type_steps(type_id, titles: list[str])   # replaces the default list
 usage_count(table, item_id) -> int               # tasks that reference it (UI warns before archiving)
 # tasks
@@ -184,7 +184,7 @@ Network/sync paths: warn with a confirmation (default = cancel); never silently 
 - Import (tasks list): choose file and sheet -> column mapping (headers auto-matched by their Hebrew names, editable)
   -> **preview with per-row validation** (title required, dates parse, lookup names resolve) and **duplicate
   detection** (same normalised title + same responsible + same current due date as an existing task, or repeated in
-  the file) -> summary of what will be created (new people/org units/types/subjects/projects are created from names
+  the file) -> summary of what will be created (new people/types/subjects/projects are created from names
   after approval; an unknown *status* or *priority* name makes the row invalid) -> explicit approval -> one
   transaction. Duplicates default to "skip" with an explicit "import anyway" choice. Never updates or overwrites
   existing tasks.

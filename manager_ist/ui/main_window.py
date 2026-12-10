@@ -209,8 +209,8 @@ class MainWindow(QMainWindow):
         self.stale_button.setVisible(bool(workbook.get("stale") and workbook.get("refreshed_at")))
 
     def _sync_search(self) -> None:
-        if self.search.text() != self.ctx.filters.value.text:
-            self.search.setText(self.ctx.filters.value.text)
+        if self.search.text() != self.ctx.filters.value.text and not self.search.pending():
+            self.search.show_text(self.ctx.filters.value.text)
 
     def close_workspace(self, quit_app: bool = False) -> None:
         """Closes the workspace (a backup is made when data changed) and hands over to the launcher.

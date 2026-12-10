@@ -1,4 +1,4 @@
-"""SettingsPage: one organised page for every setting, in twelve sections.
+"""SettingsPage: one organised page for every setting, in eleven sections.
 
 The section list is on the right, the editor of the chosen section next to it. There is no Save button: every
 edit is written at once (to the database, or to workspace.json for view preferences) and the page redraws itself
@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QSpinBox,
     QStackedWidget,
-    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -48,14 +47,9 @@ from manager_ist.ui.task_table import COLUMNS
 URGENT_LIMITS = (3, 30)
 MAX_WARN_DAYS = 60
 
-# (title, icon, one-line explanation) of the twelve sections, in the order of the section list
+# (title, icon, one-line explanation) of the eleven sections, in the order of the section list
 SECTIONS = (
-    (
-        "מבנה ארגוני",
-        "sitemap",
-        "ענפים, מחלקות וקבוצות. כל הרמות אופציונליות: אפשר להשתמש רק במה שמתאים לארגון.",
-    ),
-    ("אנשים", "users", "אנשים אינם צריכים חשבון באפליקציה. השיוך לענף, למחלקה ולקבוצה אופציונלי."),
+    ("אנשים", "users", "אנשים אינם צריכים חשבון באפליקציה."),
     (
         "פרויקטים",
         "briefcase",
@@ -90,21 +84,6 @@ SECTIONS = (
 def _stamp(moment: datetime) -> str:
     """dd/MM/yyyy HH:mm, kept left to right inside Hebrew text."""
     return widgets.ltr(moment.strftime("%d/%m/%Y %H:%M"))
-
-
-def _units(repo, table: str, noun: str):
-    """Choices of an organisational unit for a person: none, the active units, and the person's own unit when
-    it has been archived since."""
-
-    def choices(current):
-        units = [
-            (item["name"] + (" (בארכיון)" if item["archived"] else ""), item["id"])
-            for item in repo.list_items(table, True)
-            if not item["archived"] or item["id"] == current
-        ]
-        return [(f"ללא {noun}", None), *units]
-
-    return choices
 
 
 def _kinds(_current):
@@ -495,27 +474,19 @@ class SettingsPage(QWidget):
         self.ctx = ctx
         self.editors: dict[str, ListEditor] = {}  # lookup table (or "person", "subtopic") -> its editor
         self._parts: list[QWidget] = []  # every section editor: they all redraw when the data changes
-        repo = ctx.repo
         subjects = SubjectsSection(ctx)
         self.editors["subject"], self.editors["subtopic"] = subjects.subjects, subjects.subtopics
         self.steps, self.urgency = StepsSection(ctx), UrgencySection(ctx)
         self.warnings, self.paths, self.display = WarningsSection(ctx), PathsSection(ctx), DisplaySection(ctx)
         self._parts += [subjects, self.steps, self.urgency, self.warnings, self.paths, self.display]
 
-        people = self._list(
-            "person",
-            "אנשים",
-            "שם האדם החדש",
-            Column("branch_id", "ענף", _units(repo, "branch", "ענף")),
-            Column("department_id", "מחלקה", _units(repo, "department", "מחלקה")),
-            Column("group_id", "קבוצה", _units(repo, "grp", "קבוצה")),
-        )
+        people = self._list("person", "אנשים", "שם האדם החדש")
         projects = self._list("project", "פרויקטים", "שם הפרויקט החדש", Column("folder", "תיקייה"))
         types = self._list("task_type", "סוגי משימות", "שם סוג המשימה החדש")
         statuses = self._list("status", "סטטוסים", "שם הסטטוס החדש", Column("kind", "סוג", _kinds))
         priorities = self._list("priority", "סדרי עדיפויות", "שם העדיפות החדשה")
         widgets_in_order = (  # the same order as SECTIONS
-            self._organisation(), people, projects, types, self.steps, subjects, statuses, priorities,
+            people, projects, types, self.steps, subjects, statuses, priorities,
             self.urgency, self.warnings, self.paths, self.display,
         )  # fmt: skip
 
@@ -559,20 +530,6 @@ class SettingsPage(QWidget):
         self.editors[table] = editor
         self._parts.append(editor)
         return editor
-
-    def _organisation(self) -> QTabWidget:
-        tabs = QTabWidget()
-        for table, title, placeholder in (
-            ("branch", "ענפים", "שם הענף החדש"),
-            ("department", "מחלקות", "שם המחלקה החדשה"),
-            ("grp", "קבוצות", "שם הקבוצה החדשה"),
-        ):
-            holder = QWidget()
-            inner = QVBoxLayout(holder)
-            inner.setContentsMargins(12, 12, 12, 12)
-            inner.addWidget(self._list(table, title, placeholder))
-            tabs.addTab(holder, title)
-        return tabs
 
     def _show_section(self, row: int) -> None:
         title, _icon_name, hint = SECTIONS[row]

@@ -15,16 +15,18 @@ from datetime import date, timedelta
 
 import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
-from PySide6.QtGui import QWheelEvent
+from PySide6.QtGui import QColor, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QLabel, QWidget
 
 from manager_ist import logic
 from manager_ist.repo import UserError
 from manager_ist.ui import dashboard
+from manager_ist.ui.app import COLORS, DEADLINE_COLORS
 from manager_ist.ui.context import AppContext
 from manager_ist.ui.dashboard import CARDS, URGENT_EMPTY, DashboardPage
-from manager_ist.ui.donut import ElidedLabel, clickable, count_text, slice_edges, tooltip_text
+from manager_ist.ui.donut import GREY, Dot, ElidedLabel, clickable, count_text, slice_edges, tooltip_text
+from manager_ist.workspace import open_workspace
 
 FIELDS = [key for key, *_ in CARDS]  # total, done, in_progress, not_started, soon, overdue
 
@@ -85,8 +87,6 @@ def assert_consistent(page: DashboardPage, ctx: AppContext) -> None:
     summary = logic.summarize(rows)
     for key in FIELDS:
         assert page.cards[key].value.text() == str(getattr(summary, key)), key
-    rate = summary.completion_rate
-    assert page.cards["rate"].value.text() == ("—" if rate is None else f"{rate:.0f}%")
     expected = logic.distribution(rows, page.group_combo.currentData())
     assert [(s.key, s.count) for s in page.donut.ring.slices] == [(s.key, s.count) for s in expected]
     assert page.donut.ring.total == len(rows) == sum(s.count for s in page.donut.ring.slices)
@@ -96,9 +96,15 @@ def assert_consistent(page: DashboardPage, ctx: AppContext) -> None:
     assert page.count_label.text() == count_text(len(rows))
 
 
-def departments_with_tasks(ctx: AppContext) -> list[int]:
-    counts = Counter(r.department_id for r in ctx.filtered() if r.department_id is not None)
-    return [dep for dep, _n in counts.most_common()]
+def projects_with_tasks(ctx: AppContext) -> list[int]:
+    counts = Counter(r.project_id for r in ctx.filtered() if r.project_id is not None)
+    return [project for project, _n in counts.most_common()]
+
+
+def dot_color(card) -> str:
+    """The colour of the dot of a summary card (as '#rrggbb' in lower case)."""
+    (dot,) = card.findChildren(Dot)
+    return dot._color.name()
 
 
 # ------------------------------------------------------------------------------------------------ the numbers
@@ -130,29 +136,43 @@ def test_cards_show_what_the_saved_tasks_say(page, demo_ctx):
     shown = numbers(page)
     for key, sql in SQL.items():
         assert shown[key] == str(conn.execute(sql, params.get(key, ())).fetchone()[0]), key
-    cancelled = conn.execute(
-        "SELECT COUNT(*) FROM task JOIN status ON status.id = task.status_id "
-        "WHERE task.archived_at IS NULL AND status.kind = 'cancelled'"
-    ).fetchone()[0]
-    rate = 100 * int(shown["done"]) / (int(shown["total"]) - cancelled)
-    assert shown["rate"] == f"{rate:.0f}%" and page.rate_bar.value() == round(rate)
     assert int(shown["total"]) > 50  # the demo is big enough to make the checks meaningful
 
 
-@pytest.mark.parametrize(
-    ("rate", "shown"),
-    [(0.0, 0), (22.4, 22), (22.5, 23), (50.0, 50), (99.4, 99), (99.5, 99), (99.99, 99), (100.0, 100)],
-)
-def test_the_completion_rate_is_whole_percent_and_never_100_while_tasks_remain(rate, shown):
-    assert dashboard._rate_percent(rate) == shown
-
-
-def test_the_page_shows_the_seven_cards_with_their_labels_in_order(page):
+def test_the_page_shows_exactly_six_cards_with_their_labels_in_order(page):
+    assert list(page.cards) == ["total", "done", "in_progress", "not_started", "soon", "overdue"]
     labels = [card.label for card in page.cards.values()]
-    assert labels == ["סך המשימות", "הושלמו", "בתהליך", "טרם החלו", "מועד יעד קרוב", "באיחור", "שיעור השלמה"]
-    assert dashboard.RATE_NOTE == "ללא משימות שבוטלו"
-    assert any(label.text() == dashboard.RATE_NOTE for label in page.cards["rate"].findChildren(QLabel))
+    assert labels == ["סך המשימות", "הושלמו", "בתהליך", "טרם החלו", "מועד יעד קרוב", "באיחור"]
+    assert [key for key, *_ in CARDS] == list(page.cards) == FIELDS
     assert page.cards["total"].accessibleName() == f"סך המשימות: {numbers(page)['total']}"
+    xs = [card.mapTo(page, card.rect().center()).x() for card in page.cards.values()]
+    assert len(set(xs)) == 6  # six cards side by side, none on top of another
+
+
+def test_there_is_no_completion_rate_card_bar_or_text_any_more(page):
+    assert "rate" not in page.cards and "rate" not in numbers(page)
+    assert [name for name in vars(dashboard) if "rate" in name.lower()] == []
+    assert [name for name in vars(page) if "rate" in name.lower()] == []
+    assert not hasattr(logic.Summary(), "completion_rate")
+    for widget in [page, *page.findChildren(QWidget)]:
+        shown = [widget.toolTip(), widget.accessibleName(), getattr(widget, "text", lambda: "")()]
+        assert not [t for t in shown if isinstance(t, str) and ("שיעור השלמה" in t or "ללא משימות שבוטלו" in t)]
+
+
+def test_each_card_has_its_own_dot_colour(page):
+    expected = {
+        "total": COLORS["blue"],
+        "done": DEADLINE_COLORS[logic.DEADLINE_OK][0],  # green
+        "in_progress": COLORS["yellow"],
+        "not_started": GREY,
+        "soon": DEADLINE_COLORS[logic.DEADLINE_SOON][0],  # orange
+        "overdue": DEADLINE_COLORS[logic.DEADLINE_OVERDUE][0],  # red
+    }
+    for key, color in expected.items():
+        assert dot_color(page.cards[key]) == QColor(color).name(), key
+    assert COLORS["blue"] == "#2563EB" and COLORS["yellow"] == "#EAB308"
+    assert DEADLINE_COLORS[logic.DEADLINE_SOON] == ("#F97316", "#9A3412", "#FFEDD5")
+    assert len({dot_color(card) for card in page.cards.values()}) == 6  # no two cards share a colour
 
 
 def test_execution_status_and_deadline_state_are_separate(page, demo_ctx):
@@ -188,15 +208,16 @@ def test_closed_tasks_are_never_overdue_or_soon(page, demo_ctx):
 def test_filter_change_updates_cards_donut_urgent_list_and_table_together(page, demo_ctx, qtbot):
     assert_consistent(page, demo_ctx)
     everything = numbers(page)
-    dep = departments_with_tasks(demo_ctx)[0]
+    project = projects_with_tasks(demo_ctx)[0]
     kinds = {s["kind"]: s["id"] for s in demo_ctx.repo.list_items("status")}
     steps = [
-        {"department_id": dep},
+        {"project_id": project},
         {"status_id": kinds["in_progress"]},
         {"priority_id": demo_ctx.repo.list_items("priority")[0]["id"]},
         {"year": date.today().year, "month": date.today().month},
         {"text": "מדידת"},
-        {"department_id": None, "status_id": None},
+        {"title": "מדידת"},
+        {"project_id": None, "status_id": None},
     ]
     for change in steps:
         demo_ctx.filters.set(**change)
@@ -208,12 +229,12 @@ def test_filter_change_updates_cards_donut_urgent_list_and_table_together(page, 
     assert_consistent(page, demo_ctx)
 
 
-def test_a_department_filter_is_counted_from_the_database(page, demo_ctx, qtbot):
-    dep = departments_with_tasks(demo_ctx)[0]
-    demo_ctx.filters.set(department_id=dep)
+def test_a_project_filter_is_counted_from_the_database(page, demo_ctx, qtbot):
+    project = projects_with_tasks(demo_ctx)[0]
+    demo_ctx.filters.set(project_id=project)
     settle(qtbot, page)
     expected = demo_ctx.workspace.conn.execute(
-        "SELECT COUNT(*) FROM task WHERE archived_at IS NULL AND department_id = ?", (dep,)
+        "SELECT COUNT(*) FROM task WHERE archived_at IS NULL AND project_id = ?", (project,)
     ).fetchone()[0]
     assert (
         numbers(page)["total"]
@@ -223,6 +244,26 @@ def test_a_department_filter_is_counted_from_the_database(page, demo_ctx, qtbot)
     )
     assert page.count_label.text() == count_text(expected)
     assert 0 < expected < 76
+
+
+def test_the_name_box_of_the_filter_panel_filters_cards_donut_urgent_list_and_table(page, demo_ctx, qtbot):
+    everything = numbers(page)
+    box = page.filter_panel.title_edit
+    box.setText("בדיקת")
+    qtbot.keyClick(box, Qt.Key.Key_Return)  # Enter applies the name at once
+    settle(qtbot, page)
+    expected = sorted(r.id for r in demo_ctx.tasks() if not r.archived and "בדיקת" in r.title)
+    assert 0 < len(expected) < 76
+    assert demo_ctx.filters.value == logic.Filters(title="בדיקת")
+    model = page.table.model()
+    assert sorted(int(model.index(i, 0).data()) for i in range(model.rowCount())) == expected
+    assert numbers(page)["total"] == str(len(expected)) == str(page.donut.ring.total)
+    assert page.count_label.text() == count_text(len(expected))
+    assert_consistent(page, demo_ctx)
+    page.filter_panel.reset_button.click()
+    settle(qtbot, page)
+    assert numbers(page) == everything and box.text() == ""
+    assert_consistent(page, demo_ctx)
 
 
 def with_niqqud(text: str) -> str:
@@ -245,8 +286,7 @@ def test_a_filter_that_matches_nothing_gives_zeros_and_friendly_empty_states(pag
     demo_ctx.filters.set(text="אאאאאאאאא")
     settle(qtbot, page)
     assert_consistent(page, demo_ctx)
-    assert [numbers(page)[k] for k in FIELDS] == ["0"] * 6 and numbers(page)["rate"] == "—"
-    assert page.rate_bar.value() == 0
+    assert numbers(page) == dict.fromkeys(FIELDS, "0") and len(numbers(page)) == 6
     assert page.donut.ring.slices == [] and page.donut.rows == []
     assert (
         page.urgent_items == []
@@ -261,14 +301,29 @@ def test_a_filter_that_matches_nothing_gives_zeros_and_friendly_empty_states(pag
 # ------------------------------------------------------------------------------------------------ distribution
 
 
-def test_the_grouping_selector_lists_the_eleven_groupings_and_starts_on_department(page):
+def test_the_grouping_selector_lists_the_eight_groupings_and_starts_on_status(page):
     combo = page.group_combo
-    assert [combo.itemText(i) for i in range(combo.count())] == [
-        label for label, _id, _name in logic.GROUPINGS.values()
-    ]
-    assert combo.count() == 11
-    assert combo.currentText() == "מחלקה" and combo.currentData() == "department"
+    labels = [combo.itemText(i) for i in range(combo.count())]
+    assert labels == [label for label, _id, _name in logic.GROUPINGS.values()]
+    assert labels == ["אחראי משימה", "נותן המשימה", "סוג משימה", "נושא", "תת־נושא", "פרויקט", "סטטוס", "עדיפות"]
+    assert [combo.itemData(i) for i in range(combo.count())] == [
+        "responsible", "issuer", "type", "subject", "subtopic", "project", "status", "priority"
+    ]  # fmt: skip
+    assert not [label for label in labels if label in ("ענף", "מחלקה", "קבוצה")]
+    assert combo.currentText() == "סטטוס" and combo.currentData() == "status"
     assert combo.accessibleName() == "התפלגות לפי"
+
+
+def test_the_chart_starts_on_the_status_of_the_tasks(page, demo_ctx):
+    assert demo_ctx.workspace.prefs["group_by"] == "status"
+    rows = demo_ctx.filtered()
+    assert dict(slices_of(page)) == dict(Counter(r.status_name for r in rows))
+    assert page.donut.ring.total == len(rows)
+
+
+def test_a_new_empty_workspace_also_starts_on_the_grouping_by_status(empty_page, ctx):
+    assert ctx.workspace.prefs["group_by"] == "status"
+    assert empty_page.group_combo.currentData() == "status" and empty_page.group_combo.currentText() == "סטטוס"
 
 
 def test_every_grouping_counts_each_task_once(page, demo_ctx):
@@ -282,35 +337,36 @@ def test_every_grouping_counts_each_task_once(page, demo_ctx):
 
 
 def test_changing_the_grouping_does_not_change_the_filters(page, demo_ctx, qtbot):
-    demo_ctx.filters.set(department_id=departments_with_tasks(demo_ctx)[0], year=date.today().year)
+    demo_ctx.filters.set(project_id=projects_with_tasks(demo_ctx)[0], year=date.today().year)
     settle(qtbot, page)
     before = demo_ctx.filters.value.copy()
     cards = numbers(page)
-    for key in ("responsible", "status", "priority", "branch"):
+    for key in ("responsible", "status", "priority", "subject"):
         group_by(page, key)
         assert demo_ctx.filters.value == before
         assert numbers(page) == cards  # the cards follow the filters only
-        assert page.filter_panel.combos["department_id"].currentData() == before.department_id
+        assert page.filter_panel.combos["project_id"].currentData() == before.project_id
     demo_ctx.filters.reset()
     settle(qtbot, page)
-    assert page.group_combo.currentData() == "branch"  # and the filters do not change the grouping
+    assert page.group_combo.currentData() == "subject"  # and the filters do not change the grouping
 
 
-def test_department_filter_with_distribution_by_person(page, demo_ctx, qtbot):
-    """The example of the spec: filter to one department, look at the tasks per person inside it."""
-    dep = departments_with_tasks(demo_ctx)[0]
-    demo_ctx.filters.set(department_id=dep)
+def test_project_filter_with_distribution_by_person(page, demo_ctx, qtbot):
+    """The example of the spec: filter to one project, look at the tasks per person inside it."""
+    tasks = [r for r in demo_ctx.tasks() if not r.archived]
+    in_project = {p: [r for r in tasks if r.project_id == p] for p in projects_with_tasks(demo_ctx)}
+    # a chart merges more than ten categories into "אחרים": take a project with few enough people
+    project = next(p for p, rows in in_project.items() if len({r.responsible_id for r in rows}) <= 10)
+    demo_ctx.filters.set(project_id=project)
     group_by(page, "responsible")
     settle(qtbot, page)
-    rows = [r for r in demo_ctx.tasks() if not r.archived and r.department_id == dep]
+    rows = in_project[project]
     expected = Counter(r.responsible_name or logic.UNASSIGNED_LABEL for r in rows)
     assert dict(slices_of(page)) == dict(expected)
     assert page.donut.ring.total == len(rows)
-    people_of_department = {
-        p["name"] for p in demo_ctx.repo.list_people(include_archived=True) if p["department_id"] == dep
-    }
-    assert {label for label, _n in slices_of(page)} <= people_of_department | {logic.UNASSIGNED_LABEL}
-    assert demo_ctx.filters.value.department_id == dep and demo_ctx.filters.value.responsible_id is None
+    people = {p["name"] for p in demo_ctx.repo.list_people(include_archived=True)}
+    assert {label for label, _n in slices_of(page)} <= people | {logic.UNASSIGNED_LABEL}
+    assert demo_ctx.filters.value.project_id == project and demo_ctx.filters.value.responsible_id is None
     # the same tasks grouped by status: nothing is counted twice, the total stays
     group_by(page, "status")
     assert page.donut.ring.total == len(rows)
@@ -336,11 +392,30 @@ def test_the_grouping_is_remembered_in_the_workspace_preferences(page, demo_ctx)
     again.deleteLater()
 
 
-def test_an_unknown_remembered_grouping_falls_back_to_department(demo_ctx):
-    demo_ctx.workspace.prefs["group_by"] = "something-removed"
+@pytest.mark.parametrize("remembered", ["something-removed", "department", "branch", "group", "", None, 7])
+def test_an_unknown_remembered_grouping_falls_back_to_status(demo_ctx, remembered):
+    """Also the groupings that were removed (branch, department, group) of an older workspace."""
+    demo_ctx.workspace.prefs["group_by"] = remembered
     page = DashboardPage(demo_ctx)
-    assert page.group_combo.currentData() == "department"
+    assert page.group_combo.currentData() == "status" and page.group_combo.currentText() == "סטטוס"
+    assert page.donut.ring.total == len(demo_ctx.filtered())
     page.deleteLater()
+
+
+def test_a_workspace_file_with_a_removed_grouping_opens_on_status(ws, qtbot):
+    (ws.folder / "workspace.json").write_text(
+        json.dumps({"group_by": "department", "task_columns": ["title"]}), encoding="utf-8"
+    )
+    ws.close()
+    reopened = open_workspace(str(ws.folder))
+    try:
+        assert reopened.prefs["group_by"] == "status"
+        context = AppContext(reopened)
+        page = make_page(context, qtbot)
+        assert page.group_combo.currentData() == "status"
+        context.deleteLater()
+    finally:
+        reopened.close()
 
 
 def test_a_preferences_file_that_cannot_be_saved_is_reported_but_the_chart_still_changes(
@@ -453,11 +528,11 @@ def test_the_urgent_limit_decides_how_many_items_are_built(page, demo_ctx, qtbot
 
 
 def test_urgent_list_follows_the_filters(page, demo_ctx, qtbot):
-    dep = departments_with_tasks(demo_ctx)[0]
-    demo_ctx.filters.set(department_id=dep)
+    project = projects_with_tasks(demo_ctx)[0]
+    demo_ctx.filters.set(project_id=project)
     settle(qtbot, page)
     rows = {r.id: r for r in demo_ctx.tasks()}
-    assert page.urgent_items and all(rows[i].department_id == dep for i in urgent_ids(page))
+    assert page.urgent_items and all(rows[i].project_id == project for i in urgent_ids(page))
     done = next(s["id"] for s in demo_ctx.repo.list_items("status") if s["kind"] == "done")
     demo_ctx.filters.set(status_id=done)
     settle(qtbot, page)
@@ -527,7 +602,7 @@ def test_tab_follows_the_reading_order_also_after_the_grouping_changes(page, qtb
                 break
         return chain
 
-    for key in ("department", "responsible", "priority"):
+    for key in ("project", "responsible", "priority"):
         group_by(page, key)
         qtbot.waitUntil(lambda: all(row.isVisibleTo(page) for row in page.donut.rows))  # new widgets are shown
         chain = order()
@@ -556,7 +631,6 @@ def test_an_urgent_item_tells_a_screen_reader_who_what_and_when(page):
     assert row.title in item.accessibleName() and row.deadline_label in item.accessibleName()
     assert row.responsible_name in item.accessibleDescription()
     assert logic.fmt_date(row.current_due) in item.accessibleDescription()
-    assert page.rate_bar.accessibleName() == dashboard.RATE_LABEL
 
 
 def test_enter_on_the_focused_open_all_button_works_like_a_click(page, qtbot):
@@ -592,7 +666,7 @@ def test_urgent_empty_state_text(empty_page):
 def test_the_compact_table_shows_the_filtered_rows(page, demo_ctx, qtbot):
     table = page.table
     assert table.visible_columns() == ["id", "title", "responsible", "due", "status", "deadline"]
-    demo_ctx.filters.set(department_id=departments_with_tasks(demo_ctx)[0])
+    demo_ctx.filters.set(project_id=projects_with_tasks(demo_ctx)[0])
     settle(qtbot, page)
     ids = sorted(r.id for r in demo_ctx.filtered())
     shown = [int(table.model().index(i, 0).data()) for i in range(table.model().rowCount())]
@@ -633,7 +707,7 @@ def test_the_open_all_tasks_button_asks_for_the_tasks_page(page, qtbot):
 
 def test_saving_a_task_refreshes_every_part_of_the_page(page, demo_ctx, qtbot):
     repo = demo_ctx.repo
-    before = {k: int(v) for k, v in numbers(page).items() if k != "rate"}
+    before = {k: int(v) for k, v in numbers(page).items()}
     rows_before = page.table.model().rowCount()
     kinds = {s["kind"]: s["id"] for s in repo.list_items("status")}
     critical = repo.list_items("priority")[0]["id"]
@@ -648,7 +722,7 @@ def test_saving_a_task_refreshes_every_part_of_the_page(page, demo_ctx, qtbot):
         [],
     )
     settle(qtbot, page)
-    after = {k: int(v) for k, v in numbers(page).items() if k != "rate"}
+    after = {k: int(v) for k, v in numbers(page).items()}
     assert after["total"] == before["total"] + 1 and after["in_progress"] == before["in_progress"] + 1
     assert after["overdue"] == before["overdue"] + 1 and after["done"] == before["done"]
     assert page.donut.ring.total == after["total"] and page.table.model().rowCount() == rows_before + 1
@@ -657,7 +731,7 @@ def test_saving_a_task_refreshes_every_part_of_the_page(page, demo_ctx, qtbot):
 
     repo.set_task_done(task_id)  # finishing it moves it to the other card and out of the urgent list
     settle(qtbot, page)
-    done = {k: int(v) for k, v in numbers(page).items() if k != "rate"}
+    done = {k: int(v) for k, v in numbers(page).items()}
     assert done["done"] == before["done"] + 1 and done["in_progress"] == before["in_progress"]
     assert done["overdue"] == before["overdue"] and task_id not in urgent_ids(page)
     assert_consistent(page, demo_ctx)
@@ -684,11 +758,11 @@ def test_a_new_day_changes_the_deadline_numbers(page, demo_ctx, qtbot):
 
 
 def test_several_changes_in_one_turn_redraw_once(page, demo_ctx, qtbot, monkeypatch):
-    dep = departments_with_tasks(demo_ctx)[0]
+    project = projects_with_tasks(demo_ctx)[0]
     calls: list[int] = []
     original = demo_ctx.filtered
     monkeypatch.setattr(demo_ctx, "filtered", lambda *a, **k: calls.append(1) or original(*a, **k))
-    demo_ctx.filters.set(department_id=dep)
+    demo_ctx.filters.set(project_id=project)
     demo_ctx.filters.set(year=date.today().year)
     demo_ctx.filters.set(text="ניסוי")
     demo_ctx.refresh()
@@ -709,8 +783,7 @@ def test_one_filtered_call_per_refresh(page, demo_ctx, monkeypatch):
 
 
 def test_an_empty_workspace_shows_zeros_and_friendly_empty_states(empty_page, ctx):
-    assert [numbers(empty_page)[k] for k in FIELDS] == ["0"] * 6
-    assert numbers(empty_page)["rate"] == "—" and empty_page.rate_bar.value() == 0
+    assert numbers(empty_page) == dict.fromkeys(FIELDS, "0") and len(numbers(empty_page)) == 6
     assert (
         empty_page.donut.ring.slices == []
         and empty_page.donut.ring.accessibleDescription() == "אין משימות התואמות את המסננים"
@@ -732,18 +805,21 @@ def test_the_first_task_of_an_empty_workspace_appears_everywhere(empty_page, ctx
         and numbers(empty_page)["in_progress"] == "1"
         and numbers(empty_page)["soon"] == "1"
     )
-    assert numbers(empty_page)["rate"] == "0%"
-    assert slices_of(empty_page) == [(logic.UNASSIGNED_LABEL, 1)]  # no department yet: one grey slice
+    status_name = next(s["name"] for s in ctx.repo.list_items("status") if s["id"] == status)
+    assert slices_of(empty_page) == [(status_name, 1)]  # the chart starts on the grouping by status
+    group_by(empty_page, "project")
+    assert slices_of(empty_page) == [(logic.UNASSIGNED_LABEL, 1)]  # no project yet: one grey slice
     assert urgent_ids(empty_page) and empty_page.urgent_empty.isHidden()
     assert empty_page.count_label.text() == "משימה אחת"
     assert_consistent(empty_page, ctx)
 
 
-def test_only_cancelled_tasks_leave_the_completion_rate_empty(empty_page, ctx, qtbot):
+def test_a_cancelled_task_counts_only_in_the_total_and_is_never_urgent(empty_page, ctx, qtbot):
     cancelled = next(s["id"] for s in ctx.repo.list_items("status") if s["kind"] == "cancelled")
-    ctx.repo.save_task({"title": "משימה שבוטלה", "status_id": cancelled}, [], [])
+    past = (date.today() - timedelta(days=3)).isoformat()
+    ctx.repo.save_task({"title": "משימה שבוטלה", "status_id": cancelled, "current_due": past}, [], [])
     settle(qtbot, empty_page)
-    assert numbers(empty_page)["total"] == "1" and numbers(empty_page)["rate"] == "—"
+    assert numbers(empty_page) == dict.fromkeys(FIELDS, "0") | {"total": "1"}
     assert empty_page.urgent_items == []
 
 
@@ -805,8 +881,8 @@ def test_a_short_window_scrolls_vertically_and_never_sideways(demo_ctx, qtbot):
 
 def fill(ws, count: int) -> None:
     repo = ws.repo
-    departments = [repo.add_item("department", f"מחלקה {i}") for i in range(8)]
-    people = [repo.add_person(f"עובד {i}", department_id=departments[i % 8]) for i in range(40)]
+    projects = [repo.add_item("project", f"פרויקט {i}") for i in range(8)]
+    people = [repo.add_person(f"עובד {i}") for i in range(40)]
     statuses = [s["id"] for s in repo.list_items("status")]
     priorities = [p["id"] for p in repo.list_items("priority")]
     today = date.today()
@@ -819,7 +895,7 @@ def fill(ws, count: int) -> None:
                     "status_id": statuses[i % len(statuses)],
                     "priority_id": priorities[i % len(priorities)] if i % 9 else None,
                     "responsible_id": person,
-                    "department_id": departments[(i % 40) % 8],
+                    "project_id": projects[(i % 40) % 8],
                     "current_due": (today + timedelta(days=i % 120 - 60)).isoformat() if i % 7 else None,
                 },
                 [],
@@ -872,18 +948,30 @@ def first_clickable(page: DashboardPage) -> int:
 
 
 def test_clicking_a_slice_filters_the_whole_page_by_that_category(page, demo_ctx, qtbot):
-    group_by(page, "department")
+    group_by(page, "project")
     settle(qtbot, page)
     index = first_clickable(page)
     piece = page.donut.ring.slices[index]
     click_slice(page, index)
     settle(qtbot, page)
-    assert demo_ctx.filters.value.department_id == piece.key
-    assert demo_ctx.filters.value.copy(department_id=None) == logic.Filters()  # nothing else was touched
+    assert demo_ctx.filters.value.project_id == piece.key
+    assert demo_ctx.filters.value.copy(project_id=None) == logic.Filters()  # nothing else was touched
     assert_consistent(page, demo_ctx)
     assert slices_of(page) == [(piece.label, piece.count)]
     assert page.table.model().rowCount() == piece.count == len(demo_ctx.filtered())
-    assert page.filter_panel.combos["department_id"].currentData() == piece.key  # the filter panel shows it too
+    assert page.filter_panel.combos["project_id"].currentData() == piece.key  # the filter panel shows it too
+
+
+def test_clicking_a_slice_of_the_default_grouping_filters_by_status(page, demo_ctx, qtbot):
+    assert page.group_combo.currentData() == "status"
+    index = first_clickable(page)
+    piece = page.donut.ring.slices[index]
+    click_slice(page, index)
+    settle(qtbot, page)
+    assert demo_ctx.filters.value == logic.Filters(status_id=piece.key)
+    assert page.filter_panel.combos["status_id"].currentData() == piece.key
+    assert slices_of(page) == [(piece.label, piece.count)]
+    assert_consistent(page, demo_ctx)
 
 
 def test_every_grouping_turns_a_click_into_its_own_filter(page, demo_ctx, qtbot):
@@ -912,10 +1000,12 @@ def test_a_legend_row_filters_like_its_slice(page, demo_ctx, qtbot):
     assert page.back_button.isEnabled()
 
 
-def test_unassigned_and_merged_slices_do_not_filter(page, demo_ctx, qtbot):
-    group_by(page, "department")
+@pytest.mark.parametrize(("grouping", "key"), [("project", None), ("responsible", None), ("responsible", "others")])
+def test_unassigned_and_merged_slices_do_not_filter(page, demo_ctx, qtbot, grouping, key):
+    group_by(page, grouping)
     settle(qtbot, page)
-    index = next(i for i, piece in enumerate(page.donut.ring.slices) if piece.key is None)  # "לא מוגדר"
+    # "לא מוגדר" (nobody / no project) and the merged "אחרים"
+    index = next(i for i, piece in enumerate(page.donut.ring.slices) if piece.key == key)
     click_slice(page, index)
     QTest.mouseClick(page.donut.rows[index], Qt.MouseButton.LeftButton)
     settle(qtbot, page)
@@ -934,7 +1024,7 @@ def test_back_takes_the_chart_click_back_and_the_page_returns_to_how_it_was(page
     click_slice(page, first_clickable(page))
     settle(qtbot, page)
     assert page.back_button.isEnabled() and len(demo_ctx.filtered()) < everything
-    assert "מחלקה" in page.back_button.toolTip()
+    assert "סטטוס" in page.back_button.toolTip()  # the chart starts on the grouping by status
     page.back_button.click()
     settle(qtbot, page)
     assert demo_ctx.filters.value == logic.Filters()
@@ -945,22 +1035,22 @@ def test_back_takes_the_chart_click_back_and_the_page_returns_to_how_it_was(page
 
 
 def test_two_chart_clicks_are_taken_back_one_at_a_time(page, demo_ctx, qtbot):
-    group_by(page, "department")
+    group_by(page, "project")
     settle(qtbot, page)
     click_slice(page, first_clickable(page))
-    department = demo_ctx.filters.value.department_id
+    project = demo_ctx.filters.value.project_id
     group_by(page, "responsible")
     settle(qtbot, page)
     click_slice(page, first_clickable(page))
     settle(qtbot, page)
     person = demo_ctx.filters.value.responsible_id
-    assert department is not None and person is not None
+    assert project is not None and person is not None
     assert_consistent(page, demo_ctx)
-    page.back_button.click()  # the person goes, the department stays
+    page.back_button.click()  # the person goes, the project stays
     settle(qtbot, page)
-    assert demo_ctx.filters.value.responsible_id is None and demo_ctx.filters.value.department_id == department
+    assert demo_ctx.filters.value.responsible_id is None and demo_ctx.filters.value.project_id == project
     assert page.back_button.isEnabled()
-    assert "מחלקה" in page.back_button.toolTip()
+    assert "פרויקט" in page.back_button.toolTip()
     page.back_button.click()
     settle(qtbot, page)
     assert demo_ctx.filters.value == logic.Filters()
@@ -975,7 +1065,7 @@ def test_back_only_undoes_the_chart_click_not_other_filters(page, demo_ctx, qtbo
     page.back_button.click()
     settle(qtbot, page)
     f = demo_ctx.filters.value
-    assert f.department_id is None and f.year == date.today().year and f.text == "א"
+    assert f.status_id is None and f.year == date.today().year and f.text == "א"
 
 
 def test_a_filter_changed_or_reset_elsewhere_can_no_longer_be_taken_back(page, demo_ctx, qtbot):
@@ -984,13 +1074,13 @@ def test_a_filter_changed_or_reset_elsewhere_can_no_longer_be_taken_back(page, d
     demo_ctx.filters.reset()  # the reset button of the filter panel
     assert not page.back_button.isEnabled()
     click_slice(page, first_clickable(page))
-    chosen = demo_ctx.filters.value.department_id
-    other = sorted({r.department_id for r in demo_ctx.tasks() if r.department_id not in (None, chosen)})
+    chosen = demo_ctx.filters.value.status_id
+    other = sorted({r.status_id for r in demo_ctx.tasks() if r.status_id not in (None, chosen)})
     assert other
-    demo_ctx.filters.set(department_id=other[0])  # the department combo box of the filter panel
+    demo_ctx.filters.set(status_id=other[0])  # the status combo box of the filter panel
     assert not page.back_button.isEnabled()
     page.back_button.click()  # nothing happens: no step is left
-    assert demo_ctx.filters.value.department_id == other[0]
+    assert demo_ctx.filters.value.status_id == other[0]
 
 
 def test_clicking_the_slice_that_is_already_the_filter_adds_no_step(page, demo_ctx, qtbot):

@@ -7,8 +7,6 @@ behaviour that was checked and found good (hit targets, visible focus, contrast,
 
 from __future__ import annotations
 
-import dataclasses
-
 import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QWheelEvent
@@ -111,28 +109,22 @@ def test_the_mouse_wheel_over_the_grouping_combo_does_not_change_it(page, demo_c
 
 
 def test_the_mouse_wheel_over_a_filter_combo_does_not_change_the_filter(page, demo_ctx):
-    combo = page.filter_panel.combos["department_id"]
-    assert not combo.hasFocus() and demo_ctx.filters.value.department_id is None
+    combo = page.filter_panel.combos["project_id"]
+    assert not combo.hasFocus() and demo_ctx.filters.value.project_id is None
     wheel_down(combo)
-    assert demo_ctx.filters.value.department_id is None
+    assert demo_ctx.filters.value.project_id is None
     assert demo_ctx.filters.value.active_count() == 0
 
 
-# ------------------------------------------------------------------------------------------------ numbers
-
-
-def test_the_completion_rate_is_not_rounded_up_to_100_while_tasks_remain(page, demo_ctx):
-    rows = demo_ctx.tasks()
-    done = next(r for r in rows if r.status_kind == "done")
-    open_row = next(r for r in rows if r.status_kind == "in_progress")
-    synthetic = [dataclasses.replace(done, id=1000 + i) for i in range(199)]
-    synthetic.append(dataclasses.replace(open_row, id=5000))
-    demo_ctx.filtered = lambda include_archived=False: synthetic
-    page.refresh()
-    summary = logic.summarize(synthetic)
-    assert summary.done == 199 and summary.total == 200 and summary.completion_rate < 100
-    assert page.cards["rate"].value.text() != "100%"
-    assert page.rate_bar.value() < 100
+def test_tab_visits_the_task_name_box_between_the_project_and_the_status_filter(page):
+    """The filter panel is the top of the dashboard: its name box is a Tab stop of its own, in the order it is
+    shown (project, task name, status), before the grouping selector of the chart."""
+    stops = tab_stops(page)
+    combos, title = page.filter_panel.combos, page.filter_panel.title_edit
+    position = {id(w): i for i, w in enumerate(stops)}
+    assert title in stops
+    assert position[id(combos["project_id"])] + 1 == position[id(title)] == position[id(combos["status_id"])] - 1
+    assert position[id(title)] < position[id(page.group_combo)]
 
 
 # ------------------------------------------------------------------------------------------------ accessibility
@@ -153,8 +145,10 @@ def test_an_urgent_item_tells_a_screen_reader_everything_the_spec_lists(page):
         assert part in spoken
 
 
-def test_the_completion_bar_has_an_accessible_name(page):
-    assert page.rate_bar.accessibleName()
+def test_every_summary_card_has_an_accessible_name_with_its_number(page):
+    assert len(page.cards) == 6
+    for card in page.cards.values():
+        assert card.accessibleName() == f"{card.label}: {card.value.text()}"
 
 
 # ------------------------------------------------------------------------------------------------ checked and good

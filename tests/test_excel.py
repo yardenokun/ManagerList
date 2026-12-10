@@ -58,12 +58,9 @@ def status_id(repo, kind: str) -> int:
 
 @pytest.fixture
 def seeded(ws):
-    """A workspace with units, people, a subject with a subtopic, a project and three tasks (one archived)."""
+    """A workspace with people, a subject with a subtopic, a project and three tasks (one archived)."""
     repo = ws.repo
     ids = {
-        "branch": repo.add_item("branch", "ענף חומרים"),
-        "department": repo.add_item("department", "מחלקת מכניקה"),
-        "group": repo.add_item("grp", "קבוצת לייזרים"),
         "subject": repo.add_item("subject", "אופטיקה"),
         "project": repo.add_item("project", "פרויקט אורון", folder="D:\\Oron"),
         "dana": repo.add_person("דנה אלון"),
@@ -81,9 +78,6 @@ def seeded(ws):
         project_id=ids["project"],
         responsible_id=ids["dana"],
         issuer_id=ids["yoav"],
-        branch_id=ids["branch"],
-        department_id=ids["department"],
-        group_id=ids["group"],
         priority_id=repo.list_items("priority")[0]["id"],
         received_date="2026-11-01",
         start_date="2026-11-02",
@@ -113,10 +107,43 @@ def test_export_layout(seeded, tmp_path):
     sheet = book["משימות"]
     assert sheet.sheet_view.rightToLeft and book["סיכום"].sheet_view.rightToLeft
     assert [c.value for c in sheet[1]] == [header for _, header in excel.TASK_COLUMNS]
+    assert len(excel.TASK_COLUMNS) == 23
     assert all(c.font.bold and c.fill.fgColor.rgb not in (None, "00000000") for c in sheet[1])
     assert sheet.freeze_panes == "A2"
-    assert sheet.auto_filter.ref == f"A1:Z{1 + 3}"
+    assert sheet.auto_filter.ref == f"A1:W{1 + 3}"
     assert sheet.column_dimensions["B"].width > sheet.column_dimensions["A"].width  # title is wider than the number
+
+
+def test_the_organisation_columns_are_not_exported_or_imported(seeded, tmp_path):
+    ws, _ = seeded
+    removed = {"branch": "ענף", "department": "מחלקה", "group": "קבוצה"}
+    assert not set(removed) & {key for key, _ in excel.TASK_COLUMNS}
+    assert not set(removed.values()) & {header for _, header in excel.TASK_COLUMNS}
+    assert not set(removed) & {key for key, _ in excel.IMPORT_FIELDS}
+    assert not set(removed) & set(export_all(ws.repo)[0])
+    path = tmp_path / "out.xlsx"
+    excel.write_tasks_workbook(path, export_all(ws.repo))
+    assert not set(removed.values()) & {c.value for c in load_workbook(path)["משימות"][1]}
+
+
+def test_an_old_file_with_organisation_columns_still_imports_and_ignores_them(ws, tmp_path):
+    path = make_book(
+        tmp_path / "old.xlsx",
+        {
+            "משימות": [
+                ["שם המשימה", "ענף", "מחלקה", "קבוצה", "סטטוס"],
+                ["משימה מקובץ ישן", "ענף א", "מחלקה א", "קבוצה א", "בתהליך"],
+            ]
+        },
+    )
+    headers, rows = excel.read_workbook(path)["משימות"]
+    mapping = excel.auto_map(headers)
+    assert [k for k, v in mapping.items() if v in (1, 2, 3)] == []  # the three columns are not mapped
+    [result] = excel.validate_rows(ws.repo, mapping, rows)
+    assert result.status == "ok" and result.messages == [] and result.creates == []
+    summary = excel.commit_import(ws.repo, [result])
+    assert summary.created_tasks == 1 and summary.created_lookups == {}
+    assert [(t.title, t.status_name) for t in tasks(ws.repo)] == [("משימה מקובץ ישן", "בתהליך")]
 
 
 def test_export_cells_are_typed(seeded, tmp_path):
@@ -573,9 +600,6 @@ def test_lookups_that_do_not_exist_are_created_and_listed(ws):
         issuer="דנה אלון",  # exists
         responsible="איש חדש",
         participants="איש חדש; עוד אחד\nשלישי",
-        branch="ענף חדש",
-        department="מחלקה חדשה",
-        group="קבוצה חדשה",
     )
     [result] = check(repo, row)
     assert result.status == "ok"
@@ -587,30 +611,28 @@ def test_lookups_that_do_not_exist_are_created_and_listed(ws):
         "subject": ["נושא חדש"],
         "project": ["פרויקט חדש"],
         "person": ["איש חדש", "איש חדש", "עוד אחד", "שלישי"],
-        "branch": ["ענף חדש"],
-        "department": ["מחלקה חדשה"],
-        "grp": ["קבוצה חדשה"],
     }
     assert excel.planned_lookups([result])["person"] == ["איש חדש", "עוד אחד", "שלישי"]  # each name once
-    assert repo.list_items("branch") == []  # validating wrote nothing
+    assert [repo.list_items(t) for t in ("subject", "project")] == [[], []]  # validating wrote nothing
+    assert [p["name"] for p in repo.list_people()] == ["דנה אלון"]
 
 
 def test_names_match_existing_items_after_normalisation(ws):
     repo = ws.repo
-    repo.add_item("branch", "ענף  חומרים")
+    repo.add_item("project", "פרויקט  חומרים")
     repo.add_person("דורון")
-    [result] = check(repo, line(title="א", branch="ענף חומרים ", responsible="דורון"))
+    [result] = check(repo, line(title="א", project="פרויקט חומרים ", responsible="דורון"))
     assert result.creates == []
 
 
 def test_archived_items_cannot_be_used(ws):
     repo = ws.repo
-    for table, name in (("branch", "ענף ישן"), ("subject", "נושא ישן"), ("project", "פרויקט ישן")):
+    for table, name in (("task_type", "סוג ישן"), ("subject", "נושא ישן"), ("project", "פרויקט ישן")):
         repo.set_archived(table, repo.add_item(table, name), True)
     repo.set_person_archived(repo.add_person("איש ישן"), True)
     repo.set_archived("priority", repo.list_items("priority")[0]["id"], True)
     rows = [
-        line(title="א", branch="ענף ישן"),
+        line(title="א", type="סוג ישן"),
         line(title="ב", subject="נושא ישן"),
         line(title="ג", project="פרויקט ישן"),
         line(title="ד", responsible="איש ישן"),
@@ -765,9 +787,6 @@ def test_commit_creates_the_tasks_and_what_they_need(ws):
             issuer="דנה אלון",
             responsible="יואב",
             participants="נועה; דנה אלון",
-            branch="ענף א",
-            department="מחלקה א",
-            group="קבוצה א",
             received="01/11/2026",
             start="2026-11-02",
             original_due="2026-12-01",
@@ -786,9 +805,6 @@ def test_commit_creates_the_tasks_and_what_they_need(ws):
         "subject": {"אופטיקה"},
         "subtopic": {"אופטיקה / יישור"},
         "project": {"פרויקט א"},
-        "branch": {"ענף א"},
-        "department": {"מחלקה א"},
-        "grp": {"קבוצה א"},
     }
     assert {t: set(n) for t, n in excel.planned_lookups(results).items()} == {
         t: set(n) for t, n in summary.created_lookups.items() if t != "task_type"
@@ -797,7 +813,6 @@ def test_commit_creates_the_tasks_and_what_they_need(ws):
     assert (full.title, full.description, full.notes, full.folder) == ("משימה מלאה", "תיאור", "הערות", "D:\\x")
     assert (full.type_name, full.subject_name, full.subtopic_name) == ("מחקר ופיתוח", "אופטיקה", "יישור")
     assert (full.project_name, full.issuer_name, full.responsible_name) == ("פרויקט א", "דנה אלון", "יואב")
-    assert (full.branch_name, full.department_name, full.group_name) == ("ענף א", "מחלקה א", "קבוצה א")
     assert (full.received_date, full.start_date, full.original_due, full.current_due) == (
         "2026-11-01", "2026-11-02", "2026-12-01", "2026-12-20",
     )  # fmt: skip
@@ -838,10 +853,10 @@ def test_duplicates_are_skipped_by_default_and_imported_on_request(seeded):
 
 def test_planned_lookups_depend_on_the_duplicate_choice(ws):
     add_task(ws.repo, "כפולה")
-    results = check(ws.repo, line(title="כפולה", branch="ענף רק בכפולה"), line(title="חדשה", branch="ענף א"))
-    assert excel.planned_lookups(results) == {"branch": ["ענף א"]}
-    assert excel.planned_lookups(results, "import") == {"branch": ["ענף רק בכפולה", "ענף א"]}
-    assert excel.commit_import(ws.repo, results).created_lookups == {"branch": ["ענף א"]}
+    results = check(ws.repo, line(title="כפולה", subject="נושא רק בכפולה"), line(title="חדשה", subject="נושא א"))
+    assert excel.planned_lookups(results) == {"subject": ["נושא א"]}
+    assert excel.planned_lookups(results, "import") == {"subject": ["נושא רק בכפולה", "נושא א"]}
+    assert excel.commit_import(ws.repo, results).created_lookups == {"subject": ["נושא א"]}
 
 
 def test_error_rows_are_never_imported(ws):
@@ -855,8 +870,9 @@ def test_commit_is_one_atomic_transaction(ws):
     repo = ws.repo
     changes = []
     repo.on_change = lambda: changes.append(1)
+    types_before = [t["name"] for t in repo.list_items("task_type")]
     rows = [
-        line(title="א", branch="ענף חדש", responsible="איש חדש", subject="נושא", subtopic="תת"),
+        line(title="א", type="סוג חדש", responsible="איש חדש", subject="נושא", subtopic="תת"),
         line(title="ב", project="פרויקט חדש"),
         line(title="ג"),
     ]
@@ -865,7 +881,8 @@ def test_commit_is_one_atomic_transaction(ws):
     with pytest.raises(UserError):
         excel.commit_import(repo, results)
     assert tasks(repo) == []
-    assert [repo.list_items(t) for t in ("branch", "subject", "project")] == [[], [], []]
+    assert [repo.list_items(t) for t in ("subject", "project")] == [[], []]
+    assert [t["name"] for t in repo.list_items("task_type")] == types_before
     assert repo.list_people() == [] and repo.list_subtopics() == []
     assert not repo.conn.in_transaction and changes == [] and repo.dirty is False
     results[2].values["title"] = "ג"
@@ -875,9 +892,9 @@ def test_commit_is_one_atomic_transaction(ws):
 
 def test_commit_fails_cleanly_when_a_name_became_archived_after_the_preview(ws):
     repo = ws.repo
-    branch = repo.add_item("branch", "ענף")
-    results = check(repo, line(title="א"), line(title="ב", branch="ענף"))
-    repo.set_archived("branch", branch, True)
+    subject = repo.add_item("subject", "נושא")
+    results = check(repo, line(title="א"), line(title="ב", subject="נושא"))
+    repo.set_archived("subject", subject, True)
     with pytest.raises(UserError, match="ארכיון"):
         excel.commit_import(repo, results)
     assert tasks(repo) == []
@@ -913,9 +930,8 @@ def comparable(repo):
         rows.append(
             (
                 t.title, t.description, t.notes, t.folder, t.type_name, t.subject_name, t.subtopic_name,
-                t.project_name, t.issuer_name, t.responsible_name, t.branch_name, t.department_name,
-                t.group_name, t.priority_name, t.status_name, t.received_date, t.start_date, t.original_due,
-                t.current_due, t.completed_date,
+                t.project_name, t.issuer_name, t.responsible_name, t.priority_name, t.status_name,
+                t.received_date, t.start_date, t.original_due, t.current_due, t.completed_date,
                 sorted(people[i] for i in task["participants"]),
                 [(s["title"], s["done"]) for s in task["steps"]],
             )

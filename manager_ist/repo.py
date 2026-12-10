@@ -20,8 +20,8 @@ class UserError(Exception):
     """A problem the user can fix. The message is natural Hebrew, ready to be shown."""
 
 
-# Simple lists that share one table shape (id, name, sort, archived). `grp` is the table of "קבוצה".
-LOOKUPS = ("branch", "department", "grp", "subject", "task_type", "priority", "status", "project")
+# Simple lists that share one table shape (id, name, sort, archived).
+LOOKUPS = ("subject", "task_type", "priority", "status", "project")
 _EXTRAS = {"status": ("kind",), "project": ("folder",)}  # columns besides name/sort/archived
 
 # task column -> (table it points to, label for messages)
@@ -32,9 +32,6 @@ _TASK_REFS = {
     "project_id": ("project", "פרויקט"),
     "issuer_id": ("person", "נותן המשימה"),
     "responsible_id": ("person", "אחראי משימה"),
-    "branch_id": ("branch", "ענף"),
-    "department_id": ("department", "מחלקה"),
-    "group_id": ("grp", "קבוצה"),
     "priority_id": ("priority", "עדיפות"),
     "status_id": ("status", "סטטוס"),
 }
@@ -66,9 +63,6 @@ SELECT t.id, t.title, t.description, t.notes, t.folder,
        t.project_id, COALESCE(pr.name, '') AS project_name,
        t.issuer_id, COALESCE(iss.name, '') AS issuer_name,
        t.responsible_id, COALESCE(res.name, '') AS responsible_name,
-       t.branch_id, COALESCE(br.name, '') AS branch_name,
-       t.department_id, COALESCE(de.name, '') AS department_name,
-       t.group_id, COALESCE(gr.name, '') AS group_name,
        t.priority_id, COALESCE(pi.name, '') AS priority_name, COALESCE(pi.sort, 9999) AS priority_rank,
        t.status_id, st.name AS status_name, st.kind AS status_kind, st.sort AS status_rank,
        t.received_date, t.start_date, t.original_due, t.current_due, t.completed_date,
@@ -82,9 +76,6 @@ LEFT JOIN subtopic sb ON sb.id = t.subtopic_id
 LEFT JOIN project pr ON pr.id = t.project_id
 LEFT JOIN person iss ON iss.id = t.issuer_id
 LEFT JOIN person res ON res.id = t.responsible_id
-LEFT JOIN branch br ON br.id = t.branch_id
-LEFT JOIN department de ON de.id = t.department_id
-LEFT JOIN grp gr ON gr.id = t.group_id
 LEFT JOIN priority pi ON pi.id = t.priority_id
 LEFT JOIN (SELECT task_id, SUM(done) AS done, COUNT(*) AS total FROM task_step GROUP BY task_id) s
        ON s.task_id = t.id
@@ -378,46 +369,20 @@ class Repo:
     # ----------------------------------------------------------------------------------------- people
 
     def list_people(self, include_archived: bool = False) -> list[dict]:
-        """People alphabetically (Hebrew final letters folded): id, name, branch_id, department_id, group_id, archived."""
+        """People alphabetically (Hebrew final letters folded): id, name, archived."""
         where = "" if include_archived else "WHERE archived = 0"
-        people = [dict(r) for r in self.conn.execute(f"SELECT * FROM person {where}")]
+        people = [dict(r) for r in self.conn.execute(f"SELECT id, name, archived FROM person {where}")]
         return sorted(people, key=lambda p: (logic.norm(p["name"]), p["id"]))
 
-    def add_person(
-        self,
-        name: str,
-        branch_id: int | None = None,
-        department_id: int | None = None,
-        group_id: int | None = None,
-    ) -> int:
-        values = self._person_values(
-            {"name": name, "branch_id": branch_id, "department_id": department_id, "group_id": group_id}
-        )
-        columns = ", ".join(values)
-        marks = ", ".join("?" for _ in values)
+    def add_person(self, name: str) -> int:
         with self._write(), _duplicate_name_is_user_error():
-            return self.conn.execute(
-                f"INSERT INTO person ({columns}) VALUES ({marks})", list(values.values())
-            ).lastrowid
+            return self.conn.execute("INSERT INTO person (name) VALUES (?)", (_clean_name(name),)).lastrowid
 
-    def update_person(self, item_id: int, **fields) -> None:
-        """Change name, branch_id, department_id and/or group_id (None = no unit)."""
-        self._update("person", item_id, self._person_values(fields))
+    def update_person(self, item_id: int, name: str) -> None:
+        self._update("person", item_id, {"name": _clean_name(name)})
 
     def set_person_archived(self, item_id: int, flag: bool) -> None:
         self._update("person", item_id, {"archived": int(flag)})
-
-    def _person_values(self, fields: dict) -> dict:
-        unknown = set(fields) - {"name", "branch_id", "department_id", "group_id"}
-        if unknown:
-            raise ValueError(f"unknown field for person: {sorted(unknown)}")
-        values = dict(fields)
-        if "name" in values:
-            values["name"] = _clean_name(values["name"])
-        for column, table in (("branch_id", "branch"), ("department_id", "department"), ("group_id", "grp")):
-            if values.get(column) is not None:
-                self._require(table, values[column], "היחידה הארגונית שנבחרה אינה קיימת")
-        return values
 
     # ----------------------------------------------------------------------------------------- default steps
 

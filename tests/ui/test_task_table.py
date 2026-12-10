@@ -20,7 +20,7 @@ from manager_ist.ui.task_table import COLUMNS, EMPTY_TEXT, TaskTable
 
 TODAY = date(2026, 12, 10)
 SPEC_COLUMNS = [
-    "מספר משימה", "שם המשימה", "סוג משימה", "נושא", "נותן המשימה", "אחראי משימה", "ענף", "מחלקה", "קבוצה",
+    "מספר משימה", "שם המשימה", "סוג משימה", "נושא", "נותן המשימה", "אחראי משימה",
     "מועד יעד", "ימים שנותרו", "עדיפות", "סטטוס", "התקדמות", "מצב מועד יעד",
 ]  # fmt: skip
 ISOLATES = dict.fromkeys(map(ord, "⁦⁧⁨⁩‎‏"))
@@ -84,7 +84,7 @@ def table(qtbot):
 
 @pytest.fixture
 def wide_table(qtbot):
-    """All fifteen columns, in a window wide enough to click each header (the default columns are fewer)."""
+    """All twelve columns, in a window wide enough to click each header (the default columns are fewer)."""
     widget = TaskTable()
     qtbot.addWidget(widget)
     widget.set_visible_columns([c[0] for c in COLUMNS])
@@ -99,7 +99,9 @@ def wide_table(qtbot):
 
 def test_columns_are_exactly_the_spec_columns_in_order():
     assert [c[1] for c in COLUMNS] == SPEC_COLUMNS
-    assert len({c[0] for c in COLUMNS}) == 15
+    assert len({c[0] for c in COLUMNS}) == 12
+    for removed in ("branch", "department", "group"):
+        assert removed not in {c[0] for c in COLUMNS}  # the organisation columns are gone
 
 
 def test_default_columns_full_and_compact(qtbot, table):
@@ -116,8 +118,8 @@ def test_set_visible_columns_keeps_the_column_order(table):
     table.set_visible_columns(["status", "title", "id"])
     assert table.visible_columns() == ["id", "title", "status"]
     table.set_visible_columns([c[0] for c in COLUMNS])
-    assert len(table.visible_columns()) == 15
-    assert not table.isColumnHidden(0) and not table.isColumnHidden(14)
+    assert len(table.visible_columns()) == 12
+    assert not table.isColumnHidden(0) and not table.isColumnHidden(11)
 
 
 def test_set_visible_columns_ignores_unknown_keys_and_falls_back_to_the_defaults(table):
@@ -130,8 +132,17 @@ def test_set_visible_columns_ignores_unknown_keys_and_falls_back_to_the_defaults
     assert table.visible_columns() == defaults
 
 
+def test_saved_keys_of_the_removed_organisation_columns_are_ignored(table):
+    """A workspace saved before the removal still lists branch, department and group as visible columns."""
+    table.set_visible_columns(["title", "branch", "status", "department", "group"])
+    assert table.visible_columns() == ["title", "status"]
+    defaults = [c[0] for c in COLUMNS if c[2]]
+    table.set_visible_columns(["branch", "department", "group"])  # nothing valid is left: the defaults
+    assert table.visible_columns() == defaults
+
+
 def test_header_titles_are_hebrew_and_right_aligned(qtbot, table):
-    titles = [table.model().headerData(i, Qt.Orientation.Horizontal) for i in range(15)]
+    titles = [table.model().headerData(i, Qt.Orientation.Horizontal) for i in range(12)]
     assert titles == SPEC_COLUMNS
     assert table.layoutDirection() == Qt.LayoutDirection.RightToLeft
     # look at the painted header: the text of the wide title column must hug its right edge
@@ -287,9 +298,9 @@ def test_no_latin_letters_in_any_text_of_the_table(table):
     table.set_rows(
         [make_row(i, days=i - 3, steps_total=3, steps_done=1, type_name="ניהול ניסויים") for i in range(1, 9)]
     )
-    texts = [table.model().headerData(i, Qt.Orientation.Horizontal) for i in range(15)] + [EMPTY_TEXT]
+    texts = [table.model().headerData(i, Qt.Orientation.Horizontal) for i in range(12)] + [EMPTY_TEXT]
     for row in range(table.model().rowCount()):
-        for col in range(15):
+        for col in range(12):
             index = table.model().index(row, col)
             texts += [str(index.data() or ""), str(index.data(Qt.ItemDataRole.ToolTipRole) or "")]
     assert not [t for t in texts if re.search("[A-Za-z]", t)]

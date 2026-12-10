@@ -30,7 +30,23 @@ from manager_ist.ui.settings_page import SECTIONS, SettingsPage
 
 PAGE_AT_MIN_WINDOW = (890, 615)  # a 1100x680 window minus the 210 px sidebar and the 65 px header
 SECTION = {title: row for row, (title, _icon, _hint) in enumerate(SECTIONS)}
-ORGANISATION, PEOPLE, PROJECTS, TYPES, STEPS, SUBJECTS, STATUSES, PRIORITIES, URGENCY, WARNINGS, PATHS, DISPLAY = range(12)
+PEOPLE, PROJECTS, TYPES, STEPS, SUBJECTS, STATUSES, PRIORITIES, URGENCY, WARNINGS, PATHS, DISPLAY = (
+    SECTION[title]
+    for title in (
+        "אנשים",
+        "פרויקטים",
+        "סוגי משימות",
+        "שלבי ברירת מחדל",
+        "נושאים ותתי־נושאים",
+        "סטטוסים",
+        "סדרי עדיפויות",
+        "כללי דחיפות",
+        "התראות ומועדי יעד",
+        "נתיבים ותיקיות",
+        "תצוגה",
+    )
+)
+ALL_SECTIONS = range(len(SECTIONS))
 
 
 def shown(widget: QWidget, qtbot, width: int, height: int) -> QWidget:
@@ -113,32 +129,24 @@ def test_usage_text_is_not_cut_in_any_list(demo_ctx, qtbot, width, height):
     assert cut == []
 
 
-def test_the_unit_names_of_a_person_are_readable_in_the_table(demo_page, qtbot):
-    """Screenshot (people, demo workspace): the three fixed 120 px combos show 'מחלקה מנ', 'קבוצת תשו',
-    'ענף מערכו' - names cut in the middle of a word, no ellipsis - while the name column and the usage column
-    keep their space. Which department a person belongs to cannot be read without hovering each cell."""
-    go(demo_page, PEOPLE, qtbot)
-    table = demo_page.editors["person"].table
-    clipped = []
-    for row in range(table.rowCount()):
-        for column in (1, 2, 3):
-            combo = table.cellWidget(row, column)
-            room = combo.width() - 26 - 16 - 2  # drop-down arrow, QSS padding 3px 8px, border
-            if combo.fontMetrics().horizontalAdvance(combo.currentText()) > room:
-                clipped.append(combo.currentText())
-    assert clipped == []
+def test_every_section_row_is_covered_by_the_audits(demo_page):
+    """Guard: the audits below walk every section; the page has the eleven of the spec and none is skipped."""
+    assert len(SECTIONS) == 11 and demo_page.sections.count() == 11 and demo_page.stack.count() == 11
+    named = [PEOPLE, PROJECTS, TYPES, STEPS, SUBJECTS, STATUSES, PRIORITIES, URGENCY, WARNINGS, PATHS]
+    named.append(DISPLAY)
+    assert sorted(named) == [*ALL_SECTIONS]
 
 
 # ------------------------------------------------------------------------------------------------ keyboard
 
 
 def test_tab_visits_the_cell_widgets_of_a_row_before_the_toolbar_under_the_table(demo_page, qtbot):
-    """Tab probe (people): the order is name field, three combos, add button, table, 'show archived', and only
-    THEN the combos inside the table rows (they are created after the toolbar, and every reload creates them
-    again). A keyboard user who leaves the table with Tab jumps to the checkbox under it and is sent back up
-    into the rows afterwards; the reading order is table rows first, then the controls below the table."""
-    go(demo_page, PEOPLE, qtbot)
-    editor = demo_page.editors["person"]
+    """Tab probe (statuses): the order is name field, kind combo, add button, table, 'show archived', and only
+    THEN the kind combos inside the table rows (they are created after the toolbar, and every reload creates
+    them again). A keyboard user who leaves the table with Tab jumps to the checkbox under it and is sent back
+    up into the rows afterwards; the reading order is table rows first, then the controls below the table."""
+    go(demo_page, STATUSES, qtbot)
+    editor = demo_page.editors["status"]
     stops = tab_stops(demo_page, editor.name_edit)
     inside = [i for i, w in enumerate(stops) if editor.table.isAncestorOf(w)]
     toolbar = stops.index(editor.show_archived)
@@ -162,7 +170,7 @@ def test_icon_only_buttons_have_an_accessible_name(demo_page, qtbot):
     of the folder fields are icon-only QToolButtons whose tooltip is only an accessible DESCRIPTION: a screen
     reader says 'button' (the dashboard and the task dialog set accessible names for their controls)."""
     nameless = []
-    for row in (ORGANISATION, PEOPLE, PROJECTS, TYPES, STEPS, SUBJECTS, STATUSES, PRIORITIES):
+    for row in (PEOPLE, PROJECTS, TYPES, STEPS, SUBJECTS, STATUSES, PRIORITIES):
         go(demo_page, row, qtbot)
         for button in demo_page.stack.currentWidget().findChildren(QToolButton):
             if button.isVisibleTo(demo_page) and not button.text() and not accessible_name(button):
@@ -170,7 +178,7 @@ def test_icon_only_buttons_have_an_accessible_name(demo_page, qtbot):
     assert nameless == []
 
 
-@pytest.mark.parametrize("row", range(12))
+@pytest.mark.parametrize("row", ALL_SECTIONS)
 def test_text_fields_spin_boxes_and_combos_have_an_accessible_name(demo_page, qtbot, row):
     """The new-item fields only have a placeholder (not an accessible name), the spin boxes of the urgency and
     warning sections and the combos of the steps and display sections sit next to a QLabel that is not their
@@ -252,7 +260,7 @@ def test_check_boxes_are_not_tiny_hit_targets(demo_page, qtbot):
     """Probe: the 15 display check boxes and 'הצג בארכיון' are 18 px high, the design asks for controls of at
     least 28 px (every button, field and combo of the page is 28 to 36 px)."""
     small = []
-    for row in (ORGANISATION, DISPLAY):
+    for row in (PEOPLE, DISPLAY):
         go(demo_page, row, qtbot)
         for box in demo_page.stack.currentWidget().findChildren(QCheckBox):
             if box.isVisibleTo(demo_page) and box.height() < 28:
@@ -276,9 +284,9 @@ def test_the_empty_subtopic_list_does_not_invite_an_impossible_action(demo_page,
 # ------------------------------------------------------------------------------------------------ guards (fine)
 
 
-@pytest.mark.parametrize("row", range(12))
+@pytest.mark.parametrize("row", ALL_SECTIONS)
 def test_no_latin_letters_in_any_section(demo_page, qtbot, row, latin_leftovers):
-    """Guard: texts, tooltips, accessible names, combos, placeholders (paths and units are isolated by ltr())."""
+    """Guard: texts, tooltips, accessible names, combos, placeholders (paths and ids are isolated by ltr)."""
     go(demo_page, row, qtbot)
     assert latin_leftovers(demo_page.stack.currentWidget()) == []
 
@@ -303,7 +311,7 @@ def test_every_deadline_colour_in_the_legend_comes_with_its_text(demo_page, qtbo
 def test_buttons_have_visible_text_or_a_tooltip(demo_page, qtbot):
     """Guard: every push button has Hebrew text; every icon-only tool button has a tooltip."""
     missing = []
-    for row in range(12):
+    for row in ALL_SECTIONS:
         go(demo_page, row, qtbot)
         for button in demo_page.stack.currentWidget().findChildren(QAbstractButton):
             if isinstance(button, QCheckBox) or isinstance(button.parent(), QTabBar):

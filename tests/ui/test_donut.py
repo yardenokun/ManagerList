@@ -113,12 +113,12 @@ def test_no_slice_without_tasks(counts):
 
 def test_percentages_of_a_distribution_add_up_to_100():
     rows = [
-        logic.TaskRow(id=i, title=f"משימה {i}", department_id=i % 13, department_name=f"מחלקה {i % 13}")
+        logic.TaskRow(id=i, title=f"משימה {i}", project_id=i % 13, project_name=f"פרויקט {i % 13}")
         for i in range(1, 200)
     ]
-    rows += [logic.TaskRow(id=1000 + i, title="ללא מחלקה") for i in range(7)]
-    slices = logic.distribution(rows, "department")
-    assert len(slices) == 10  # nine departments and the merged tail
+    rows += [logic.TaskRow(id=1000 + i, title="ללא פרויקט") for i in range(7)]
+    slices = logic.distribution(rows, "project")
+    assert len(slices) == 10  # nine projects and the merged tail
     assert sum(s.count for s in slices) == len(rows)
     assert sum(s.percent for s in slices) == pytest.approx(100.0)
     assert slices[-1].key == "others"
@@ -147,8 +147,8 @@ def test_percent_text(percent, text):
 
 
 def test_tooltip_text():
-    assert tooltip_text(logic.Slice(3, "מחלקת מחקר", 5, 37.5)) == "מחלקת מחקר: 5 משימות (37.5%)"
-    assert tooltip_text(logic.Slice(3, "מחלקת מחקר", 1, 100.0)) == "מחלקת מחקר: משימה אחת (100%)"
+    assert tooltip_text(logic.Slice(3, "פרויקט אורון", 5, 37.5)) == "פרויקט אורון: 5 משימות (37.5%)"
+    assert tooltip_text(logic.Slice(3, "פרויקט אורון", 1, 100.0)) == "פרויקט אורון: משימה אחת (100%)"
 
 
 # ------------------------------------------------------------------------------------------------ colours
@@ -353,7 +353,7 @@ def test_setting_slices_twice_leaves_one_set_of_rows(chart):
 
 
 def test_long_hebrew_label_is_elided_and_the_tooltip_has_it_all(chart, qtbot):
-    long_label = "המחלקה לפיתוח מערכות מדידה אופטיות מתקדמות ולניסויים בתנאי שדה קיצוניים " * 2
+    long_label = "הצוות לפיתוח מערכות מדידה אופטיות מתקדמות ולניסויים בתנאי שדה קיצוניים " * 2
     show(chart, [3, 1], [long_label, "קצר"])
     chart.resize(640, 320)
     chart.show()
@@ -428,11 +428,11 @@ def test_the_total_is_what_the_caller_says(chart):
 def test_with_real_distribution_of_a_week(chart):
     rows = [
         logic.TaskRow(
-            id=i, title="משימה", department_id=1 + i % 3, department_name=f"מחלקה {1 + i % 3}"
+            id=i, title="משימה", project_id=1 + i % 3, project_name=f"פרויקט {1 + i % 3}"
         ).derive(date(2026, 12, 10))
         for i in range(1, 31)
     ]
-    slices = logic.distribution(rows, "department")
+    slices = logic.distribution(rows, "project")
     chart.set_slices(slices, len(rows))
     assert [s.count for s in slices] == [10, 10, 10]
     assert slice_at_angle([s.count for s in slices], 60) == 0

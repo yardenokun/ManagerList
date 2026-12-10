@@ -160,12 +160,6 @@ class TaskRow:
     issuer_name: str = ""
     responsible_id: int | None = None
     responsible_name: str = ""
-    branch_id: int | None = None
-    branch_name: str = ""
-    department_id: int | None = None
-    department_name: str = ""
-    group_id: int | None = None
-    group_name: str = ""
     priority_id: int | None = None
     priority_name: str = ""
     priority_rank: int = 9999  # position in the priority list: lower = more important
@@ -220,9 +214,6 @@ def norm(text: str) -> str:
 class Filters:
     """None = no restriction. Dates apply to the *current due date*; tasks without one never match a date filter."""
 
-    branch_id: int | None = None
-    department_id: int | None = None
-    group_id: int | None = None
     responsible_id: int | None = None  # the primary responsible person only
     issuer_id: int | None = None
     type_id: int | None = None
@@ -235,11 +226,12 @@ class Filters:
     month: int | None = None  # 1..12
     date_from: str | None = None  # ISO, inclusive
     date_to: str | None = None  # ISO, inclusive
-    text: str = ""
+    title: str = ""  # part of the task name
+    text: str = ""  # words that may be anywhere in the task (the search box in the header)
 
     _ID_FIELDS = (
-        "branch_id", "department_id", "group_id", "responsible_id", "issuer_id", "type_id",
-        "subject_id", "subtopic_id", "project_id", "status_id", "priority_id",
+        "responsible_id", "issuer_id", "type_id", "subject_id", "subtopic_id", "project_id", "status_id",
+        "priority_id",
     )  # fmt: skip
 
     def active_count(self) -> int:
@@ -247,6 +239,7 @@ class Filters:
         n = sum(1 for f in self._ID_FIELDS if getattr(self, f) is not None)
         n += 1 if (self.year is not None or self.month is not None) else 0
         n += 1 if (self.date_from or self.date_to) else 0
+        n += 1 if self.title.strip() else 0
         n += 1 if self.text.strip() else 0
         return n
 
@@ -257,11 +250,14 @@ class Filters:
 def apply_filters(rows: list[TaskRow], f: Filters, include_archived: bool = False) -> list[TaskRow]:
     """Rows matching every active filter. Archived rows are hidden unless include_archived."""
     words = norm(f.text).split()
+    title_words = norm(f.title).split()
     out = []
     for r in rows:
         if r.archived and not include_archived:
             continue
         if any(getattr(f, k) is not None and getattr(f, k) != getattr(r, k) for k in Filters._ID_FIELDS):
+            continue
+        if title_words and not all(w in norm(r.title) for w in title_words):
             continue
         if f.year is not None or f.month is not None or f.date_from or f.date_to:
             due = parse_date(r.current_due)
@@ -286,8 +282,7 @@ def _text_matches(r: TaskRow, words: list[str]) -> bool:
         " ".join(
             (
                 str(r.id), r.title, r.description, r.notes, r.type_name, r.subject_name, r.subtopic_name,
-                r.project_name, r.issuer_name, r.responsible_name, r.branch_name, r.department_name,
-                r.group_name, r.status_name, r.priority_name,
+                r.project_name, r.issuer_name, r.responsible_name, r.status_name, r.priority_name,
             )
         )  # fmt: skip
     )
@@ -305,10 +300,9 @@ class Summary:
     done: int = 0
     in_progress: int = 0  # kinds in_progress + waiting + blocked: started and not finished
     not_started: int = 0
-    soon: int = 0  # open tasks whose deadline is near (yellow)
+    soon: int = 0  # open tasks whose deadline is near (orange)
     overdue: int = 0  # open tasks past their deadline (red)
     cancelled: int = 0
-    completion_rate: float | None = None  # % done among non-cancelled tasks; None when there are none
 
 
 def summarize(rows: list[TaskRow]) -> Summary:
@@ -327,16 +321,11 @@ def summarize(rows: list[TaskRow]) -> Summary:
             s.soon += 1
         elif r.deadline == DEADLINE_OVERDUE:
             s.overdue += 1
-    counted = s.total - s.cancelled
-    s.completion_rate = 100.0 * s.done / counted if counted > 0 else None
     return s
 
 
 # group key -> (Hebrew label, id attribute, name attribute) of TaskRow
 GROUPINGS = {
-    "branch": ("ענף", "branch_id", "branch_name"),
-    "department": ("מחלקה", "department_id", "department_name"),
-    "group": ("קבוצה", "group_id", "group_name"),
     "responsible": ("אחראי משימה", "responsible_id", "responsible_name"),
     "issuer": ("נותן המשימה", "issuer_id", "issuer_name"),
     "type": ("סוג משימה", "type_id", "type_name"),

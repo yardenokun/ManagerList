@@ -1,6 +1,6 @@
 """The editors of the settings page that work on lists of items.
 
-`ListEditor` is the one editor behind branches, departments, groups, people, projects, task types, subjects,
+`ListEditor` is the one editor behind people, projects, task types, subjects,
 subtopics, statuses and priorities; `SubjectsSection` puts the subjects next to the subtopics of the selected one;
 `StepsSection` edits the default steps of a task type.
 
@@ -271,7 +271,7 @@ def _operations(repo, table: str, scope: Callable[[], int | None] | None):
 class ListEditor(QWidget):
     """Add, rename, reorder, archive and restore the items of one list, with how many tasks use each.
 
-    `table` is a lookup table of the repo ("branch", "status", "project", ...), "person" or "subtopic"; `title`
+    `table` is a lookup table of the repo ("status", "project", ...), "person" or "subtopic"; `title`
     names the list for screen readers. `columns` are the extra fields of an item. `scope()` gives the subject
     whose subtopics are listed (None = no subject chosen: the editor is disabled).
     """

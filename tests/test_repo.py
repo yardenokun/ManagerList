@@ -142,7 +142,7 @@ def test_default_lists(repo):
     assert [s["kind"] for s in repo.list_items("status")] == list(logic.STATUS_KINDS)
     assert [p["name"] for p in repo.list_items("priority")] == ["קריטית", "גבוהה", "רגילה", "נמוכה"]
     assert len(repo.list_items("task_type")) == 10
-    for table in ("branch", "department", "grp", "subject", "project"):
+    for table in ("subject", "project"):
         assert repo.list_items(table) == []
     first = repo.list_items("priority")[0]
     assert set(first) == {"id", "name", "sort", "archived"}
@@ -182,27 +182,27 @@ def test_project_folder_is_stored_trimmed(repo):
 
 def test_unknown_extras_are_a_programming_error_not_a_user_error(repo):
     with pytest.raises(ValueError):
-        repo.add_item("branch", "x", folder="C:\\")
+        repo.add_item("subject", "x", folder="C:\\")
     with pytest.raises(ValueError):
         repo.add_item("project", "x", kind="done")
     with pytest.raises(ValueError):
-        repo.update_item("branch", repo.add_item("branch", "y"), sort=9)
+        repo.update_item("subject", repo.add_item("subject", "y"), sort=9)
 
 
 @pytest.mark.parametrize("name", ["", "   ", "\t\n", None])
 def test_blank_names_are_refused_everywhere(repo, name):
-    assert errors(repo.add_item, "branch", name) == "השם הוא שדה חובה"
+    assert errors(repo.add_item, "project", name) == "השם הוא שדה חובה"
     errors(repo.add_person, name)
     sid = repo.add_item("subject", "נושא")
     errors(repo.add_subtopic, sid, name)
-    assert repo.list_items("branch") == [] and repo.list_people() == [] and repo.list_subtopics() == []
+    assert repo.list_items("project") == [] and repo.list_people() == [] and repo.list_subtopics() == []
 
 
 def test_duplicate_names_are_refused_in_every_list(repo):
     for table in [t for t in LOOKUPS if t not in ("status", "priority", "task_type")]:
-        repo.add_item(table, "ענף")
-        assert errors(repo.add_item, table, "ענף") == "שם זה כבר קיים"
-        assert errors(repo.add_item, table, "  ענף  ") == "שם זה כבר קיים"
+        repo.add_item(table, "שם")
+        assert errors(repo.add_item, table, "שם") == "שם זה כבר קיים"
+        assert errors(repo.add_item, table, "  שם  ") == "שם זה כבר קיים"
         assert len(repo.list_items(table)) == 1
     assert errors(repo.add_item, "priority", "קריטית") == "שם זה כבר קיים"
     assert errors(repo.add_item, "task_type", "רכש") == "שם זה כבר קיים"
@@ -212,31 +212,31 @@ def test_duplicate_names_are_refused_in_every_list(repo):
 def test_duplicate_names_ignore_latin_case_and_the_same_name_may_live_in_two_lists(repo):
     repo.add_item("project", "Alpha")
     assert errors(repo.add_item, "project", "ALPHA") == "שם זה כבר קיים"
-    repo.add_item("branch", "Alpha")  # a different list
+    repo.add_item("subject", "Alpha")  # a different list
 
 
 def test_an_archived_item_still_reserves_its_name(repo):
-    bid = repo.add_item("branch", "ישן")
-    repo.set_archived("branch", bid, True)
-    assert errors(repo.add_item, "branch", "ישן") == "שם זה כבר קיים"
+    sid = repo.add_item("subject", "ישן")
+    repo.set_archived("subject", sid, True)
+    assert errors(repo.add_item, "subject", "ישן") == "שם זה כבר קיים"
 
 
 def test_update_item_renames(repo):
-    a = repo.add_item("branch", "א")
-    repo.add_item("branch", "ב")
-    repo.update_item("branch", a, name="  א חדש ")
-    assert [b["name"] for b in repo.list_items("branch")] == ["א חדש", "ב"]
-    repo.update_item("branch", a, name="א חדש")  # the same name again is not a duplicate
-    assert errors(repo.update_item, "branch", a, name="ב") == "שם זה כבר קיים"
-    errors(repo.update_item, "branch", a, name="  ")
-    assert [b["name"] for b in repo.list_items("branch")] == ["א חדש", "ב"]
+    a = repo.add_item("subject", "א")
+    repo.add_item("subject", "ב")
+    repo.update_item("subject", a, name="  א חדש ")
+    assert [s["name"] for s in repo.list_items("subject")] == ["א חדש", "ב"]
+    repo.update_item("subject", a, name="א חדש")  # the same name again is not a duplicate
+    assert errors(repo.update_item, "subject", a, name="ב") == "שם זה כבר קיים"
+    errors(repo.update_item, "subject", a, name="  ")
+    assert [s["name"] for s in repo.list_items("subject")] == ["א חדש", "ב"]
 
 
 def test_update_item_unknown_id_and_no_fields(repo):
-    assert errors(repo.update_item, "branch", 999, name="x") == "הפריט לא נמצא"
-    bid = repo.add_item("branch", "x")
-    repo.update_item("branch", bid)  # nothing to change
-    assert repo.list_items("branch")[0]["name"] == "x"
+    assert errors(repo.update_item, "subject", 999, name="x") == "הפריט לא נמצא"
+    sid = repo.add_item("subject", "x")
+    repo.update_item("subject", sid)  # nothing to change
+    assert repo.list_items("subject")[0]["name"] == "x"
 
 
 def test_status_kind_can_be_changed(repo):
@@ -297,15 +297,17 @@ def test_the_status_rule_does_not_apply_to_other_lists(repo):
 
 
 def test_items_move_one_step_at_a_time(repo):
-    ids = [repo.add_item("branch", name) for name in "abc"]
+    ids = [repo.add_item("subject", name) for name in "abc"]
     for delta in (0, 2, -2, 5):
         with pytest.raises(ValueError):
-            repo.move_item("branch", ids[0], delta)
-    assert [b["id"] for b in repo.list_items("branch")] == ids
+            repo.move_item("subject", ids[0], delta)
+    assert [s["id"] for s in repo.list_items("subject")] == ids
 
 
 def test_only_the_lookup_tables_are_addressable(repo):
-    for bad in ("person", "task", "setting", "subtopic", "branch; DROP TABLE task", "sqlite_master", ""):
+    removed = ("branch", "department", "grp")  # the organisational lists no longer exist
+    others = ("person", "task", "setting", "subtopic", "subject; DROP TABLE task", "sqlite_master", "")
+    for bad in (*others, *removed):
         with pytest.raises(ValueError):
             repo.list_items(bad)
         with pytest.raises(ValueError):
@@ -320,24 +322,24 @@ def test_only_the_lookup_tables_are_addressable(repo):
 
 
 def test_archiving_hides_items_but_keeps_them(repo):
-    a = repo.add_item("department", "א")
-    repo.add_item("department", "ב")
-    repo.set_archived("department", a, True)
-    assert [d["name"] for d in repo.list_items("department")] == ["ב"]
-    assert [d["name"] for d in repo.list_items("department", include_archived=True)] == ["א", "ב"]
-    assert repo.list_items("department", include_archived=True)[0]["archived"] == 1
-    repo.set_archived("department", a, False)
-    assert [d["name"] for d in repo.list_items("department")] == ["א", "ב"]
-    assert errors(repo.set_archived, "department", 999, True) == "הפריט לא נמצא"
+    a = repo.add_item("subject", "א")
+    repo.add_item("subject", "ב")
+    repo.set_archived("subject", a, True)
+    assert [s["name"] for s in repo.list_items("subject")] == ["ב"]
+    assert [s["name"] for s in repo.list_items("subject", include_archived=True)] == ["א", "ב"]
+    assert repo.list_items("subject", include_archived=True)[0]["archived"] == 1
+    repo.set_archived("subject", a, False)
+    assert [s["name"] for s in repo.list_items("subject")] == ["א", "ב"]
+    assert errors(repo.set_archived, "subject", 999, True) == "הפריט לא נמצא"
 
 
 def test_an_item_in_use_can_be_archived_and_stays_on_its_tasks(repo):
-    bid = repo.add_item("branch", "ענף")
-    tid = new_task(repo, branch_id=bid)
-    assert repo.usage_count("branch", bid) == 1
-    repo.set_archived("branch", bid, True)
-    assert repo.all_tasks(TODAY)[0].branch_name == "ענף"
-    assert repo.get_task(tid)["branch_id"] == bid
+    pid = repo.add_item("project", "פרויקט")
+    tid = new_task(repo, project_id=pid)
+    assert repo.usage_count("project", pid) == 1
+    repo.set_archived("project", pid, True)
+    assert repo.all_tasks(TODAY)[0].project_name == "פרויקט"
+    assert repo.get_task(tid)["project_id"] == pid
 
 
 def names(repo, table, **kw):
@@ -346,48 +348,48 @@ def names(repo, table, **kw):
 
 def test_move_item_swaps_neighbours(repo):
     for n in "אבגד":
-        repo.add_item("branch", n)
-    ids = {n: i["id"] for n, i in zip("אבגד", repo.list_items("branch"), strict=True)}
-    repo.move_item("branch", ids["ג"], -1)
-    assert names(repo, "branch") == ["א", "ג", "ב", "ד"]
-    repo.move_item("branch", ids["א"], +1)
-    assert names(repo, "branch") == ["ג", "א", "ב", "ד"]
-    repo.move_item("branch", ids["ג"], -1)  # already first: nothing happens
-    repo.move_item("branch", ids["ד"], +1)  # already last
-    assert names(repo, "branch") == ["ג", "א", "ב", "ד"]
-    assert [b["sort"] for b in repo.list_items("branch")] == [1, 2, 3, 4]
-    assert errors(repo.move_item, "branch", 999, 1) == "הפריט לא נמצא"
+        repo.add_item("subject", n)
+    ids = {n: i["id"] for n, i in zip("אבגד", repo.list_items("subject"), strict=True)}
+    repo.move_item("subject", ids["ג"], -1)
+    assert names(repo, "subject") == ["א", "ג", "ב", "ד"]
+    repo.move_item("subject", ids["א"], +1)
+    assert names(repo, "subject") == ["ג", "א", "ב", "ד"]
+    repo.move_item("subject", ids["ג"], -1)  # already first: nothing happens
+    repo.move_item("subject", ids["ד"], +1)  # already last
+    assert names(repo, "subject") == ["ג", "א", "ב", "ד"]
+    assert [s["sort"] for s in repo.list_items("subject")] == [1, 2, 3, 4]
+    assert errors(repo.move_item, "subject", 999, 1) == "הפריט לא נמצא"
 
 
 def test_move_item_skips_archived_items_and_keeps_them_in_place(repo):
     for n in "אבגד":
-        repo.add_item("branch", n)
-    ids = {n: i["id"] for n, i in zip("אבגד", repo.list_items("branch"), strict=True)}
-    repo.set_archived("branch", ids["ב"], True)
-    repo.move_item("branch", ids["ד"], -1)  # the visible neighbour is ג
-    assert names(repo, "branch") == ["א", "ד", "ג"]
-    assert names(repo, "branch", include_archived=True) == ["א", "ב", "ד", "ג"]
+        repo.add_item("subject", n)
+    ids = {n: i["id"] for n, i in zip("אבגד", repo.list_items("subject"), strict=True)}
+    repo.set_archived("subject", ids["ב"], True)
+    repo.move_item("subject", ids["ד"], -1)  # the visible neighbour is ג
+    assert names(repo, "subject") == ["א", "ד", "ג"]
+    assert names(repo, "subject", include_archived=True) == ["א", "ב", "ד", "ג"]
 
 
 def test_move_item_among_archived_items(repo):
     for n in "אבג":
-        repo.add_item("branch", n)
-    ids = {n: i["id"] for n, i in zip("אבג", repo.list_items("branch"), strict=True)}
-    repo.set_archived("branch", ids["א"], True)
-    repo.set_archived("branch", ids["ג"], True)
-    repo.move_item("branch", ids["ג"], -1)
-    assert names(repo, "branch", include_archived=True) == ["ג", "ב", "א"]
+        repo.add_item("subject", n)
+    ids = {n: i["id"] for n, i in zip("אבג", repo.list_items("subject"), strict=True)}
+    repo.set_archived("subject", ids["א"], True)
+    repo.set_archived("subject", ids["ג"], True)
+    repo.move_item("subject", ids["ג"], -1)
+    assert names(repo, "subject", include_archived=True) == ["ג", "ב", "א"]
 
 
 def test_move_item_repairs_equal_sort_values(repo):
     for n in "אבג":
-        repo.add_item("branch", n)
-    repo.conn.execute("UPDATE branch SET sort = 5")
+        repo.add_item("subject", n)
+    repo.conn.execute("UPDATE subject SET sort = 5")
     repo.conn.commit()
-    ids = {b["name"]: b["id"] for b in repo.list_items("branch")}
-    repo.move_item("branch", ids["ב"], -1)
-    assert names(repo, "branch") == ["ב", "א", "ג"]
-    assert sorted(b["sort"] for b in repo.list_items("branch")) == [1, 2, 3]
+    ids = {s["name"]: s["id"] for s in repo.list_items("subject")}
+    repo.move_item("subject", ids["ב"], -1)
+    assert names(repo, "subject") == ["ב", "א", "ג"]
+    assert sorted(s["sort"] for s in repo.list_items("subject")) == [1, 2, 3]
 
 
 def test_move_status_and_priority_change_the_ranks_used_by_the_dashboard(repo):
@@ -403,9 +405,6 @@ def test_move_status_and_priority_change_the_ranks_used_by_the_dashboard(repo):
 
 def test_usage_count_for_every_kind_of_reference(repo):
     ids = {
-        "branch": repo.add_item("branch", "ענף"),
-        "department": repo.add_item("department", "מחלקה"),
-        "grp": repo.add_item("grp", "קבוצה"),
         "subject": repo.add_item("subject", "נושא"),
         "project": repo.add_item("project", "פרויקט"),
         "task_type": repo.list_items("task_type")[0]["id"],
@@ -416,12 +415,11 @@ def test_usage_count_for_every_kind_of_reference(repo):
     for table, item_id in ids.items():
         assert repo.usage_count(table, item_id) == 0
     new_task(
-        repo, branch_id=ids["branch"], department_id=ids["department"], group_id=ids["grp"], subject_id=ids["subject"],
-        subtopic_id=ids["subtopic"], project_id=ids["project"], type_id=ids["task_type"], priority_id=ids["priority"],
-        status_id=ids["status"],
+        repo, subject_id=ids["subject"], subtopic_id=ids["subtopic"], project_id=ids["project"],
+        type_id=ids["task_type"], priority_id=ids["priority"], status_id=ids["status"],
     )  # fmt: skip
-    new_task(repo, branch_id=ids["branch"], status_id=ids["status"])
-    expected = {"branch": 2, "status": 2}
+    new_task(repo, project_id=ids["project"], status_id=ids["status"])
+    expected = {"project": 2, "status": 2}
     for table, item_id in ids.items():
         assert repo.usage_count(table, item_id) == expected.get(table, 1), table
 
@@ -441,10 +439,10 @@ def test_usage_count_of_a_person_counts_each_task_once(repo):
 
 
 def test_usage_count_includes_archived_tasks_and_refuses_unknown_tables(repo):
-    bid = repo.add_item("branch", "ענף")
-    tid = new_task(repo, branch_id=bid)
+    pid = repo.add_item("project", "פרויקט")
+    tid = new_task(repo, project_id=pid)
     repo.set_task_archived(tid, True)
-    assert repo.usage_count("branch", bid) == 1
+    assert repo.usage_count("project", pid) == 1
     with pytest.raises(ValueError):
         repo.usage_count("setting", 1)
 
@@ -497,17 +495,15 @@ def test_update_archive_and_move_subtopics(repo):
 # ------------------------------------------------------------------------------------------ people
 
 
-def test_add_and_list_people_with_units(repo):
-    b = repo.add_item("branch", "ענף")
-    d = repo.add_item("department", "מחלקה")
-    g = repo.add_item("grp", "קבוצה")
-    p = repo.add_person("  דנה לוי ", branch_id=b, department_id=d, group_id=g)
-    q = repo.add_person("בלי יחידות")
+def test_add_and_list_people(repo):
+    p = repo.add_person("  דנה לוי ")
+    q = repo.add_person("נועם")
     people = {x["id"]: x for x in repo.list_people()}
     assert people[p]["name"] == "דנה לוי"
-    assert (people[p]["branch_id"], people[p]["department_id"], people[p]["group_id"]) == (b, d, g)
-    assert (people[q]["branch_id"], people[q]["department_id"], people[q]["group_id"]) == (None, None, None)
-    assert set(people[p]) == {"id", "name", "branch_id", "department_id", "group_id", "archived"}
+    assert people[q]["name"] == "נועם"
+    assert set(people[p]) == {"id", "name", "archived"}  # a person is just a name: no organisational unit
+    assert people[p]["archived"] == 0
+
 
 
 def test_people_are_listed_alphabetically_with_hebrew_final_letters_folded(repo):
@@ -516,32 +512,25 @@ def test_people_are_listed_alphabetically_with_hebrew_final_letters_folded(repo)
     assert [p["name"] for p in repo.list_people()] == ["Alon", "אורי", "ברק", "גיל", "דן", "דנה", "דנית"]
 
 
-def test_person_units_must_exist_and_names_are_unique(repo):
-    errors(repo.add_person, "דנה", branch_id=999)
-    errors(repo.add_person, "דנה", department_id=999)
-    errors(repo.add_person, "דנה", group_id=999)
-    assert repo.list_people() == []
+def test_person_names_are_unique_and_required(repo):
     repo.add_person("דנה")
     assert errors(repo.add_person, "  דנה ") == "שם זה כבר קיים"
     assert errors(repo.add_person, "") == "השם הוא שדה חובה"
+    assert [p["name"] for p in repo.list_people()] == ["דנה"]
+
 
 
 def test_update_person(repo):
-    b = repo.add_item("branch", "ענף")
-    p = repo.add_person("דנה", branch_id=b)
+    p = repo.add_person("דנה")
     repo.add_person("נועם")
-    repo.update_person(p, name="דנה כהן", branch_id=None)
-    person = repo.list_people()[0]
-    assert (person["name"], person["branch_id"]) == ("דנה כהן", None)
-    repo.update_person(p, department_id=repo.add_item("department", "מחלקה"))
-    assert repo.list_people()[0]["department_id"] is not None
+    repo.update_person(p, name="  דנה כהן ")
+    assert [x["name"] for x in repo.list_people()] == ["דנה כהן", "נועם"]
+    repo.update_person(p, name="דנה כהן")  # the same name again is not a duplicate
     assert errors(repo.update_person, p, name="נועם") == "שם זה כבר קיים"
-    errors(repo.update_person, p, branch_id=999)
     errors(repo.update_person, p, name="")
     assert errors(repo.update_person, 999, name="x") == "הפריט לא נמצא"
-    with pytest.raises(ValueError):
-        repo.update_person(p, sort=3)
-    repo.update_person(p)  # nothing to change
+    assert [x["name"] for x in repo.list_people()] == ["דנה כהן", "נועם"]
+
 
 
 def test_archived_people_are_hidden_but_kept(repo):
@@ -609,12 +598,13 @@ def test_minimal_task(repo, monkeypatch):
     assert task["title"] == "משימה ראשונה"
     assert task["status_id"] == status_id(repo, "not_started")  # the first status of the list
     assert (task["description"], task["notes"], task["folder"]) == ("", "", "")
-    for column in ("type_id", "subject_id", "subtopic_id", "project_id", "issuer_id", "responsible_id", "branch_id",
-                   "department_id", "group_id", "priority_id", "received_date", "start_date", "original_due",
-                   "current_due", "completed_date", "archived_at"):  # fmt: skip
+    for column in ("type_id", "subject_id", "subtopic_id", "project_id", "issuer_id", "responsible_id", "priority_id",
+                   "received_date", "start_date", "original_due", "current_due", "completed_date",
+                   "archived_at"):  # fmt: skip
         assert task[column] is None, column
     assert task["created_at"] == task["updated_at"] == "2026-06-15T09:30:00"
     assert task["participants"] == [] and task["steps"] == []
+    assert not {"branch_id", "department_id", "group_id"} & set(task)
     assert tid == 1
     assert new_task(repo, "שנייה") == 2
 
@@ -627,11 +617,6 @@ def test_title_is_required(repo, title):
 
 
 def test_every_field_round_trips(repo):
-    b, d, g = (
-        repo.add_item("branch", "ענף"),
-        repo.add_item("department", "מחלקה"),
-        repo.add_item("grp", "קבוצה"),
-    )
     subject = repo.add_item("subject", "נושא")
     sub = repo.add_subtopic(subject, "תת")
     project = repo.add_item("project", "פרויקט")
@@ -639,7 +624,7 @@ def test_every_field_round_trips(repo):
     data = {
         "title": "משימה מלאה", "description": "תיאור\nבשתי שורות", "notes": "הערות", "folder": "  C:\\Work\\משימה ",
         "type_id": repo.list_items("task_type")[1]["id"], "subject_id": subject, "subtopic_id": sub, "project_id": project,
-        "issuer_id": issuer, "responsible_id": resp, "branch_id": b, "department_id": d, "group_id": g,
+        "issuer_id": issuer, "responsible_id": resp,
         "priority_id": repo.list_items("priority")[0]["id"], "status_id": status_id(repo, "in_progress"),
         "received_date": "2026-05-01", "start_date": "2026-05-02", "original_due": "2026-06-01", "current_due": "2026-06-20",
     }  # fmt: skip
@@ -650,8 +635,7 @@ def test_every_field_round_trips(repo):
     assert task["participants"] == [other]
     assert task["steps"][0]["title"] == "שלב" and task["steps"][0]["done"] is True
     row = repo.all_tasks(TODAY)[0]
-    assert (row.issuer_name, row.responsible_name, row.branch_name, row.department_name, row.group_name) == (
-        "נותן", "אחראי", "ענף", "מחלקה", "קבוצה")  # fmt: skip
+    assert (row.issuer_name, row.responsible_name) == ("נותן", "אחראי")
     assert (row.subject_name, row.subtopic_name, row.project_name, row.priority_name) == (
         "נושא",
         "תת",
@@ -694,7 +678,7 @@ def test_a_failed_save_changes_nothing(repo):
     tid = new_task(repo, "שלמה", steps=[{"title": "שלב", "done": False}], current_due="2026-07-01")
     before = repo.get_task(tid)
     errors(repo.save_task, {"id": tid, "title": "x", "current_due": "not a date"}, [], [])
-    errors(repo.save_task, {"id": tid, "title": "x", "branch_id": 999}, [], [])
+    errors(repo.save_task, {"id": tid, "title": "x", "subject_id": 999}, [], [])
     errors(repo.save_task, {"id": tid, "title": "x"}, [999], [])
     assert repo.get_task(tid) == before
 
@@ -841,7 +825,7 @@ def test_missing_status_defaults_to_the_first_active_status(repo):
 
 
 @pytest.mark.parametrize("column", ["type_id", "subject_id", "subtopic_id", "project_id", "issuer_id", "responsible_id",
-                                    "branch_id", "department_id", "group_id", "priority_id", "status_id"])  # fmt: skip
+                                    "priority_id", "status_id"])  # fmt: skip
 def test_references_must_exist(repo, column):
     assert errors(repo.save_task, {"title": "x", column: 999}, [], []) == "הפריט שנבחר אינו קיים"
     assert repo.all_tasks(TODAY) == []
@@ -849,9 +833,6 @@ def test_references_must_exist(repo, column):
 
 def test_archived_items_cannot_be_newly_chosen(repo):
     items = {
-        "branch_id": repo.add_item("branch", "ענף"),
-        "department_id": repo.add_item("department", "מחלקה"),
-        "group_id": repo.add_item("grp", "קבוצה"),
         "subject_id": repo.add_item("subject", "נושא"),
         "project_id": repo.add_item("project", "פרויקט"),
         "type_id": repo.list_items("task_type")[0]["id"],
@@ -860,8 +841,8 @@ def test_archived_items_cannot_be_newly_chosen(repo):
         "issuer_id": repo.add_person("נותן"),
         "responsible_id": repo.add_person("אחראי"),
     }
-    tables = {"branch_id": "branch", "department_id": "department", "group_id": "grp", "subject_id": "subject",
-              "project_id": "project", "type_id": "task_type", "priority_id": "priority", "status_id": "status"}  # fmt: skip
+    tables = {"subject_id": "subject", "project_id": "project", "type_id": "task_type",
+              "priority_id": "priority", "status_id": "status"}  # fmt: skip
     for column, item_id in items.items():
         if column in tables:
             repo.set_archived(tables[column], item_id, True)
@@ -888,7 +869,7 @@ def test_archived_subtopic_and_participant_cannot_be_newly_chosen(repo):
 
 
 def test_archived_items_may_stay_on_an_existing_task(repo):
-    b = repo.add_item("branch", "ענף")
+    project = repo.add_item("project", "פרויקט")
     resp, part = repo.add_person("אחראי"), repo.add_person("משתתף")
     waiting = status_id(repo, "waiting")
     subject = repo.add_item("subject", "נושא")
@@ -897,13 +878,13 @@ def test_archived_items_may_stay_on_an_existing_task(repo):
         repo,
         "x",
         participants=[part],
-        branch_id=b,
+        project_id=project,
         responsible_id=resp,
         status_id=waiting,
         subject_id=subject,
         subtopic_id=sub,
     )
-    repo.set_archived("branch", b, True)
+    repo.set_archived("project", project, True)
     repo.set_person_archived(resp, True)
     repo.set_person_archived(part, True)
     repo.set_archived("status", waiting, True)
@@ -912,9 +893,9 @@ def test_archived_items_may_stay_on_an_existing_task(repo):
     task["title"] = "נערכה"
     repo.save_task(task, task["participants"], task["steps"])  # nothing newly chosen: fine
     saved = repo.get_task(tid)
-    assert (saved["title"], saved["branch_id"], saved["responsible_id"], saved["status_id"]) == (
+    assert (saved["title"], saved["project_id"], saved["responsible_id"], saved["status_id"]) == (
         "נערכה",
-        b,
+        project,
         resp,
         waiting,
     )
@@ -922,15 +903,15 @@ def test_archived_items_may_stay_on_an_existing_task(repo):
 
 
 def test_moving_away_from_an_archived_item_and_back_is_a_new_choice(repo):
-    b1, b2 = repo.add_item("branch", "א"), repo.add_item("branch", "ב")
-    tid = new_task(repo, "x", branch_id=b1)
-    repo.set_archived("branch", b1, True)
+    p1, p2 = repo.add_item("project", "א"), repo.add_item("project", "ב")
+    tid = new_task(repo, "x", project_id=p1)
+    repo.set_archived("project", p1, True)
     task = repo.get_task(tid)
-    task["branch_id"] = b2
+    task["project_id"] = p2
     repo.save_task(task, [], [])
-    task["branch_id"] = b1
+    task["project_id"] = p1
     assert errors(repo.save_task, task, [], []) == "לא ניתן לבחור פריט שהועבר לארכיון"
-    assert repo.get_task(tid)["branch_id"] == b2
+    assert repo.get_task(tid)["project_id"] == p2
 
 
 def test_a_subtopic_fills_in_its_subject_and_must_match_it(repo):
@@ -1103,11 +1084,6 @@ def test_tasks_are_never_deleted(repo):
 def test_all_tasks_builds_complete_rows(repo):
     prio = repo.list_items("priority")
     waiting = status_id(repo, "waiting")
-    b, d, g = (
-        repo.add_item("branch", "ענף"),
-        repo.add_item("department", "מחלקה"),
-        repo.add_item("grp", "קבוצה"),
-    )
     subject = repo.add_item("subject", "נושא")
     sub = repo.add_subtopic(subject, "תת")
     project = repo.add_item("project", "פרויקט")
@@ -1115,8 +1091,8 @@ def test_all_tasks_builds_complete_rows(repo):
     task_type = repo.list_items("task_type")[3]
     tid = new_task(
         repo, "מלאה", description="תיאור", notes="הערה", folder="C:\\x", type_id=task_type["id"], subject_id=subject,
-        subtopic_id=sub, project_id=project, issuer_id=issuer, responsible_id=resp, branch_id=b, department_id=d,
-        group_id=g, priority_id=prio[2]["id"], status_id=waiting, received_date="2026-06-01", start_date="2026-06-02",
+        subtopic_id=sub, project_id=project, issuer_id=issuer, responsible_id=resp,
+        priority_id=prio[2]["id"], status_id=waiting, received_date="2026-06-01", start_date="2026-06-02",
         original_due="2026-06-10", current_due="2026-06-17", steps=[{"title": "א", "done": True}, {"title": "ב"}],
     )  # fmt: skip
     (row,) = repo.all_tasks(TODAY)
@@ -1142,7 +1118,6 @@ def test_all_tasks_builds_complete_rows(repo):
         resp,
         "אחראי",
     )
-    assert (row.branch_name, row.department_name, row.group_name) == ("ענף", "מחלקה", "קבוצה")
     assert (row.priority_id, row.priority_name, row.priority_rank) == (
         prio[2]["id"],
         "רגילה",
@@ -1170,7 +1145,7 @@ def test_all_tasks_leaves_unset_references_empty_and_never_none_for_names(repo):
     new_task(repo, "ריקה")
     (row,) = repo.all_tasks(TODAY)
     for name in ("type_name", "subject_name", "subtopic_name", "project_name", "issuer_name", "responsible_name",
-                 "branch_name", "department_name", "group_name", "priority_name"):  # fmt: skip
+                 "priority_name"):  # fmt: skip
         assert getattr(row, name) == ""
     assert (row.priority_rank, row.priority_id, row.responsible_id) == (9999, None, None)
     assert logic.apply_filters([row], logic.Filters(text="ריקה")) == [
@@ -1278,16 +1253,16 @@ def test_every_committed_write_notifies_once(repo):
     calls = []
     repo.on_change = lambda: calls.append(1)
     assert repo.dirty is False
-    bid = repo.add_item("branch", "ענף")
+    pid = repo.add_item("project", "פרויקט")
     p = repo.add_person("דנה")
     sid = repo.add_item("subject", "נושא")
-    second, third = repo.add_item("branch", "שני"), repo.add_item("branch", "שלישי")
+    second, third = repo.add_item("project", "שני"), repo.add_item("project", "שלישי")
     writes = [
         lambda: repo.set_setting("x", "1"), lambda: repo.set_warn_days(5), lambda: repo.set_urgent_limit(5),
         lambda: repo.set_urgency_rules(["status"]), lambda: repo.set_workspace_name("שם"),
-        lambda: repo.update_item("branch", bid, name="חדש"), lambda: repo.set_archived("branch", bid, True),
-        lambda: repo.add_item("branch", "רביעי"), lambda: repo.move_item("branch", third, -1),
-        lambda: repo.move_item("branch", second, +1), lambda: repo.add_subtopic(sid, "תת"),
+        lambda: repo.update_item("project", pid, name="חדש"), lambda: repo.set_archived("project", pid, True),
+        lambda: repo.add_item("project", "רביעי"), lambda: repo.move_item("project", third, -1),
+        lambda: repo.move_item("project", second, +1), lambda: repo.add_subtopic(sid, "תת"),
         lambda: repo.update_subtopic(1, "תת חדש"), lambda: repo.set_subtopic_archived(1, True),
         lambda: repo.add_person("נועם"), lambda: repo.update_person(p, name="דנה ב"), lambda: repo.set_person_archived(p, True),
         lambda: repo.set_type_steps(1, ["א"]), lambda: repo.save_task({"title": "x"}, [], [{"title": "שלב"}]),
@@ -1306,19 +1281,19 @@ def test_reads_and_refused_writes_do_not_notify(repo):
     tid = new_task(repo, "x")
     calls.clear()
     repo.dirty = False
-    repo.list_items("branch")
+    repo.list_items("project")
     repo.list_people()
     repo.list_subtopics()
     repo.all_tasks(TODAY)
     repo.get_task(tid)
-    repo.usage_count("branch", 1)
+    repo.usage_count("project", 1)
     repo.type_steps(1)
     repo.get_setting("warn_days")
     repo.warn_days()
-    errors(repo.add_item, "branch", "")
+    errors(repo.add_item, "project", "")
     errors(repo.save_task, {"title": ""}, [], [])
     errors(repo.set_warn_days, -5)
-    errors(repo.update_item, "branch", 999, name="x")
+    errors(repo.update_item, "project", 999, name="x")
     repo.move_item("priority", repo.list_items("priority")[0]["id"], -1)  # already first: no change
     assert calls == []
     assert repo.dirty is False
@@ -1326,7 +1301,7 @@ def test_reads_and_refused_writes_do_not_notify(repo):
 
 def test_a_repo_without_a_callback_works(ws):
     assert ws.repo.on_change is None
-    ws.repo.add_item("branch", "x")
+    ws.repo.add_item("project", "x")
     assert ws.repo.dirty
 
 
@@ -1334,9 +1309,9 @@ def test_transaction_commits_everything_at_once_and_notifies_once(repo):
     calls = []
     repo.on_change = lambda: calls.append(1)
     with repo.transaction():
-        b = repo.add_item("branch", "ענף")
-        p = repo.add_person("דנה", branch_id=b)
-        new_task(repo, "משימה", responsible_id=p, branch_id=b)
+        project = repo.add_item("project", "פרויקט")
+        p = repo.add_person("דנה")
+        new_task(repo, "משימה", responsible_id=p, project_id=project)
         assert calls == []  # nothing is reported before the commit
     assert calls == [1]
     assert repo.dirty
@@ -1348,45 +1323,45 @@ def test_transaction_rolls_back_everything_when_a_step_fails(repo):
     calls = []
     repo.on_change = lambda: calls.append(1)
     with pytest.raises(UserError), repo.transaction():
-        repo.add_item("branch", "ענף")
+        repo.add_item("project", "פרויקט")
         new_task(repo, "משימה")
-        repo.add_item("branch", "ענף")  # duplicate: the import would stop here
-    assert repo.list_items("branch") == [] and repo.all_tasks(TODAY) == []
+        repo.add_item("project", "פרויקט")  # duplicate: the import would stop here
+    assert repo.list_items("project") == [] and repo.all_tasks(TODAY) == []
     assert calls == [] and repo.dirty is False
     assert not repo.conn.in_transaction
-    repo.add_item("branch", "אחרי")  # the repository is usable afterwards
+    repo.add_item("project", "אחרי")  # the repository is usable afterwards
     assert calls == [1]
 
 
 def test_transaction_rolls_back_on_unexpected_errors_too(repo):
     with pytest.raises(RuntimeError), repo.transaction():
-        repo.add_item("branch", "ענף")
+        repo.add_item("project", "פרויקט")
         raise RuntimeError("bug")
-    assert repo.list_items("branch") == []
+    assert repo.list_items("project") == []
 
 
 def test_an_empty_transaction_does_not_count_as_a_change(repo):
     calls = []
     repo.on_change = lambda: calls.append(1)
     with repo.transaction():
-        repo.list_items("branch")
+        repo.list_items("project")
     assert calls == [] and repo.dirty is False
 
 
 def test_each_plain_write_is_its_own_transaction(repo):
-    repo.add_item("branch", "א")
+    repo.add_item("project", "א")
     assert not repo.conn.in_transaction
-    errors(repo.add_item, "branch", "א")
+    errors(repo.add_item, "project", "א")
     assert not repo.conn.in_transaction
-    assert [b["name"] for b in repo.list_items("branch")] == ["א"]
+    assert [p["name"] for p in repo.list_items("project")] == ["א"]
 
 
 def test_writes_that_cannot_happen_are_reported_in_hebrew_and_roll_back(repo):
     repo.conn.execute("PRAGMA query_only = ON")  # what a write-protected database looks like
-    assert "לשמור" in errors(repo.add_item, "branch", "x")
+    assert "לשמור" in errors(repo.add_item, "project", "x")
     assert "לשמור" in errors(repo.save_task, {"title": "x"}, [], [])
     repo.conn.execute("PRAGMA query_only = OFF")
-    assert repo.list_items("branch") == [] and repo.all_tasks(TODAY) == []
+    assert repo.list_items("project") == [] and repo.all_tasks(TODAY) == []
     assert repo.dirty is False
 
 
@@ -1402,18 +1377,12 @@ def test_programming_errors_in_queries_are_not_disguised_as_save_problems(repo):
 def test_demo_workspace_has_the_documented_shape(demo_ws):
     repo = demo_ws.repo
     assert "נתונים מדומים" in demo_ws.name
-    assert len(repo.list_items("branch")) == 3
-    assert len(repo.list_items("department")) == 5
-    assert len(repo.list_items("grp")) == 6
     assert len(repo.list_people()) == 14
     assert len(repo.list_items("project")) == 5
     subjects = repo.list_items("subject")
     assert len(subjects) == 6
     assert all(2 <= len(repo.list_subtopics(s["id"])) <= 3 for s in subjects)
     assert len(repo.all_tasks(date.today())) == 80
-    people = repo.list_people()
-    assert sum(1 for p in people if p["branch_id"] and p["department_id"] and p["group_id"]) >= 8
-    assert any(p["branch_id"] is None for p in people)  # organisational levels are optional
 
 
 def test_demo_tasks_cover_every_case(demo_ws):
@@ -1442,18 +1411,6 @@ def test_demo_tasks_cover_every_case(demo_ws):
     assert all(r.title.strip() for r in rows) and len({r.title for r in rows}) == 80
 
 
-def test_demo_tasks_follow_the_organisation_of_their_responsible_person(demo_ws):
-    people = {p["id"]: p for p in demo_ws.repo.list_people()}
-    for row in demo_ws.repo.all_tasks(date.today()):
-        if row.responsible_id:
-            person = people[row.responsible_id]
-            assert (row.branch_id, row.department_id, row.group_id) == (
-                person["branch_id"],
-                person["department_id"],
-                person["group_id"],
-            )
-
-
 def test_demo_tasks_use_the_default_steps_of_experiment_tasks(demo_ws):
     repo = demo_ws.repo
     experiment = next(t["id"] for t in repo.list_items("task_type") if t["name"] == "ניהול ניסויים")
@@ -1466,7 +1423,7 @@ def test_demo_dashboard_numbers_are_consistent(demo_ws):
     summary = logic.summarize(rows)
     assert summary.total == len(rows)
     assert summary.done + summary.in_progress + summary.not_started + summary.cancelled == summary.total
-    assert summary.overdue > 0 and summary.soon > 0 and 0 < summary.completion_rate < 100
+    assert summary.overdue > 0 and summary.soon > 0 and 0 < summary.done < summary.total - summary.cancelled
     assert len(logic.urgent_tasks(rows, demo_ws.repo.urgency_rules(), demo_ws.repo.urgent_limit())) == 8
     for group_by in logic.GROUPINGS:
         assert sum(s.count for s in logic.distribution(rows, group_by)) == len(rows)

@@ -28,7 +28,6 @@ from manager_ist.ui.settings_page import SettingsPage
 from manager_ist.ui.task_table import COLUMNS
 
 TITLES = [
-    "מבנה ארגוני",
     "אנשים",
     "פרויקטים",
     "סוגי משימות",
@@ -43,7 +42,7 @@ TITLES = [
 ]
 EMPTY_NAME = "השם הוא שדה חובה"
 DUPLICATE = "שם זה כבר קיים"
-SIMPLE_LISTS = ["branch", "department", "grp", "task_type", "priority", "subject"]
+SIMPLE_LISTS = ["project", "task_type", "priority", "subject"]
 
 
 @pytest.fixture
@@ -99,7 +98,9 @@ def type_id(repo, name):
 
 
 def test_every_section_loads_in_order(page):
+    assert len(TITLES) == 11
     assert [page.sections.item(i).text() for i in range(page.sections.count())] == TITLES
+    assert page.stack.count() == 11 and [title for title, _icon, _hint in settings_page.SECTIONS] == TITLES
     for row, title in enumerate(TITLES):
         page.sections.setCurrentRow(row)
         assert page.title_label.text() == title
@@ -142,13 +143,13 @@ def test_demo_data_fills_every_section(demo_ctx, qtbot):
 
 
 def test_page_redraws_when_the_data_changes_elsewhere(page, ctx, qtbot):
-    editor = page.editors["branch"]
-    ctx.repo.add_item("branch", "ענף שנוסף מחוץ למסך")
+    editor = page.editors["project"]
+    ctx.repo.add_item("project", "פרויקט שנוסף מחוץ למסך")
     settle(qtbot)
-    assert names(editor) == ["ענף שנוסף מחוץ למסך"]
-    ctx.repo.add_item("department", "מחלקה חדשה")
+    assert names(editor) == ["פרויקט שנוסף מחוץ למסך"]
+    ctx.repo.add_person("אדם חדש")
     ctx.refresh()
-    assert names(page.editors["department"]) == ["מחלקה חדשה"]
+    assert names(page.editors["person"]) == ["אדם חדש"]
 
 
 def test_no_unexpected_latin_text(demo_ctx, qtbot):
@@ -253,7 +254,7 @@ def test_empty_and_duplicate_names_are_refused(page, ctx, qtbot, table):
 
 
 def test_move_buttons_follow_the_selection(page, qtbot):
-    editor = page.editors["branch"]
+    editor = page.editors["project"]
     assert not editor.up_button.isEnabled() and not editor.archive_button.isEnabled()
     for name in ("א", "ב", "ג"):
         add(editor, qtbot, name)
@@ -275,19 +276,19 @@ def test_selection_is_kept_when_the_page_refreshes(page, ctx, qtbot):
 
 
 def test_typed_text_survives_a_refresh(page, ctx):
-    editor = page.editors["branch"]
+    editor = page.editors["project"]
     editor.name_edit.setText("עוד לא נשמר")
     ctx.refresh()
     assert editor.name_edit.text() == "עוד לא נשמר"
 
 
 def test_keyboard_enter_adds_and_escape_clears(page, qtbot):
-    editor = page.editors["branch"]
+    editor = open_section(page, "אנשים")  # the section on show: only its fields take the keyboard focus
     editor.name_edit.setFocus()
-    editor.name_edit.setText("מחלקה מהמקלדת")
+    editor.name_edit.setText("אדם מהמקלדת")
     qtbot.keyClick(editor.name_edit, Qt.Key.Key_Return)
     settle(qtbot)
-    assert names(editor) == ["מחלקה מהמקלדת"]
+    assert names(editor) == ["אדם מהמקלדת"]
     editor.name_edit.setText("טיוטה")
     qtbot.keyClick(editor.name_edit, Qt.Key.Key_Escape)
     assert editor.name_edit.text() == ""
@@ -365,49 +366,19 @@ def test_archiving_an_item_in_use_asks_first(page, ctx, qtbot, dialogs):
 # ------------------------------------------------------------------------------------------------ people
 
 
-def test_people_units_are_optional_and_persisted(page, ctx, qtbot):
-    repo = ctx.repo
-    branch = repo.add_item("branch", "ענף צפון")
-    department = repo.add_item("department", "מחלקת מחקר")
-    group = repo.add_item("grp", "קבוצת תאים")
-    ctx.refresh()
+def test_the_people_list_has_no_extra_columns(page, ctx, qtbot):
     editor = page.editors["person"]
+    assert editor.columns == () and editor.inputs == {}  # a person is only a name
+    headers = [editor.table.horizontalHeaderItem(c).text() for c in range(editor.table.columnCount())]
+    assert headers == ["שם", "שימוש", "מצב"]
     assert not editor.up_button.isVisible() and not editor.down_button.isVisible()  # people are alphabetical
 
-    add(editor, qtbot, "יוסי לוי")  # no unit at all
-    add(
-        editor, qtbot, "דנה כהן", branch_id=branch, department_id=department, group_id=group
-    )
-    people = {p["name"]: p for p in repo.list_people()}
-    assert (people["יוסי לוי"]["branch_id"], people["יוסי לוי"]["department_id"]) == (None, None)
-    assert [people["דנה כהן"][k] for k in ("branch_id", "department_id", "group_id")] == [branch, department, group]
+    add(editor, qtbot, "יוסי לוי")
+    add(editor, qtbot, "דנה כהן")
     assert names(editor) == ["דנה כהן", "יוסי לוי"]  # alphabetical
-
-    row = names(editor).index("יוסי לוי")
-    combo = editor.table.cellWidget(row, 2)
-    combo.setCurrentIndex(combo.findData(department))
-    settle(qtbot)
-    assert repo.list_people()[1]["department_id"] == department
-    assert editor.table.cellWidget(names(editor).index("יוסי לוי"), 2).currentData() == department
-    combo = editor.table.cellWidget(names(editor).index("יוסי לוי"), 2)
-    combo.setCurrentIndex(combo.findData(None))  # back to "no department"
-    settle(qtbot)
-    assert [p for p in repo.list_people() if p["name"] == "יוסי לוי"][0]["department_id"] is None
-
-
-def test_unit_columns_are_as_wide_as_the_names_in_them(page, ctx, qtbot):
-    repo = ctx.repo
-    long_name = "מחלקת אלקטרו־אופטיקה ומערכות לייזר"
-    unit = repo.add_item("department", long_name)
-    repo.add_person("אורי", department_id=unit)
-    repo.add_person("דנה")
-    editor = open_section(page, "אנשים")
-    editor.reload()
-    qtbot.wait(20)  # the cell widgets get their size when the table lays out
-    for row in range(editor.table.rowCount()):  # every combo of the column has the room of the widest name
-        combo = editor.table.cellWidget(row, 2)
-        assert combo.width() == editor.table.columnWidth(2) - 16  # the 8 px cell padding on both sides
-    assert editor.table.columnWidth(2) >= editor.table.fontMetrics().horizontalAdvance(long_name) + 44
+    assert all(editor.table.cellWidget(row, column) is None for row in range(2) for column in range(3))
+    assert [set(p) for p in ctx.repo.list_people()] == [{"id", "name", "archived"}] * 2
+    assert "אנשים אינם צריכים חשבון" in page.hint_label.text()
 
 
 def test_people_can_be_renamed_and_archived(page, ctx, qtbot, dialogs):
@@ -430,21 +401,6 @@ def test_people_can_be_renamed_and_archived(page, ctx, qtbot, dialogs):
     assert "בשימוש במשימה אחת" in dialogs.texts("ask")[0]
     assert [p["name"] for p in repo.list_people()] == ["גלית"]
     assert repo.get_task(1)["responsible_id"] == person
-
-
-def test_a_person_keeps_a_unit_that_was_archived_later(page, ctx, qtbot):
-    repo = ctx.repo
-    old = repo.add_item("branch", "ענף ישן")
-    repo.add_item("branch", "ענף חדש")
-    repo.add_person("מיכל", branch_id=old)
-    repo.set_archived("branch", old, True)
-    ctx.refresh()
-    editor = page.editors["person"]
-    combo = editor.table.cellWidget(0, 1)
-    assert combo.currentData() == old and combo.currentText() == "ענף ישן (בארכיון)"
-    assert [combo.itemText(i) for i in range(combo.count())] == ["ללא ענף", "ענף ישן (בארכיון)", "ענף חדש"]
-    offered = editor.inputs["branch_id"]  # a new person can only be given an active unit
-    assert [offered.itemText(i) for i in range(offered.count())] == ["ללא ענף", "ענף חדש"]
 
 
 # ------------------------------------------------------------------------------------------------ projects
@@ -684,6 +640,21 @@ def test_status_kind_is_chosen_and_changed(page, ctx, qtbot):
     combo.setCurrentIndex(combo.findData("blocked"))
     settle(qtbot)
     assert [s["kind"] for s in repo.list_items("status") if s["name"] == "בבדיקה"] == ["blocked"]
+
+
+def test_the_kind_column_is_as_wide_as_the_names_in_it(page, ctx, qtbot):
+    for kind, label in logic.KIND_LABELS.items():
+        ctx.repo.add_item("status", f"סטטוס {label}", kind=kind)
+    editor = open_section(page, "סטטוסים")
+    editor.reload()
+    qtbot.wait(20)  # the cell widgets get their size when the table lays out
+    shown = {kind_combo(editor, name).currentText() for name in names(editor)}
+    assert shown == set(logic.KIND_LABELS.values())  # every kind is on show
+    for row in range(editor.table.rowCount()):  # every combo of the column has the room of the widest name
+        combo = editor.table.cellWidget(row, 1)
+        assert combo.width() == editor.table.columnWidth(1) - 16  # the 8 px cell padding on both sides
+    widest = max(editor.table.fontMetrics().horizontalAdvance(text) for text in shown)
+    assert editor.table.columnWidth(1) >= widest + 44
 
 
 @pytest.mark.parametrize(("name", "kind"), [("הושלם", "done"), ("טרם החל", "not_started")])
@@ -957,7 +928,7 @@ def test_workbook_state_and_refresh_button(page, ctx, qtbot, monkeypatch):
     assert paths.workbook_status.text().startswith("חוברת העבודה מעודכנת")
     assert "10/12/2026 14:30" in paths.workbook_status.text()
 
-    ctx.repo.add_item("branch", "שינוי כלשהו")  # any change makes the workbook out of date again
+    ctx.repo.add_item("project", "שינוי כלשהו")  # any change makes the workbook out of date again
     settle(qtbot)
     assert paths.workbook_status.text().startswith("חוברת העבודה לא מעודכנת")
 
@@ -1024,7 +995,9 @@ def test_display_columns_default_to_the_table_defaults(page):
     assert list(display.checks) == [c[0] for c in COLUMNS]
     assert [box.text() for box in display.checks.values()] == [c[1] for c in COLUMNS]
     assert {key for key, box in display.checks.items() if box.isChecked()} == {c[0] for c in COLUMNS if c[2]}
-    assert display.group_combo.currentData() == "department"
+    assert display.group_combo.currentData() == "status"
+    assert list(logic.GROUPINGS) == [
+        "responsible", "issuer", "type", "subject", "subtopic", "project", "status", "priority"]  # fmt: skip
     assert [display.group_combo.itemText(i) for i in range(display.group_combo.count())] == [g[0] for g in logic.GROUPINGS.values()]
 
 
@@ -1033,13 +1006,13 @@ def test_display_preferences_are_written_to_workspace_json(page, ctx, qtbot):
     display = open_section(page, "תצוגה")
     changes = []
     ctx.prefs_changed.connect(lambda: changes.append(1))
-    display.checks["branch"].setChecked(True)
+    display.checks["issuer"].setChecked(True)
     display.checks["progress"].setChecked(False)
-    display.group_combo.setCurrentIndex(display.group_combo.findData("status"))
-    wanted = [c[0] for c in COLUMNS if (c[2] or c[0] == "branch") and c[0] != "progress"]
-    assert ws.prefs["task_columns"] == wanted and ws.prefs["group_by"] == "status"
+    display.group_combo.setCurrentIndex(display.group_combo.findData("priority"))
+    wanted = [c[0] for c in COLUMNS if (c[2] or c[0] == "issuer") and c[0] != "progress"]
+    assert ws.prefs["task_columns"] == wanted and ws.prefs["group_by"] == "priority"
     on_disk = json.loads((ws.folder / workspace.PREFS_NAME).read_text(encoding="utf-8"))
-    assert on_disk["task_columns"] == wanted and on_disk["group_by"] == "status"
+    assert on_disk["task_columns"] == wanted and on_disk["group_by"] == "priority"
     assert len(changes) >= 3  # the other pages are told
 
     reopened = workspace.open_workspace(str(ws.folder))  # a later session reads the same file
@@ -1047,9 +1020,25 @@ def test_display_preferences_are_written_to_workspace_json(page, ctx, qtbot):
         other = SettingsPage(AppContext(reopened))
         qtbot.addWidget(other)
         assert [key for key, box in other.display.checks.items() if box.isChecked()] == wanted
-        assert other.display.group_combo.currentData() == "status"
+        assert other.display.group_combo.currentData() == "priority"
     finally:
         reopened.close()
+
+
+def test_a_removed_grouping_in_workspace_json_falls_back_to_the_default(ctx, qtbot):
+    folder = ctx.workspace.folder
+    for old in ("branch", "department", "group"):  # the three organisational groupings no longer exist
+        prefs = {"task_columns": ["id", "title"], "group_by": old}
+        (folder / workspace.PREFS_NAME).write_text(json.dumps(prefs), encoding="utf-8")
+        reopened = workspace.open_workspace(str(folder))
+        try:
+            other = SettingsPage(AppContext(reopened))
+            qtbot.addWidget(other)
+            assert reopened.prefs["group_by"] == "status", old
+            assert other.display.group_combo.currentData() == "status", old
+            assert [key for key, box in other.display.checks.items() if box.isChecked()] == ["id", "title"]
+        finally:
+            reopened.close()
 
 
 def test_at_least_one_column_stays_visible(page, ctx, qtbot):
@@ -1080,9 +1069,9 @@ def test_display_settings_and_the_pages_stay_in_step(ctx):
     display.group_combo.setCurrentIndex(display.group_combo.findData("project"))  # settings -> chart
     assert dashboard.group_combo.currentData() == "project"
 
-    tasks._column_actions["branch"].setChecked(True)  # tasks-page menu -> settings, nothing is lost
-    assert display.checks["branch"].isChecked() and display.checks["type"].isChecked()
-    assert {"type", "branch"} <= set(ctx.workspace.prefs["task_columns"])
+    tasks._column_actions["issuer"].setChecked(True)  # tasks-page menu -> settings, nothing is lost
+    assert display.checks["issuer"].isChecked() and display.checks["type"].isChecked()
+    assert {"type", "issuer"} <= set(ctx.workspace.prefs["task_columns"])
 
-    dashboard.group_combo.setCurrentIndex(dashboard.group_combo.findData("status"))  # chart -> settings
-    assert display.group_combo.currentData() == "status" and ctx.workspace.prefs["group_by"] == "status"
+    dashboard.group_combo.setCurrentIndex(dashboard.group_combo.findData("priority"))  # chart -> settings
+    assert display.group_combo.currentData() == "priority" and ctx.workspace.prefs["group_by"] == "priority"

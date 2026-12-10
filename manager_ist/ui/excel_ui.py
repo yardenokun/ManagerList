@@ -48,9 +48,6 @@ ROW_STATUS_COLOR = {
 }
 LOOKUP_PLURALS = {
     "person": "אנשים",
-    "branch": "ענפים",
-    "department": "מחלקות",
-    "grp": "קבוצות",
     "task_type": "סוגי משימות",
     "subject": "נושאים",
     "subtopic": "תתי־נושאים",

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from manager_ist import db
+from manager_ist import db, logic
 from manager_ist import workspace as wsmod
 from manager_ist.repo import UserError
 from manager_ist.workspace import (
@@ -69,7 +69,7 @@ def test_create_workspace_makes_the_folder_structure(tmp_path):
         assert json.loads((ws.folder / "workspace.json").read_text(encoding="utf-8")) == wsmod.DEFAULT_PREFS
         assert ws.prefs == wsmod.DEFAULT_PREFS
         assert not ws.workbook_path.exists()  # the workbook is made by the first explicit refresh
-        assert ws.repo.list_items("branch") == [] and ws.repo.all_tasks(date.today()) == []
+        assert ws.repo.list_items("project") == [] and ws.repo.all_tasks(date.today()) == []
     finally:
         ws.close()
 
@@ -94,11 +94,11 @@ def test_create_and_reopen_with_spaces_hebrew_and_url_special_characters(tmp_pat
     parent = tmp_path / "הורה # % & ; = + ח"
     parent.mkdir()
     ws = create_workspace(str(parent), TRICKY)
-    ws.repo.add_item("branch", "ענף")
+    ws.repo.add_item("project", "פרויקט")
     ws.close()
     reopened = open_workspace(str(parent / TRICKY))
     try:
-        assert [b["name"] for b in reopened.repo.list_items("branch")] == ["ענף"]
+        assert [p["name"] for p in reopened.repo.list_items("project")] == ["פרויקט"]
         assert reopened.name == TRICKY
     finally:
         reopened.close()
@@ -388,11 +388,11 @@ def test_check_reports_permission_and_io_problems_in_hebrew(tmp_path, monkeypatc
 
 def test_open_workspace_round_trip(tmp_path):
     ws = create_workspace(str(tmp_path), "ws")
-    ws.repo.add_item("branch", "ענף ראשון")
+    ws.repo.add_item("project", "פרויקט ראשון")
     ws.close()
     reopened = open_workspace(str(ws.folder))
     try:
-        assert [b["name"] for b in reopened.repo.list_items("branch")] == ["ענף ראשון"]
+        assert [p["name"] for p in reopened.repo.list_items("project")] == ["פרויקט ראשון"]
         assert reopened.name == "ws"
         assert reopened.repo.dirty is False
     finally:
@@ -438,14 +438,14 @@ def test_open_is_safe_for_a_second_open_of_the_same_workspace(ws):
 
 def test_prefs_are_saved_atomically_and_reloaded(ws):
     ws.prefs["task_columns"] = ["title", "due"]
-    ws.prefs["group_by"] = "status"
+    ws.prefs["group_by"] = "responsible"  # not the default, so a reload that ignored the file would show
     ws.save_prefs()
     assert not list(ws.folder.glob("*.partial"))
     ws.close()
     reopened = open_workspace(str(ws.folder))
     try:
         assert reopened.prefs["task_columns"] == ["title", "due"]
-        assert reopened.prefs["group_by"] == "status"
+        assert reopened.prefs["group_by"] == "responsible"
     finally:
         reopened.close()
 
@@ -472,17 +472,73 @@ def test_prefs_fill_in_missing_keys_and_ignore_values_of_the_wrong_type(tmp_path
     folder = make_workspace_folder(tmp_path)
     (folder / "workspace.json").write_text(
         json.dumps(
-            {"task_columns": "not a list", "group_by": "status", "workbook": {"stale": False}, "extra": 1}
+            {"task_columns": "not a list", "group_by": "project", "workbook": {"stale": False}, "extra": 1}
         ),
         encoding="utf-8",
     )
     ws = open_workspace(str(folder))
     try:
         assert ws.prefs["task_columns"] == []
-        assert ws.prefs["group_by"] == "status"
+        assert ws.prefs["group_by"] == "project"
         assert ws.prefs["workbook"] == {"signature": "", "refreshed_at": "", "stale": False}
     finally:
         ws.close()
+
+
+def test_the_dashboard_groups_by_status_by_default():
+    assert wsmod.DEFAULT_PREFS["group_by"] == "status"
+    assert "status" in logic.GROUPINGS
+
+
+@pytest.mark.parametrize("old", ["department", "branch", "group", "no such grouping", ""])
+def test_a_saved_grouping_that_no_longer_exists_falls_back_to_status(tmp_path, old):
+    """Workspaces made before ענף, מחלקה and קבוצה were removed may still name them in workspace.json."""
+    folder = make_workspace_folder(tmp_path)
+    (folder / "workspace.json").write_text(
+        json.dumps({"task_columns": ["title"], "group_by": old, "workbook": {"stale": False}}), encoding="utf-8"
+    )
+    ws = open_workspace(str(folder))
+    try:
+        assert ws.prefs["group_by"] == "status"
+        assert ws.prefs["task_columns"] == ["title"]  # the rest of the file is still honoured
+        assert ws.prefs["workbook"]["stale"] is False
+    finally:
+        ws.close()
+
+
+@pytest.mark.parametrize("wrong", [5, None, True, 1.5, ["status"], {"status": 1}])
+def test_a_saved_grouping_of_the_wrong_type_is_ignored(tmp_path, wrong):
+    folder = make_workspace_folder(tmp_path)
+    (folder / "workspace.json").write_text(json.dumps({"group_by": wrong}), encoding="utf-8")
+    ws = open_workspace(str(folder))
+    try:
+        assert ws.prefs["group_by"] == "status"
+    finally:
+        ws.close()
+
+
+@pytest.mark.parametrize("grouping", list(logic.GROUPINGS))
+def test_every_existing_grouping_is_kept_as_saved(tmp_path, grouping):
+    folder = make_workspace_folder(tmp_path)
+    (folder / "workspace.json").write_text(json.dumps({"group_by": grouping}), encoding="utf-8")
+    ws = open_workspace(str(folder))
+    try:
+        assert ws.prefs["group_by"] == grouping
+    finally:
+        ws.close()
+
+
+def test_unknown_stored_preference_keys_are_dropped_when_the_prefs_are_saved_again(tmp_path):
+    folder = make_workspace_folder(tmp_path)
+    (folder / "workspace.json").write_text(
+        json.dumps({"group_by": "department", "department_filter": 3, "branch_id": 1}), encoding="utf-8"
+    )
+    ws = open_workspace(str(folder))
+    try:
+        ws.save_prefs()
+    finally:
+        ws.close()
+    assert json.loads((folder / "workspace.json").read_text(encoding="utf-8")) == wsmod.DEFAULT_PREFS
 
 
 def test_nested_prefs_values_of_the_wrong_type_and_unknown_keys_are_ignored(tmp_path):
@@ -567,7 +623,7 @@ def test_unwritable_prefs_do_not_prevent_opening(tmp_path, monkeypatch):
 
 
 def test_backup_now_creates_a_complete_database_copy(ws, tmp_path):
-    ws.repo.add_item("branch", "ענף לגיבוי")
+    ws.repo.add_item("project", "פרויקט לגיבוי")
     path = backup_now(ws)
     assert path.parent == ws.backup_dir
     assert re.fullmatch(r"workspace-\d{8}-\d{6}\.db", path.name)
@@ -575,7 +631,7 @@ def test_backup_now_creates_a_complete_database_copy(ws, tmp_path):
     assert db.read_header(path) == (db.APPLICATION_ID, db.USER_VERSION)
     assert db.is_intact(path)
     copy = sqlite3.connect(path)
-    assert [r[0] for r in copy.execute("SELECT name FROM branch")] == ["ענף לגיבוי"]
+    assert [r[0] for r in copy.execute("SELECT name FROM project")] == ["פרויקט לגיבוי"]
     copy.close()
     restored = tmp_path / "restored"
     restored.mkdir()
@@ -584,7 +640,7 @@ def test_backup_now_creates_a_complete_database_copy(ws, tmp_path):
 
 
 def test_backup_refuses_instead_of_hanging_while_a_write_is_open(ws):
-    ws.conn.execute("INSERT INTO branch (name, sort) VALUES ('x', 1)")  # a transaction nobody committed yet
+    ws.conn.execute("INSERT INTO project (name, sort) VALUES ('x', 1)")  # a transaction nobody committed yet
     with pytest.raises(UserError) as error:
         backup_now(ws)
     hebrew_message(error)
@@ -663,7 +719,7 @@ def test_close_backs_up_only_when_something_changed(tmp_path):
     assert list_backups(ws) == []
 
     ws = open_workspace(str(ws.folder))
-    ws.repo.add_item("branch", "חדש")
+    ws.repo.add_item("project", "חדש")
     ws.close()
     assert len(list_backups(ws)) == 1
     ws.close()  # closing twice is harmless and does not back up again
@@ -673,8 +729,8 @@ def test_close_backs_up_only_when_something_changed(tmp_path):
 def test_rejected_and_read_only_calls_do_not_count_as_changes(tmp_path):
     ws = create_workspace(str(tmp_path), "ws")
     with pytest.raises(UserError):
-        ws.repo.add_item("branch", "   ")
-    ws.repo.list_items("branch")
+        ws.repo.add_item("project", "   ")
+    ws.repo.list_items("project")
     ws.repo.get_setting("warn_days")
     ws.close()
     assert list_backups(ws) == []
@@ -692,7 +748,7 @@ def test_close_backup_contains_the_changes_of_the_session(tmp_path):
 
 def test_close_closes_the_connection_even_when_the_backup_fails(tmp_path):
     ws = create_workspace(str(tmp_path), "ws")
-    ws.repo.add_item("branch", "x")
+    ws.repo.add_item("project", "x")
     shutil.rmtree(ws.backup_dir)
     ws.backup_dir.write_text("blocked", encoding="utf-8")
     with pytest.raises(UserError):

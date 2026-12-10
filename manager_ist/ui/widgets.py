@@ -196,6 +196,20 @@ class SearchBox(QLineEdit):
         self._timer.stop()
         self.text_changed.emit(self.text())
 
+    def pending(self) -> bool:
+        """True while typed text has not been sent yet (a program-made change must not overwrite it)."""
+        return self._timer.isActive()
+
+    def show_text(self, text: str) -> None:
+        """Shows text that the program set (not typed): nothing is waiting to be sent afterwards."""
+        self.setText(text)
+        self._timer.stop()
+
+    def flush(self) -> None:
+        """Sends the typed text now if it is still waiting."""
+        if self.pending():
+            self._emit()
+
 
 # ------------------------------------------------------------------------------------------------ message boxes
 
