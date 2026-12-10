@@ -1,0 +1,219 @@
+# ResearchManager — Phase 1 design (the contract every module is built against)
+
+Requirements: `docs/PHASE1_SPEC.md` (the user's words; they win over this file). This file only decides
+*how*, keeps the code small, and fixes the interfaces so several people can work in parallel.
+
+## 0. Principles
+- **Small and plain.** Plain functions and a few classes. No plugin systems, registries, base-class hierarchies,
+  dependency injection, event buses, "managers", config frameworks. If a helper has one caller, inline it.
+  Target: the whole app in about 15 modules, none above ~700 lines, readable by an engineer who knows Python.
+- **No future code.** Nothing for phases 2+ (no workflow/approval/Gantt/AI/email/resources tables, no empty
+  modules, no unused parameters, no placeholder pages).
+- SQLite is the only source of truth. Excel is an export/import format (plus the workspace workbook snapshot).
+- All user-visible text is Hebrew, written as normal string literals next to the widget code. Code, comments and
+  docs are English. Latin text in the UI is allowed only for file names/paths/units/acronyms (shown LTR).
+- Python 3.12, PySide6-Essentials 6.8.3 (no Qt Charts: the donut is QPainter), stdlib sqlite3, openpyxl 3.1.5
+  (+defusedxml). No other runtime dependency. No network access of any kind. No C/JS needed.
+- Run everything through uv: `set UV_SYSTEM_CERTS=1`, `uv run pytest -q`, `uv run ruff check .` (line length 110).
+
+## 1. Module map and owners
+```
+main.py                       entry point; `--self-test` runs a headless smoke test (used on the built EXE)
+researchmanager/
+  logic.py                    DONE. Pure rules + TaskRow/Filters dataclasses (read it first)
+  db.py                       schema, create/connect/header check, default data      (backend)
+  repo.py                     class Repo: all SQL                                    (backend)
+  workspace.py                workspace folder, backups, recents, path warnings      (backend)
+  excel.py                    xlsx export / workbook refresh / import parsing        (excel)
+  ui/app.py                   QApplication setup (RTL, Hebrew Qt strings), light theme, icons   (shell)
+  ui/widgets.py               message boxes, file pickers, date field, LTR label, worker thread  (shell)
+  ui/context.py               AppContext (workspace, repo, shared filters, cached rows)          (shell)
+  ui/launcher.py              workspace launcher window                              (shell)
+  ui/filters.py               FilterPanel                                            (toolkit)
+  ui/task_table.py            TaskTable widget (deadline chips, progress bars)       (toolkit)
+  ui/donut.py                 DonutChart widget                                      (dashboard)
+  ui/dashboard.py             DashboardPage                                          (dashboard)
+  ui/tasks_page.py            TasksPage                                              (tasks)
+  ui/task_dialog.py           TaskDialog (add / edit)                                (tasks)
+  ui/settings_page.py         SettingsPage (12 sections)                             (settings)
+  ui/excel_ui.py              import wizard, export/refresh dialogs                  (excel)
+  ui/main_window.py           MainWindow: right sidebar, header, page stack          (integration, last)
+tools/make_demo_workspace.py  dev tool: builds a clearly-marked FICTIONAL demo workspace (not shipped, not in the UI)
+tests/                        pytest + pytest-qt (offscreen), conftest.py with fixtures
+packaging/ResearchManager.spec, build.bat, run.bat     (integration, last)
+```
+Pages are ordinary widgets: `DashboardPage(ctx, parent=None)`, `TasksPage(ctx, parent=None)`,
+`SettingsPage(ctx, parent=None)`. They refresh themselves when `ctx.data_changed` / `ctx.filters.changed` fire.
+
+## 2. Workspace on disk (spec §9)
+```
+<folder chosen by the user>/
+  workspace.db          SQLite (authoritative)
+  workspace.json        workspace-specific UI preferences + workbook sync state (NOT authoritative; recreated
+                        with defaults if missing or corrupt): {"task_columns": [...], "group_by": "department",
+                        "workbook": {"signature": "...", "refreshed_at": "...", "stale": true}}
+  ResearchManager.xlsx  the management workbook (created by the first explicit refresh)
+  backups/              workspace-YYYYMMDD-HHMMSS.db (sqlite backup API, newest 10 kept)
+```
+Domain settings that change computed results (warning days, urgency rules, urgent-list size) live in the DB table
+`setting` so they travel with the database and its backups; pure view preferences live in `workspace.json`.
+App-level data (recent workspaces) lives in `%LOCALAPPDATA%\ResearchManager\app_settings.json`. The EXE, that file,
+the workspace folders and the project folders are independent: replacing the EXE never touches data.
+
+## 3. Database (`db.py`, user_version = 1, application_id = 0x52444D31)
+Pragmas on every connection: `foreign_keys=ON`, `journal_mode=DELETE` (no -wal files: friendlier to cloud/network
+folders), `synchronous=FULL`, `busy_timeout=5000`. Connections are used on the GUI thread only. Dates are ISO
+`YYYY-MM-DD` text guarded by `CHECK(x IS NULL OR date(x) IS x)`; timestamps `YYYY-MM-DDTHH:MM:SS` local time text.
+All tables are `STRICT`. Lookups are archived, never deleted (restricting foreign keys).
+```sql
+setting(key TEXT PRIMARY KEY, value TEXT NOT NULL)                 -- workspace_name, warn_days, urgency_rules (json list),
+                                                                   -- urgent_limit
+-- one shape for every simple list: id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, sort INTEGER NOT NULL,
+-- archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)), CHECK(trim(name) <> '')
+branch, department, grp, subject, task_type, priority            -- (+ the extras below)
+status      (+ kind TEXT NOT NULL CHECK(kind IN (<logic.STATUS_KINDS>)))
+project     (+ folder TEXT NOT NULL DEFAULT '')
+subtopic    (+ subject_id INTEGER NOT NULL REFERENCES subject; UNIQUE(subject_id, name) instead of UNIQUE(name))
+person      (id, name NOT NULL UNIQUE, branch_id, department_id, group_id  -- all optional FKs, archived, sort)
+task_type_step(id, type_id REFERENCES task_type ON DELETE CASCADE, position INTEGER, title TEXT NOT NULL)
+task(id INTEGER PRIMARY KEY, title TEXT NOT NULL CHECK(trim(title)<>''), description TEXT NOT NULL DEFAULT '',
+     notes TEXT NOT NULL DEFAULT '', folder TEXT NOT NULL DEFAULT '',
+     type_id, subject_id, subtopic_id, project_id, issuer_id, responsible_id, branch_id, department_id, group_id,
+     priority_id           -- all nullable FKs
+     status_id INTEGER NOT NULL REFERENCES status,
+     received_date, start_date, original_due, current_due, completed_date,   -- nullable ISO dates
+     created_at TEXT NOT NULL, updated_at TEXT NOT NULL, archived_at TEXT)
+task_person(task_id REFERENCES task ON DELETE CASCADE, person_id REFERENCES person, PRIMARY KEY(task_id, person_id))
+                                                                   -- additional participants (not the responsible one)
+task_step(id, task_id REFERENCES task ON DELETE CASCADE, position INTEGER NOT NULL, title TEXT NOT NULL,
+          done INTEGER NOT NULL DEFAULT 0 CHECK(done IN (0,1)))
+```
+Create indexes only where a query needs them (task.status_id, task.current_due, task_step.task_id).
+**Defaults seeded into every new workspace (configuration, not data):** 6 statuses (טרם החל / בתהליך / ממתין / מעוכב /
+הושלם / בוטל with kinds not_started / in_progress / waiting / blocked / done / cancelled), 4 priorities (קריטית, גבוהה,
+רגילה, נמוכה), the 10 starter task types of spec §14 with the 6 default steps for ניהול ניסויים, `warn_days=3`,
+`urgency_rules=logic.DEFAULT_URGENCY`, `urgent_limit=8`. **No** branches, people, subjects, projects or tasks:
+nothing organisational is hard-coded and real workspaces never contain demo data.
+**Opening never creates or replaces a database**: `open` uses SQLite URI `mode=rw` (fails if the file is missing);
+only `create` uses `mode=rwc`, and only for a path that does not exist yet (build in `workspace.db.creating`,
+integrity-check, then `os.replace`/rename).
+
+## 4. Repository API (`repo.py`)
+`Repo(conn, on_change=None)`; every committed write calls `on_change()` (the context uses it to refresh the UI and to
+flag the workbook stale). Writes use `with conn:` (commit/rollback). Validation problems raise
+`UserError("<Hebrew message>")` (a plain Exception subclass defined in repo.py; never a raw sqlite3 error for
+empty/duplicate names, bad dates, in-use items). Generic lookup tables are addressed by a whitelisted table name
+(`LOOKUPS = ("branch","department","grp","subject","task_type","priority","status","project")`); the SQL builds
+identifiers only from that tuple, values are always bound parameters.
+```python
+# settings
+get_setting(key, default=None) -> str | None;  set_setting(key, value: str)
+warn_days() -> int;  set_warn_days(n);  urgency_rules() -> list[str];  set_urgency_rules(list);  urgent_limit() -> int;  set_urgent_limit(n)
+workspace_name() -> str;  set_workspace_name(name)
+# lookups (rows are dicts: id, name, sort, archived, + extras: status.kind, project.folder)
+list_items(table, include_archived=False) -> list[dict]
+add_item(table, name, **extras) -> int;  update_item(table, item_id, **fields);  set_archived(table, item_id, flag: bool)
+move_item(table, item_id, delta: int)            # -1 up / +1 down in the sort order
+list_subtopics(subject_id=None, include_archived=False) -> list[dict];  add_subtopic(subject_id, name) -> int
+update_subtopic(item_id, **fields);  set_subtopic_archived(item_id, flag);  move_subtopic(item_id, delta)
+list_people(include_archived=False) -> list[dict]   # + branch_id, department_id, group_id
+add_person(name, branch_id=None, department_id=None, group_id=None) -> int;  update_person(item_id, **fields);  set_person_archived(item_id, flag)
+type_steps(type_id) -> list[str];  set_type_steps(type_id, titles: list[str])   # replaces the default list
+usage_count(table, item_id) -> int               # tasks that reference it (UI warns before archiving)
+# tasks
+all_tasks(today: date, warn_days: int | None = None) -> list[logic.TaskRow]   # every task incl. archived, derived fields set
+get_task(task_id) -> dict      # task columns + "participants": [person ids] + "steps": [{"id","title","done"}]
+save_task(data: dict, participants: list[int], steps: list[dict]) -> int   # insert when data has no "id", else update
+                               # steps: [{"title": str, "done": bool}] in display order (replaces the task's steps)
+set_task_done(task_id)                    # status := first non-archived status of kind 'done'; completed_date := today if empty
+set_step_done(step_id, done: bool)
+set_task_archived(task_id, flag: bool)
+find_task_ids(title, responsible_id, current_due) -> list[int]   # duplicate detection for the import
+```
+`save_task` rules (all enforced here, in one place): title required (trimmed); ids that are not None must exist;
+dates are normalised with `logic.iso` and must be valid; `original_due := current_due` when original is empty and
+current is set (editing the current deadline later never touches the original); `completed_date` is auto-filled with
+today when the status kind is `done` and the date is empty, and cleared when the status kind is not `done`;
+`created_at/updated_at` maintained; a participant equal to the responsible person is dropped; archived lookup items
+may be kept on an existing task but cannot be newly chosen (`UserError`). No hard delete of tasks (archive only).
+Lookup rules: names are trimmed, non-empty, unique (duplicate -> `UserError("שם זה כבר קיים")`); an item in use can be
+archived (it stays on existing tasks) but never deleted; changing a status `kind` is allowed.
+
+## 5. `workspace.py`
+```python
+class Workspace:  folder, db_path, workbook_path, backup_dir, conn, repo, prefs (dict), name
+    save_prefs(); mark_workbook_stale(); close()   # close(): backup if data changed in this session, close conn
+create_workspace(parent_dir: str, name: str) -> Workspace    # creates <parent_dir>/<name>; refuses an existing non-empty
+                                                             # folder; invalid Windows file-name characters -> UserError
+open_workspace(folder: str) -> Workspace                     # validates (folder, workspace.db, SQLite header,
+                                                             # application_id, user_version <= 1, quick_check); never creates
+backup_now(ws) -> Path ; list_backups(ws) -> list[Path]
+path_warnings(path: str) -> list[str]   # Hebrew, lexical only (no I/O): UNC/network share, mapped network drive
+                                        # (GetDriveTypeW), OneDrive/Dropbox/Google Drive/iCloud folder names
+safe_start_dir(preferred: str | None) -> str   # local folder to start file dialogs in (user profile if unsure)
+recents: load_recents() -> list[dict{name,path,last_opened}];  add_recent(name, path);  remove_recent(path);  clear_recents()
+```
+**Recents are inert strings.** Loading/adding/removing/clearing recents and drawing the launcher must never stat,
+resolve, open, enumerate or list any remembered path (no `os.path.exists`, `Path.exists/resolve/is_dir`,
+`QFileInfo`, `QDir`, `QCompleter`, `QFileSystemModel`, `QFileIconProvider`); they are shown as text with the status
+"לא נבדק". Only an explicit click on a recent entry (or Open/Create) touches the filesystem, and then validation
+(`path_warnings` first, then existence/header checks) runs in a **worker thread** so a dead network drive cannot
+freeze the window; the GUI thread then opens the connection. File dialogs always receive an explicit
+`safe_start_dir`. No filesystem scanning anywhere; folders linked to tasks/projects are opened only on an explicit
+click, in a worker thread; the existence check happens there and a missing/denied folder gives a Hebrew message.
+Network/sync paths: warn with a confirmation (default = cancel); never silently proceed.
+
+## 6. Excel (`excel.py` + `ui/excel_ui.py`)
+- Real XLSX through openpyxl: right-to-left sheets, Hebrew sheet names and headers (header row bold + shaded,
+  frozen, autofilter, sensible widths), real date cells formatted dd/mm/yyyy, text cells forced to strings (a value
+  starting with `= + - @` must never become a formula). Writes go to `<file>.partial` then `os.replace`; a
+  `PermissionError` (file open in Excel) becomes `WorkbookLocked`; the database is never rolled back for it, the
+  user is told the workbook needs refreshing and `workspace.json` keeps `stale: true`.
+- Workbook sheets: **משימות** (all tasks of the workspace, archived marked) and **סיכום** (counts by status and
+  deadline state). "Refresh workbook" is explicit. Before overwriting, compare the file's size+mtime signature with
+  the one stored after our last write; if it changed externally, ask: import the changes first / overwrite / cancel
+  (default cancel). Never overwrite silently.
+- Export all / export filtered write the same task columns to a file the user picks.
+- Import (tasks list): choose file and sheet -> column mapping (headers auto-matched by their Hebrew names, editable)
+  -> **preview with per-row validation** (title required, dates parse, lookup names resolve) and **duplicate
+  detection** (same normalised title + same responsible + same current due date as an existing task, or repeated in
+  the file) -> summary of what will be created (new people/org units/types/subjects/projects are created from names
+  after approval; an unknown *status* or *priority* name makes the row invalid) -> explicit approval -> one
+  transaction. Duplicates default to "skip" with an explicit "import anyway" choice. Never updates or overwrites
+  existing tasks.
+- Import project: a documented template (`ייצוא תבנית ייבוא פרויקט`): sheet **הוראות** (Hebrew instructions),
+  **פרויקט** (name, folder, description) and **משימות**. The same preview/validate/approve flow; the project is
+  created (or matched by name) and its tasks attached. From the launcher ("ייבוא פרויקט") the destination is a new
+  or an existing workspace chosen by the user first.
+- Read workbooks with `read_only=True, data_only=True`; parse in a worker thread; commit on the GUI thread.
+
+## 7. UI rules
+- Light theme only (spec: "initial default"), Fusion style + one QSS string in `ui/app.py`. Tokens: spacing 4/8/12/
+  16, radius 6, body font 10-11 pt (Segoe UI; it has Hebrew), indigo accent, deadline colours green/yellow/red/grey
+  always with a text label. Design for 1366x768 (minimum window 1100x680) and 1920x1080.
+- RTL: `app.setLayoutDirection(Qt.RightToLeft)`, locale he_IL; sidebar on the right; forms right-aligned; table
+  headers right-aligned; Hebrew text never reversed by hand. Paths, file names, ids and e-mail like values are shown
+  left-to-right through `widgets.ltr()` / `LtrLabel` / `LtrLineEdit` (display only - never store isolate characters).
+- Qt pitfalls we already paid for: (1) `QDateEdit` shows `yyyy/MM/dd` under RTL -> force the field LeftToRight
+  *before* `setDisplayFormat("dd/MM/yyyy")`; (2) digit-only or Latin-only QLabel text jumps to the wrong edge in RTL
+  -> set alignment explicitly; (3) never call `QTableView.selectRow`/`selectColumn` in RTL (blank selection) -> use
+  `setCurrentCell`/`selectionModel().select(index, Rows)` with a valid index; (4) a custom `QTranslator.translate`
+  must return `None`, never `""`, for "not found"; (5) Qt objects are created and destroyed on the GUI thread only -
+  worker threads receive plain data and return plain data, never touch Qt objects or the sqlite connection;
+  (6) every `QFileDialog` call gets an explicit safe start directory and uses the native dialog; (7) tests must patch
+  `widgets.say/ask/error/pick_*` - a real modal box hangs the test run forever; always use a shell `timeout`.
+- Qt standard strings (context menus, standard buttons) come from `resources/qt_translations/qtbase_he.qm` plus a
+  small gap translator (copy the idea from the legacy `i18n/qt_gaps.py`); our own dialogs use explicit Hebrew
+  button texts.
+- Icons: the Tabler SVG subset in `resources/icons` (MIT, license in `packaging/licenses`). Delete unused icons at the
+  end. Tint them for the theme; flip direction-dependent ones for RTL.
+- Every screen needs a quick screenshot review (render with the real theme at 1100x700 and 1366x768, open the PNG,
+  look for clipping, wrong alignment, English leftovers, low contrast).
+
+## 8. Quality bar for every module
+Tests for the happy path and for each refusal path, written with the module; no test depends on another module that
+does not exist yet; `uv run ruff check .` clean; no dead code, no TODOs, no commented-out code; docstring on every
+public function that says what it guarantees (not how). Reuse `logic.py`; do not re-implement its rules.
+Legacy code (git tag `legacy-v1`, also extracted to `C:\Users\yarde\OneDrive\Desktop\TheTaskManager_legacy_v1`) may be
+*read* for ideas (RTL date edit, theme QSS, qt gap translator, PyInstaller spec); copy only what is small and needed
+and re-check it against these rules. Do not import from it.

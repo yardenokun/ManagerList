@@ -1,12 +1,10 @@
 [project]
 name = "researchmanager"
 version = "0.1.0"
-description = "ResearchManager - local-first Hebrew RTL research, project and task management (Windows desktop)"
-readme = "README.md"
+description = "ResearchManager - local Hebrew RTL task management dashboard (Windows desktop)"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "PySide6-Essentials==6.8.3",
-    "PyYAML==6.0.3",
     "openpyxl==3.1.5",
     "defusedxml==0.7.1",
 ]
@@ -26,12 +24,11 @@ package = false
 testpaths = ["tests"]
 addopts = "-ra -q"
 qt_api = "pyside6"
-filterwarnings = ["error::pytest.PytestUnraisableExceptionWarning"]
 
 [tool.ruff]
 line-length = 110
 target-version = "py312"
-extend-exclude = ["packaging/*.spec", "docs/handoff"]
+extend-exclude = ["packaging/*.spec"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "B", "S", "UP"]
@@ -39,7 +36,6 @@ ignore = ["S101", "S603", "S607", "E501", "S311", "B904"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S", "B"]
-# Identifiers here are validated against the real schema (pragma_table_info) and values are always parameters.
-"researchmanager/core/store.py" = ["S608"]
-# Migrations are static DDL assembled from module constants (no user input).
-"researchmanager/database/migrations/*.py" = ["S608"]
+# Identifiers are taken from fixed whitelists in this module; values are always bound parameters.
+"researchmanager/repo.py" = ["S608"]
+"researchmanager/db.py" = ["S608"]

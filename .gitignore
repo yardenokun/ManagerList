@@ -7,12 +7,11 @@ __pycache__/
 # Build output
 build/
 dist/
-*.spec.bak
 # Test artifacts (screenshots etc.)
 tests/artifacts/
-# Never commit workspaces, backups or locks
-*.rmdb
-*.rmbak
-*.rmdb-lock
-*.partial-*
-*.creating-*
+# Never commit workspaces, backups, partial files
+workspace.db
+workspace.db.creating
+*.partial
+*.xlsx
+!docs/*.xlsx
