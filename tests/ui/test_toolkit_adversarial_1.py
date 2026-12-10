@@ -650,7 +650,9 @@ def test_odd_titles_sort_without_errors_and_deterministically(qtbot, table):
     click_header(qtbot, table, "title")
     descending = ids(table)
     assert sorted(ascending) == sorted(descending) == list(range(1, len(titles) + 1))
-    assert ascending[-1] == 1 and descending[-1] == 1, "the empty title is last in both directions"
+    # a title of only spaces shows as empty too (one_line), so two rows are "empty": both are last in both directions
+    assert ascending[-2:] != [] and {ascending[-1], descending[-1]} <= {1, 13}, "the empty titles come last"
+    assert set(ascending[-2:]) == set(descending[-2:]) == {1, 13}
     table.viewport().grab()
 
 

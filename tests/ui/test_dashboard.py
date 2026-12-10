@@ -13,7 +13,8 @@ from collections import Counter
 from datetime import date, timedelta
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtGui import QWheelEvent
 from PySide6.QtWidgets import QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QLabel, QWidget
 
 from researchmanager import logic
@@ -134,6 +135,14 @@ def test_cards_show_what_the_saved_tasks_say(page, demo_ctx):
     rate = 100 * int(shown["done"]) / (int(shown["total"]) - cancelled)
     assert shown["rate"] == f"{rate:.0f}%" and page.rate_bar.value() == round(rate)
     assert int(shown["total"]) > 50  # the demo is big enough to make the checks meaningful
+
+
+@pytest.mark.parametrize(
+    ("rate", "shown"),
+    [(0.0, 0), (22.4, 22), (22.5, 23), (50.0, 50), (99.4, 99), (99.5, 99), (99.99, 99), (100.0, 100)],
+)
+def test_the_completion_rate_is_whole_percent_and_never_100_while_tasks_remain(rate, shown):
+    assert dashboard._rate_percent(rate) == shown
 
 
 def test_the_page_shows_the_seven_cards_with_their_labels_in_order(page):
@@ -499,6 +508,61 @@ def test_a_long_urgent_list_scrolls_inside_its_card_and_follows_the_keyboard(pag
     assert scroll.verticalScrollBar().value() > 0  # the list followed the focus
     visible = focused.mapTo(scroll.viewport(), focused.rect().center()).y()
     assert 0 <= visible <= scroll.viewport().height()
+
+
+def test_tab_follows_the_reading_order_also_after_the_grouping_changes(page, qtbot):
+    """Legend rows and urgent items are new widgets after every redraw: Tab must still go grouping, legend,
+    urgent tasks, then the table card."""
+
+    def order() -> list:
+        """The widgets Tab stops at, starting with the grouping selector."""
+        chain, widget = [], page.group_combo
+        while len(chain) < 200:
+            if widget.isVisibleTo(page) and widget.isEnabled() and widget.focusPolicy() & Qt.FocusPolicy.TabFocus:
+                chain.append(widget)
+            widget = widget.nextInFocusChain()
+            if widget is page.group_combo:
+                break
+        return chain
+
+    for key in ("department", "responsible", "priority"):
+        group_by(page, key)
+        qtbot.waitUntil(lambda: all(row.isVisibleTo(page) for row in page.donut.rows))  # new widgets are shown
+        chain = order()
+        wanted = [page.group_combo, *page.donut.rows, *page.urgent_items, page.open_button, page.table]
+        assert chain[: len(wanted)] == wanted
+
+
+def test_the_wheel_changes_the_grouping_only_while_the_selector_has_the_focus(page, qtbot):
+    page.activateWindow()
+    before = page.group_combo.currentData()
+    wheel = QWheelEvent(
+        QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, -120), Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False,
+    )  # fmt: skip
+    QApplication.sendEvent(page.group_combo, wheel)
+    assert page.group_combo.currentData() == before and not wheel.isAccepted()  # the page gets it: it scrolls
+    page.group_combo.setFocus()
+    qtbot.waitUntil(lambda: page.group_combo.hasFocus())
+    QApplication.sendEvent(page.group_combo, wheel)
+    assert page.group_combo.currentData() != before
+
+
+def test_an_urgent_item_tells_a_screen_reader_who_what_and_when(page):
+    item = page.urgent_items[0]
+    row = next(r for r in page.ctx.filtered() if r.id == item.task_id)
+    assert row.title in item.accessibleName() and row.deadline_label in item.accessibleName()
+    assert row.responsible_name in item.accessibleDescription()
+    assert logic.fmt_date(row.current_due) in item.accessibleDescription()
+    assert page.rate_bar.accessibleName() == dashboard.RATE_LABEL
+
+
+def test_enter_on_the_focused_open_all_button_works_like_a_click(page, qtbot):
+    page.activateWindow()
+    page.open_button.setFocus()
+    qtbot.waitUntil(lambda: page.open_button.hasFocus())
+    with qtbot.waitSignal(page.open_tasks_requested, timeout=1000):
+        qtbot.keyClick(page.open_button, Qt.Key.Key_Return)
 
 
 def test_keyboard_focus_stays_in_the_urgent_list_after_a_redraw(page, demo_ctx, qtbot):

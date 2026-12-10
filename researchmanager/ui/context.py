@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 from datetime import date, datetime, time, timedelta
 
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QDialog
 
 from researchmanager import logic
+from researchmanager.repo import UserError
 
 
 class FilterState(QObject):
@@ -38,10 +40,11 @@ class AppContext(QObject):
 
     The cached rows are dropped by every committed write; `data_changed` follows (coalesced: several writes in one
     event-loop turn give one signal). It also fires after refresh() and when midnight passes (deadline states
-    change).
+    change); rows built for an earlier day are never served, even if the midnight timer did not fire (sleep).
     """
 
     data_changed = Signal()
+    prefs_changed = Signal()  # a view preference of workspace.json changed (task columns, chart grouping)
 
     def __init__(self, workspace, parent: QObject | None = None):
         super().__init__(parent)
@@ -50,6 +53,7 @@ class AppContext(QObject):
         self.filters = FilterState(self)
         self._today: date | None = None
         self._rows: list[logic.TaskRow] | None = None
+        self._rows_day: date | None = None  # the day the cached rows were built for
         self._soon = QTimer(self)  # coalesces the refresh requests of one event-loop turn
         self._soon.setSingleShot(True)
         self._soon.timeout.connect(self.refresh)
@@ -69,13 +73,25 @@ class AppContext(QObject):
 
     def tasks(self) -> list[logic.TaskRow]:
         """Every task including archived ones, with derived fields; cached until the data changes. Do not modify."""
-        if self._rows is None:
-            self._rows = self.repo.all_tasks(self.today(), self.repo.warn_days())
+        if self._rows is None or self._rows_day != self.today():
+            self._rows_day = self.today()
+            self._rows = self.repo.all_tasks(self._rows_day, self.repo.warn_days())
         return self._rows
 
     def filtered(self, include_archived: bool = False) -> list[logic.TaskRow]:
         """The tasks that match the shared filters."""
         return logic.apply_filters(self.tasks(), self.filters.value, include_archived)
+
+    def set_pref(self, key: str, value) -> None:
+        """Change a view preference, save it and tell every page that shows it (the pages stay in step).
+
+        Raises UserError when workspace.json cannot be written; the pages follow the new value anyway.
+        """
+        self.workspace.prefs[key] = value
+        try:
+            self.workspace.save_prefs()
+        finally:
+            self.prefs_changed.emit()
 
     def refresh(self) -> None:
         """Drops the cached rows and tells the pages to redraw."""
@@ -91,7 +107,8 @@ class AppContext(QObject):
 
     def _repo_changed(self) -> None:
         self._rows = None  # at once: a read right after a write must see the new data
-        self.workspace.mark_workbook_stale()
+        with contextlib.suppress(UserError):  # workspace.json is only a hint: the committed write must not fail
+            self.workspace.mark_workbook_stale()
         self._soon.start(0)  # the pages are told once per event-loop turn
 
     def _arm_midnight(self) -> None:

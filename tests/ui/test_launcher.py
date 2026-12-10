@@ -12,7 +12,7 @@ import types
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QPushButton, QToolButton
 
@@ -179,6 +179,16 @@ def test_launcher_shows_the_four_actions_in_hebrew(launcher, latin_leftovers):
     assert launcher.layoutDirection() == Qt.LayoutDirection.RightToLeft
 
 
+def test_the_app_icon_is_shown_big_next_to_the_product_name(launcher):
+    logo = next(w for w in launcher.findChildren(QLabel) if not w.pixmap().isNull())
+    name = next(w for w in launcher.findChildren(QLabel) if w.text() == "ResearchManager")
+    assert logo.pixmap().width() >= 128 and logo.pixmap().height() >= 128
+    logo_box, name_box = (QRect(w.mapTo(launcher, QPoint(0, 0)), w.size()) for w in (logo, name))
+    assert logo_box.center().x() > name_box.center().x()  # right-to-left: the icon is on the right of the name
+    assert logo_box.top() <= name_box.center().y() <= logo_box.bottom()  # on the same row
+    assert logo_box.right() <= launcher.width() and logo_box.top() >= 0
+
+
 def test_actions_are_on_the_right_and_recents_on_the_left(launcher):
     centre = lambda w: w.mapTo(launcher, w.rect().center()).x()  # noqa: E731
     assert centre(launcher.create_button) > centre(launcher.recent_list.parentWidget())
@@ -232,6 +242,15 @@ def test_recents_show_name_path_and_the_fixed_status(qtbot, launcher):
     assert launcher.recent_list.currentRow() == 0  # Enter works at once
     assert not launcher.clear_button.isHidden() and launcher.clear_button.isEnabled()
     assert launcher.recent_list.isVisible() and launcher.empty_label.isHidden()
+
+
+def test_a_workspace_name_with_markup_is_listed_exactly_as_typed(launcher):
+    workspace.add_recent("<b>x</b> & <i>y</i>", r"C:\a")
+    launcher.reload_recents()
+    assert rows(launcher)[0]["name"] == "<b>x</b> & <i>y</i>"
+    widget = launcher.recent_list.itemWidget(launcher.recent_list.item(0))
+    name = next(w for w in widget.findChildren(QLabel) if not isinstance(w, LtrLabel) and w.text() != "לא נבדק")
+    assert name.textFormat() == Qt.TextFormat.PlainText
 
 
 def test_recents_are_reloaded_when_the_launcher_is_shown_again(qtbot, launcher):
@@ -319,6 +338,15 @@ def test_create_dialog_defaults(qtbot):
     assert dialog.name.hasFocus() or dialog.focusWidget() is dialog.name
 
 
+def test_create_dialog_can_be_minimized_maximized_and_resized(create_dialog):
+    flags = create_dialog.windowFlags()
+    assert flags & Qt.WindowType.WindowMinMaxButtonsHint and flags & Qt.WindowType.WindowCloseButtonHint
+    assert not flags & Qt.WindowType.FramelessWindowHint
+    assert create_dialog.maximumWidth() > 16000 and create_dialog.maximumHeight() > 16000
+    create_dialog.resize(1400, 900)
+    assert create_dialog.folder.width() > 800  # the fields stretch with the window
+
+
 def test_create_dialog_shows_where_the_workspace_will_be_created(create_dialog, tmp_path, type_text):
     type_text(create_dialog.name, "מחקר חדש")
     assert create_dialog.target.text() == os.path.join(str(tmp_path), "מחקר חדש")
@@ -336,6 +364,22 @@ def test_create_succeeds_and_returns_the_open_workspace(qtbot, create_dialog, tm
     assert created.repo.list_items("status")  # a usable, configured workspace
     assert QApplication.overrideCursor() is None and dialogs.calls == []
     created.close()
+
+
+def test_the_place_of_a_new_workspace_is_checked_in_a_worker_thread(create_dialog, monkeypatch):
+    """Rule 3 of CLAUDE.md: questions to the file system about a chosen path never run on the GUI thread."""
+    seen = []
+    real = workspace.check_new_workspace
+
+    def spy(*args):
+        seen.append(threading.current_thread() is threading.main_thread())
+        return real(*args)
+
+    monkeypatch.setattr(workspace, "check_new_workspace", spy)
+    create_dialog.name.setText("בדיקת חוט")
+    create_dialog.accept()
+    assert seen == [False]
+    create_dialog.created.close()
 
 
 def test_create_with_a_hostile_looking_name_and_an_empty_existing_folder(qtbot, create_dialog, tmp_path):
@@ -701,8 +745,24 @@ def test_an_unexpected_failure_shows_a_hebrew_message_with_technical_details(qtb
     dialogs.expect("error")
     open_via_button(qtbot, launcher, dialogs, str(tmp_path))
     qtbot.waitUntil(lambda: bool(dialogs.texts("error")), timeout=5000)
-    assert dialogs.texts("error")[0] == "לא ניתן לבדוק את התיקייה שנבחרה"
+    assert dialogs.texts("error")[0] == "לא ניתן לפתוח את סביבת העבודה שנבחרה"
     assert "RuntimeError" in dialogs.calls[-1][2]["details"] and launcher.content.isEnabled()
+
+
+def test_a_database_that_fails_after_the_check_is_reported_in_hebrew(qtbot, launcher, dialogs, tmp_path):
+    """The header and quick_check are fine but the schema is damaged: no exception may leave the slot."""
+    folder = make_workspace(tmp_path, "פגום מבפנים")
+    conn = sqlite3.connect(Path(folder) / "workspace.db")
+    conn.execute("DROP TABLE setting")
+    conn.commit()
+    conn.close()
+    dialogs.expect("error")
+    with qtbot.capture_exceptions() as exceptions, qtbot.assertNotEmitted(launcher.workspace_opened):
+        open_via_button(qtbot, launcher, dialogs, folder)
+        qtbot.waitUntil(lambda: bool(dialogs.texts("error")), timeout=5000)
+    assert exceptions == [] and dialogs.texts("error") == ["לא ניתן לפתוח את סביבת העבודה שנבחרה"]
+    assert "no such table" in dialogs.calls[-1][2]["details"]
+    assert launcher.busy.isHidden() and launcher.content.isEnabled() and workspace.load_recents() == []
 
 
 def test_a_folder_that_changes_after_the_check_is_reported_not_crashed(qtbot, launcher, dialogs, monkeypatch, tmp_path):

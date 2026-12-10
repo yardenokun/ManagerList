@@ -225,6 +225,37 @@ def test_a_write_marks_the_workbook_stale_and_remembers_it_on_disk(qtbot, ctx):
     assert saved["workbook"]["stale"] is True
 
 
+def test_a_workbook_flag_that_cannot_be_saved_does_not_fail_the_committed_write(qtbot, ctx, signals, monkeypatch):
+    from researchmanager.repo import UserError
+
+    def refuse() -> None:
+        raise UserError("לא ניתן לשמור את העדפות סביבת העבודה")
+
+    ctx.workspace.prefs["workbook"]["stale"] = False
+    monkeypatch.setattr(ctx.workspace, "save_prefs", refuse)  # workspace.json locked by an antivirus or a sync tool
+    task_id = add_task(ctx)  # must not raise
+    qtbot.waitUntil(lambda: bool(signals), timeout=2000)
+    assert ctx.repo.get_task(task_id)["title"] == "משימה" and ctx.workspace.prefs["workbook"]["stale"] is True
+
+
+def test_rows_are_rebuilt_when_the_day_changes_without_the_midnight_timer(ctx, monkeypatch):
+    """A laptop that sleeps through midnight never gets the timer event: old deadline states must not be served."""
+    from researchmanager.ui import context as context_module
+
+    class FakeDate(date):
+        current = TODAY
+
+        @classmethod
+        def today(cls):
+            return cls.current
+
+    monkeypatch.setattr(context_module, "date", FakeDate)
+    add_task(ctx, current_due="2026-12-11")
+    assert ctx.tasks()[0].deadline == logic.DEADLINE_SOON
+    FakeDate.current = TODAY + timedelta(days=3)
+    assert ctx.tasks()[0].deadline == logic.DEADLINE_OVERDUE
+
+
 def test_detaching_from_the_repo_stops_the_signals(qtbot, ctx, signals):
     ctx.repo.on_change = None  # what the main window does when it closes the workspace
     add_task(ctx)

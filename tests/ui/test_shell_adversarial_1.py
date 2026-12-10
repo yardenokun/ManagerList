@@ -241,10 +241,6 @@ def test_ltr_label_with_marks_newlines_and_a_huge_value_survives(qtbot):
 # ------------------------------------------------------------------------------------------ widgets: dates
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="spec gap: a wheel turn over an unfocused empty date field puts today's date in it (Qt default)",
-)
 def test_date_field_ignores_the_mouse_wheel_when_it_is_not_focused(qtbot):
     field = NullableDateEdit()
     qtbot.addWidget(field)

@@ -1,6 +1,6 @@
 """Dialogs of the Excel features: export, workbook refresh, the project template and the import wizard.
 
-Files are read and written in worker threads. `_in_worker` waits for one with a busy cursor and the window
+Files are read and written in worker threads. `widgets.run_and_wait` waits for one with a busy cursor and the window
 disabled, so a slow or dead drive never freezes the screen and nothing else can be started meanwhile. Checking
 the rows and saving them (the repository connection) always happens on the GUI thread.
 """
@@ -11,7 +11,7 @@ import contextlib
 from collections import Counter
 from datetime import date
 
-from PySide6.QtCore import QEventLoop, Qt, QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -64,40 +64,6 @@ LOOKUP_PLURALS = {
 # --------------------------------------------------------------------------------------------------
 
 
-def _in_worker(parent, fn, *args):
-    """Run fn(*args) in a worker thread and wait for it. The window stays painted but disabled, the cursor busy.
-
-    Returns the result or raises the exception of fn. fn must not touch Qt objects or the sqlite connection.
-    """
-    loop = QEventLoop()
-    outcome: dict = {}
-
-    def stored(key: str):
-        def store(value) -> None:
-            outcome[key] = value
-            loop.quit()
-
-        return store
-
-    window = parent.window() if parent is not None else None
-    was_enabled = window.isEnabled() if window is not None else True
-    if window is not None:
-        window.setEnabled(False)
-    QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-    try:
-        widgets.run_in_worker(fn, *args, on_done=stored("result"), on_error=stored("error"))
-        loop.exec()
-    finally:
-        QApplication.restoreOverrideCursor()
-        if window is not None:
-            window.setEnabled(was_enabled)
-    if "error" in outcome:
-        raise outcome["error"]
-    if "result" not in outcome:
-        raise UserError("הפעולה הופסקה")
-    return outcome["result"]
-
-
 def _fail(parent, exc: Exception) -> None:
     """Show a Hebrew UserError as it is; any other file-system error as a generic message with its details."""
     if isinstance(exc, UserError):
@@ -109,7 +75,7 @@ def _fail(parent, exc: Exception) -> None:
 def _write_file(parent, path: str, fn, *args) -> bool:
     """Run `fn(path, *args)` (a function that writes an Excel file) in a worker. False after showing why not."""
     try:
-        _in_worker(parent, fn, path, *args)
+        widgets.run_and_wait(parent, fn, path, *args)
     except (excel.WorkbookLocked, PermissionError):
         widgets.error(
             parent,
@@ -164,7 +130,7 @@ def refresh_workbook_dialog(ctx: AppContext, parent) -> None:
 def _refresh(ctx: AppContext, parent, rows: list[dict], overwrite: bool) -> None:
     ws = ctx.workspace
     try:
-        _in_worker(parent, excel.refresh_workbook, ws, rows, overwrite)
+        widgets.run_and_wait(parent, excel.refresh_workbook, ws, rows, overwrite)
     except excel.WorkbookModifiedExternally:
         choice = widgets.choose(
             parent,
@@ -224,7 +190,14 @@ class ImportWizard(QDialog):
         self.to_import = 0
         self.project_name = self.project_folder = ""
         self.setWindowTitle("ייבוא פרויקט מ־Excel" if project else "ייבוא משימות מ־Excel")
-        self.resize(920, 620)
+        self.setWindowFlags(  # minimize, maximize and close buttons, freely resizable (DESIGN section 7)
+            Qt.WindowType.Window
+            | Qt.WindowType.WindowTitleHint
+            | Qt.WindowType.WindowSystemMenuHint
+            | Qt.WindowType.WindowMinMaxButtonsHint
+            | Qt.WindowType.WindowCloseButtonHint
+        )
+        self.resize(920, 620)  # the layout sets the minimum size: the content is never clipped
         self.heading = QLabel()
         self.heading.setObjectName("subheading")
         self.pages = QStackedWidget()
@@ -237,6 +210,8 @@ class ImportWizard(QDialog):
         self.import_button = QPushButton("ייבוא")
         self.import_button.setObjectName("primary")
         cancel = QPushButton("ביטול")
+        for button in (self.back_button, cancel):
+            button.setAutoDefault(False)
         self.back_button.clicked.connect(lambda: self._go(self.pages.currentIndex() - 1))
         self.next_button.clicked.connect(self._next)
         self.import_button.clicked.connect(self._import)
@@ -260,6 +235,7 @@ class ImportWizard(QDialog):
         page = QWidget()
         self.file_label = LtrLabel(self.path)
         choose = QPushButton("בחירת קובץ אחר...")
+        choose.setAutoDefault(False)  # Enter goes on to the next step, it does not reopen the file picker
         choose.clicked.connect(self.choose_file)
         self.sheet_combo = QComboBox()
         self.sheet_combo.setMinimumWidth(260)
@@ -377,7 +353,7 @@ class ImportWizard(QDialog):
         self.file_label.setText(path)
         self.sheets = {}
         try:
-            sheets = _in_worker(self, excel.read_workbook, path)
+            sheets = widgets.run_and_wait(self, excel.read_workbook, path)
             if self.project:
                 self.project_name, self.project_folder = excel.project_info(sheets)
         except (UserError, OSError) as e:
@@ -406,6 +382,7 @@ class ImportWizard(QDialog):
         self.back_button.setVisible(index > 0)
         self.next_button.setVisible(index < 2)
         self.import_button.setVisible(index == 2)
+        (self.import_button if index == 2 else self.next_button).setDefault(True)  # what Enter does
 
     def _next(self) -> None:
         if self.pages.currentIndex() == 0:
@@ -492,10 +469,15 @@ class ImportWizard(QDialog):
         self.import_button.setEnabled(self.approve.isChecked() and self.to_import > 0)
 
     def _import(self) -> None:
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             summary = excel.commit_import(self.repo, self.results, self._duplicates(), self.project_folder)
         except UserError as e:
-            widgets.error(self, f"הייבוא נכשל ולא נשמר דבר.\n\n{e}")
+            summary, failure = None, e
+        finally:
+            QApplication.restoreOverrideCursor()
+        if summary is None:
+            widgets.error(self, f"הייבוא נכשל ולא נשמר דבר.\n\n{failure}")
             return
         lines = [f"הייבוא הושלם: נוצרו {_count_tasks(summary.created_tasks)}."]
         if summary.skipped_duplicates:
@@ -537,7 +519,7 @@ def _existing_workspace(parent) -> workspace.Workspace | None:
         if not widgets.ask(parent, text, yes="המשך בכל זאת", no="ביטול"):
             return None
     try:
-        _in_worker(parent, workspace.check_workspace, folder)
+        widgets.run_and_wait(parent, workspace.check_workspace, folder)
         return workspace.open_workspace(folder)
     except UserError as e:
         widgets.error(parent, str(e))

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib
-from dataclasses import replace
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
@@ -12,9 +11,9 @@ from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QMenu, QPushButton
 from researchmanager.logic import TaskRow
 from researchmanager.repo import UserError
 from researchmanager.ui import widgets
-from researchmanager.ui.app import COLORS, icon, resource_path
+from researchmanager.ui.app import COLORS, icon
 from researchmanager.ui.filters import FilterPanel
-from researchmanager.ui.task_table import COLUMNS, TaskTable
+from researchmanager.ui.task_table import COLUMNS, EMPTY_TEXT, FIRST_USE_TEXT, TaskTable
 from researchmanager.ui.widgets import SearchBox
 
 
@@ -29,14 +28,8 @@ class _ColumnMenu(QMenu):
             super().mouseReleaseEvent(event)
 
 
-ARCHIVED_MARK = "(בארכיון) "  # in front of the title of an archived task, so a long title cannot hide it
-CHEVRON = resource_path("icons/chevron-down.svg").as_posix()
-# the drop-down arrow of the columns button: at the end of the text, not at the bottom edge
-COLUMNS_BUTTON_QSS = (
-    "QPushButton { padding-left: 28px; } QPushButton::menu-indicator { "
-    f'image: url("{CHEVRON}"); subcontrol-origin: padding; subcontrol-position: center left; left: 8px; '
-    "width: 12px; height: 12px; }"
-)
+# the drop-down arrow is part of the button text (the style would draw its own at the wrong edge)
+NO_MENU_ARROW_QSS = "QPushButton::menu-indicator { image: none; width: 0px; }"
 
 
 def _count_text(shown: int, total: int) -> str:
@@ -59,9 +52,11 @@ class TasksPage(QWidget):
         self.search.setMaximumWidth(420)
         self.add_button = QPushButton(icon("plus", COLORS["accent_text"]), "הוספת משימה")
         self.add_button.setObjectName("primary")
+        self.done_button = QPushButton(icon("circle-check"), "סימון כהושלמה")
+        self.archive_button = QPushButton(icon("archive"), "העברה לארכיון")
         self.archive_toggle = QCheckBox("הצג ארכיון")
-        self.columns_button = QPushButton(icon("columns"), "עמודות")
-        self.columns_button.setStyleSheet(COLUMNS_BUTTON_QSS)
+        self.columns_button = QPushButton(icon("columns"), "עמודות ▾")
+        self.columns_button.setStyleSheet(NO_MENU_ARROW_QSS)
         self.export_button = QPushButton(icon("file-export"), "ייצוא משימות מסוננות")
         self.filter_panel = FilterPanel(ctx)
         self.table = TaskTable()
@@ -76,10 +71,8 @@ class TasksPage(QWidget):
             action.toggled.connect(self._columns_chosen)
             self._column_actions[key] = action
         self.columns_button.setMenu(self.columns_menu)
-        saved = [key for key in ctx.workspace.prefs.get("task_columns", []) if isinstance(key, str)]
-        if saved:
-            self.table.set_visible_columns(saved)
-        self._update_column_actions()
+        self._apply_column_pref()
+        ctx.prefs_changed.connect(self._apply_column_pref)
 
         bar = QHBoxLayout()
         bar.setSpacing(8)
@@ -95,10 +88,19 @@ class TasksPage(QWidget):
         layout.addLayout(bar)
         layout.addWidget(self.filter_panel)
         layout.addWidget(self.table, 1)
-        layout.addWidget(self.count_label)
+        footer = QHBoxLayout()  # what can be done with the selected tasks, and how many tasks there are
+        footer.setSpacing(8)
+        footer.addWidget(self.done_button)
+        footer.addWidget(self.archive_button)
+        footer.addStretch(1)
+        footer.addWidget(self.count_label)
+        layout.addLayout(footer)
 
         self.add_button.clicked.connect(lambda: ctx.edit_task(None, self))
         self.export_button.clicked.connect(self._export)
+        self.done_button.clicked.connect(lambda: self.mark_done(self.table.selected_ids()))
+        self.archive_button.clicked.connect(self._archive_selected)
+        self.table.selection_changed.connect(self._update_selection_buttons)
         self.archive_toggle.toggled.connect(lambda _checked: self.refresh())
         self.columns_menu.aboutToShow.connect(self._update_column_actions)
         self.search.text_changed.connect(lambda text: ctx.filters.set(text=text))
@@ -116,10 +118,26 @@ class TasksPage(QWidget):
     def refresh(self) -> None:
         """Shows the tasks that match the shared filters (the selected tasks stay selected)."""
         show_archived = self.archive_toggle.isChecked()
-        rows = [replace(r, title=ARCHIVED_MARK + r.title) if r.archived else r for r in self.ctx.filtered(show_archived)]
+        rows = self.ctx.filtered(show_archived)
         self.table.set_rows(rows)
         total = sum(1 for r in self.ctx.tasks() if show_archived or not r.archived)
         self.count_label.setText(_count_text(len(rows), total))
+        self.table.set_empty_text(EMPTY_TEXT if total else FIRST_USE_TEXT)
+        self._update_selection_buttons()
+
+    def _update_selection_buttons(self) -> None:
+        """The two buttons next to 'add' act on the selected tasks (the context menu offers the same)."""
+        rows = self._rows(self.table.selected_ids())
+        restoring = bool(rows) and all(r.archived for r in rows)
+        self.done_button.setEnabled(any(r.is_open for r in rows))
+        self.archive_button.setEnabled(bool(rows))
+        self.archive_button.setText("שחזור מארכיון" if restoring else "העברה לארכיון")
+        self.archive_button.setIcon(icon("restore" if restoring else "archive"))
+
+    def _archive_selected(self) -> None:
+        ids = self.table.selected_ids()
+        rows = self._rows(ids)
+        self.set_archived(ids, not (bool(rows) and all(r.archived for r in rows)))
 
     def _filters_changed(self) -> None:
         """The shared filters changed (here, in the filter panel or in the header): mirror the search text."""
@@ -139,13 +157,19 @@ class TasksPage(QWidget):
             action.setEnabled(not (key in visible and len(visible) == 1))
             action.blockSignals(False)
 
+    def _apply_column_pref(self) -> None:
+        """Show the columns saved in the workspace (the settings page may have changed them)."""
+        saved = [key for key in self.ctx.workspace.prefs.get("task_columns", []) if isinstance(key, str)]
+        if saved and set(saved) != set(self.table.visible_columns()):
+            self.table.set_visible_columns(saved)
+        self._update_column_actions()
+
     def _columns_chosen(self) -> None:
         keys = [key for key, action in self._column_actions.items() if action.isChecked()]
         self.table.set_visible_columns(keys)
         self._update_column_actions()
-        self.ctx.workspace.prefs["task_columns"] = self.table.visible_columns()
         try:
-            self.ctx.workspace.save_prefs()
+            self.ctx.set_pref("task_columns", self.table.visible_columns())
         except UserError as error:
             widgets.error(self, str(error))
 

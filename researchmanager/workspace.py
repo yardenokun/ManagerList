@@ -45,6 +45,9 @@ _RESERVED_NAMES = {
     *(f"COM{i}" for i in range(1, 10)),
     *(f"LPT{i}" for i in range(1, 10)),
 }
+_CANNOT_OPEN = (
+    "לא ניתן לפתוח את מסד הנתונים כרגע. ייתכן שהוא נעול על ידי תוכנה אחרת, שהכונן אינו זמין או שאין הרשאה"
+)
 _SYNC_FOLDER_PREFIXES = ("onedrive", "dropbox", "google drive", "googledrive", "icloud")
 DRIVE_FIXED, DRIVE_REMOTE = 3, 4  # GetDriveTypeW results
 
@@ -64,9 +67,25 @@ def _read_json_object(path: Path) -> dict | None:
     """The JSON object stored in the file; None when it is missing, unreadable or not an object."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):  # RecursionError: absurdly nested brackets
         return None
     return data if isinstance(data, dict) else None
+
+
+def _clean_prefs(loaded: dict | None) -> dict:
+    """The defaults overlaid with what workspace.json holds. Unknown keys and values of the wrong type are ignored."""
+    prefs = copy.deepcopy(DEFAULT_PREFS)
+    loaded = loaded or {}
+    columns, group_by, state = loaded.get("task_columns"), loaded.get("group_by"), loaded.get("workbook")
+    if isinstance(columns, list):
+        prefs["task_columns"] = [key for key in columns if isinstance(key, str)]
+    if isinstance(group_by, str):
+        prefs["group_by"] = group_by
+    if isinstance(state, dict):
+        for key, default in DEFAULT_PREFS["workbook"].items():
+            if isinstance(state.get(key), type(default)):
+                prefs["workbook"][key] = state[key]
+    return prefs
 
 
 class Workspace:
@@ -80,14 +99,8 @@ class Workspace:
         self.conn = conn
         self.repo = Repo(conn)
         loaded = _read_json_object(self.folder / PREFS_NAME)
-        self.prefs = copy.deepcopy(DEFAULT_PREFS)
-        for key, default in DEFAULT_PREFS.items():
-            value = (loaded or {}).get(key)
-            if isinstance(value, type(default)):  # a value of the wrong type is ignored
-                self.prefs[key] = {**default, **value} if isinstance(default, dict) else value
-        if (
-            loaded is None
-        ):  # missing or corrupt: write the defaults (not authoritative, so a failure is harmless)
+        self.prefs = _clean_prefs(loaded)
+        if loaded is None:  # missing or corrupt: write the defaults (a failure is harmless)
             with contextlib.suppress(UserError):
                 self.save_prefs()
 
@@ -140,14 +153,37 @@ def _check_folder_name(name: str) -> str:
     return name
 
 
-def create_workspace(parent_dir: str, name: str) -> Workspace:
-    """Create `<parent_dir>/<name>` with a new database and open it.
+def _full_path(folder: str) -> Path:
+    """The folder as a Path. Blank or relative text is refused: it would silently mean the current directory."""
+    if not folder.strip():
+        raise UserError("לא נבחרה תיקייה")
+    path = Path(folder)
+    if not path.is_absolute():
+        raise UserError("הנתיב שנבחר אינו נתיב מלא. יש לבחור תיקייה מתוך הכונן, למשל C:\\Labs")
+    return path
 
-    Refuses an invalid Windows folder name, a missing parent folder and an existing non-empty folder. A folder
-    that this call created is removed again if the creation fails.
+
+def _undo_creation(folder: Path, existed: bool) -> None:
+    """Remove what a failed create_workspace made: the whole folder, or (if it was there before) its contents."""
+    if not existed:
+        shutil.rmtree(folder, ignore_errors=True)
+        return
+    with contextlib.suppress(OSError):
+        for child in folder.iterdir():
+            if child.is_dir():
+                shutil.rmtree(child, ignore_errors=True)
+            else:
+                child.unlink(missing_ok=True)
+
+
+def check_new_workspace(parent_dir: str, name: str) -> tuple[str, Path, bool]:
+    """Validate the place of a new workspace without creating anything: (clean name, folder, folder exists).
+
+    Raises a Hebrew UserError for an invalid Windows folder name, a missing or relative parent folder, a path that
+    is too long and an existing non-empty folder. Safe to run in a worker thread (it only reads the file system).
     """
     name = _check_folder_name(name)
-    parent = Path(parent_dir)
+    parent = _full_path(parent_dir)
     folder = parent / name
     try:
         if not parent.is_dir():
@@ -159,14 +195,23 @@ def create_workspace(parent_dir: str, name: str) -> Workspace:
             raise UserError("כבר קיים בתיקייה פריט בשם זה שאינו תיקייה ריקה. נא לבחור שם אחר")
     except OSError as e:
         raise UserError("אין גישה לתיקייה שנבחרה") from e
+    return name, folder, existed
+
+
+def create_workspace(parent_dir: str, name: str, checked: tuple[str, Path, bool] | None = None) -> Workspace:
+    """Create `<parent_dir>/<name>` with a new database and open it (see check_new_workspace for the refusals).
+
+    `checked` is the result of check_new_workspace when the caller already ran it (in a worker thread).
+    If the creation fails, everything this call made is removed again (an existing empty folder stays, empty).
+    """
+    name, folder, existed = checked or check_new_workspace(parent_dir, name)
     try:
         folder.mkdir(exist_ok=True)
         db.create_database(folder / DB_NAME, name)
         (folder / BACKUP_DIR).mkdir(exist_ok=True)
         conn = db.connect(folder / DB_NAME)
     except (OSError, sqlite3.Error) as e:
-        if not existed:
-            shutil.rmtree(folder, ignore_errors=True)
+        _undo_creation(folder, existed)
         raise UserError("לא ניתן ליצור את סביבת העבודה במיקום שנבחר. ייתכן שאין הרשאה או מקום פנוי") from e
     return Workspace(folder, conn)
 
@@ -177,7 +222,7 @@ def check_workspace(folder: str) -> None:
     Checks: the folder is reachable, workspace.db exists, it is a SQLite file of ours (application id), not made
     by a newer version (user_version), and passes SQLite's quick_check. Safe to run in a worker thread.
     """
-    folder_path = Path(folder)
+    folder_path = _full_path(folder)
     db_path = folder_path / DB_NAME
     try:
         if not folder_path.is_dir():
@@ -196,8 +241,15 @@ def check_workspace(folder: str) -> None:
         raise UserError("קובץ מסד הנתונים שייך לתוכנה אחרת ולא ל־ResearchManager")
     if user_version > db.USER_VERSION:
         raise UserError("סביבת העבודה נוצרה בגרסה חדשה יותר של התוכנה. יש להשתמש בגרסה עדכנית")
-    if not db.is_intact(db_path):
-        raise UserError("מסד הנתונים פגום. ניתן לשחזר אותו מאחד הגיבויים שבתיקיית backups")
+    try:
+        intact = db.is_intact(db_path)
+    except sqlite3.Error as e:  # not evidence of damage: never tell the user to restore a backup for this
+        raise UserError(_CANNOT_OPEN) from e
+    if not intact:
+        raise UserError(
+            "מסד הנתונים פגום. ניתן לשחזר גיבוי: להעתיק קובץ מתיקיית backups לתיקייה חדשה "
+            "ולשנות את שמו ל־workspace.db"
+        )
 
 
 def open_workspace(folder: str) -> Workspace:
@@ -206,7 +258,7 @@ def open_workspace(folder: str) -> Workspace:
     try:
         conn = db.connect(Path(folder) / DB_NAME)
     except sqlite3.Error as e:
-        raise UserError("לא ניתן לפתוח את מסד הנתונים. ייתכן שהוא נעול על ידי תוכנה אחרת") from e
+        raise UserError(_CANNOT_OPEN) from e
     return Workspace(folder, conn)
 
 
@@ -226,6 +278,8 @@ def list_backups(ws: Workspace) -> list[Path]:
 
 def backup_now(ws: Workspace) -> Path:
     """Copy the database into backups/workspace-YYYYMMDD-HHMMSS.db (SQLite backup API) and keep the newest 10."""
+    if ws.conn.in_transaction:  # the backup API would wait for ever for an open write transaction
+        raise UserError("לא ניתן ליצור גיבוי בזמן שמתבצעת שמירה של נתונים. נא לנסות שוב בעוד רגע")
     target = ws.backup_dir / f"workspace-{datetime.now():%Y%m%d-%H%M%S}.db"
     partial = target.with_name(target.name + ".partial")
     try:
@@ -239,7 +293,8 @@ def backup_now(ws: Workspace) -> Path:
     except (OSError, sqlite3.Error) as e:
         partial.unlink(missing_ok=True)
         raise UserError("לא ניתן ליצור גיבוי של מסד הנתונים. ייתכן שאין מקום פנוי בדיסק") from e
-    for old in list_backups(ws)[KEEP_BACKUPS:]:
+    older = [p for p in list_backups(ws) if p.name != target.name]  # the new backup is never deleted
+    for old in older[KEEP_BACKUPS - 1 :]:
         with contextlib.suppress(OSError):
             old.unlink()
     return target

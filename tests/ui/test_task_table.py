@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QColor, QContextMenuEvent, QHelpEvent
-from PySide6.QtWidgets import QApplication, QToolTip
+from PySide6.QtWidgets import QApplication, QStyleOptionViewItem, QToolTip
 
 from researchmanager.logic import TaskRow
 from researchmanager.ui import task_table
@@ -77,6 +77,18 @@ def table(qtbot):
     widget = TaskTable()
     qtbot.addWidget(widget)
     widget.resize(1300, 500)
+    widget.show()
+    qtbot.waitExposed(widget)
+    return widget
+
+
+@pytest.fixture
+def wide_table(qtbot):
+    """All fifteen columns, in a window wide enough to click each header (the default columns are fewer)."""
+    widget = TaskTable()
+    qtbot.addWidget(widget)
+    widget.set_visible_columns([c[0] for c in COLUMNS])
+    widget.resize(1700, 500)
     widget.show()
     qtbot.waitExposed(widget)
     return widget
@@ -231,6 +243,46 @@ def test_progress_without_steps_is_binary_and_says_so_in_the_tooltip(table):
     assert cell(table, 0, "progress", Qt.ItemDataRole.ToolTipRole) == "אין שלבים במשימה"
 
 
+def test_an_archived_task_is_greyed_out_and_marked_in_words(table):
+    live = make_row(1, days=-3, steps_total=2, steps_done=1)
+    archived = make_row(2, days=-3, steps_total=2, steps_done=1, archived=True, responsible_name="דנה")
+    table.set_rows([live, archived])
+    assert cell(table, 0, "title") == "משימה 1" and cell(table, 1, "title") == "משימה 2" + task_table.ARCHIVED
+    assert task_table.ARCHIVED == " (בארכיון)"
+    muted = QColor(COLORS["muted"]).name()
+    for key in ("id", "title", "responsible", "due", "deadline", "progress"):
+        assert cell(table, 1, key, Qt.ItemDataRole.ForegroundRole).color().name() == muted, key
+    assert cell(table, 0, "title", Qt.ItemDataRole.ForegroundRole) is None  # a live task keeps the normal colour
+    # the words of the deadline stay, the colour does not shout: red text and a red dot become grey
+    assert cell(table, 1, "deadline") == archived.deadline_label == "באיחור של 3 ימים"
+    assert cell(table, 0, "deadline", Qt.ItemDataRole.ForegroundRole).color().name().upper() == (
+        DEADLINE_COLORS["overdue"][1].upper()
+    )
+    image = table.viewport().grab().toImage()
+    column = [c[0] for c in COLUMNS].index("deadline")
+    colours = {}
+    for row in (0, 1):
+        rect = table.visualRect(table.model().index(row, column))
+        colours[row] = {
+            QColor(image.pixel(x, rect.center().y())).name()
+            for x in range(rect.left(), rect.right())
+        }
+    assert QColor(DEADLINE_COLORS["overdue"][0]).name() in colours[0]
+    assert QColor(DEADLINE_COLORS["overdue"][0]).name() not in colours[1]
+    assert QColor(DEADLINE_COLORS["closed"][0]).name() in colours[1]
+
+
+def test_an_archived_task_still_sorts_selects_and_keeps_its_grey_when_selected(qtbot, table):
+    table.set_rows([make_row(1, title="ב"), make_row(2, title="א", archived=True), make_row(3, title="ג")])
+    click_header(qtbot, table, "title")
+    assert ids(table) == [2, 1, 3]  # the marker is not part of the sort text
+    table.select_id(2)
+    assert table.selected_ids() == [2]
+    option = QStyleOptionViewItem()
+    table.itemDelegate().initStyleOption(option, table.model().index(0, 1))
+    assert option.palette.highlightedText().color().name() == QColor(COLORS["muted"]).name()
+
+
 def test_no_latin_letters_in_any_text_of_the_table(table):
     table.set_rows(
         [make_row(i, days=i - 3, steps_total=3, steps_done=1, type_name="ניהול ניסויים") for i in range(1, 9)]
@@ -297,7 +349,8 @@ def test_hebrew_text_sorts_with_the_hebrew_collation_and_numbers_inside_text(qtb
     assert shown.index("ךךך") < shown.index("שלום")
 
 
-def test_empty_text_is_last_in_both_directions(qtbot, table):
+def test_empty_text_is_last_in_both_directions(qtbot, wide_table):
+    table = wide_table
     table.set_rows([make_row(1, responsible_name="יוסי"), make_row(2), make_row(3, responsible_name="דנה")])
     click_header(qtbot, table, "responsible")
     assert ids(table) == [3, 1, 2]
@@ -306,8 +359,9 @@ def test_empty_text_is_last_in_both_directions(qtbot, table):
 
 
 def test_priority_and_status_follow_the_configured_order_and_the_deadline_column_follows_days_left(
-    qtbot, table
+    qtbot, wide_table
 ):
+    table = wide_table
     rows = [
         make_row(
             1, days=5, priority_id=2, priority_name="נמוכה", priority_rank=9, status_name="א", status_rank=3
@@ -574,7 +628,8 @@ def test_tooltip_never_reads_task_text_as_html(qtbot, table):
     assert tip_text(tip).strip() == title.strip()
 
 
-def test_five_thousand_rows_without_lag(qtbot, table):
+def test_five_thousand_rows_without_lag(qtbot, wide_table):
+    table = wide_table
     rows = [
         make_row(
             i,

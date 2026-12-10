@@ -211,10 +211,6 @@ def test_a_huge_title_and_a_huge_department_name_do_not_slow_or_widen_the_page(e
 # ------------------------------------------------------------------------------------------------ rates
 
 
-@pytest.mark.xfail(
-    reason="spec gap: rounding to the nearest percent shows 100% from 99.5% (same convention as logic.progress)",
-    strict=True,
-)
 def test_the_completion_rate_never_reads_100_while_a_task_is_still_open(empty_page, ctx, monkeypatch, qtbot):
     """999 of 1000 tasks done is 99.9 %: '100%' (and a full bar) would say that nothing is left."""
     rows = [

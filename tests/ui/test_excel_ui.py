@@ -13,11 +13,13 @@ from datetime import date, datetime
 
 import pytest
 from openpyxl import Workbook, load_workbook
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QDialog, QWidget
 
 from researchmanager import excel, workspace
 from researchmanager.repo import UserError
 from researchmanager.ui import excel_ui
+from researchmanager.ui import widgets
 from researchmanager.ui.widgets import ltr
 from researchmanager.workspace import create_workspace
 
@@ -103,18 +105,18 @@ def table_rows(wizard) -> list[list[str]]:
 # ------------------------------------------------------------------------------------------------ _in_worker
 
 
-def test_in_worker_runs_off_the_gui_thread_and_returns_the_result(qapp):
+def test_run_and_wait_runs_off_the_gui_thread_and_returns_the_result(qapp):
     seen = []
 
     def work(a, b):
         seen.append(threading.current_thread())
         return a + b
 
-    assert excel_ui._in_worker(None, work, 2, 3) == 5
+    assert widgets.run_and_wait(None, work, 2, 3) == 5
     assert seen[0] is not MAIN_THREAD
 
 
-def test_in_worker_reraises_and_always_restores_window_and_cursor(qapp):
+def test_run_and_wait_reraises_and_always_restores_window_and_cursor(qapp):
     window = QWidget()
     window.show()
 
@@ -123,12 +125,12 @@ def test_in_worker_reraises_and_always_restores_window_and_cursor(qapp):
         raise ValueError("בעיה")
 
     with pytest.raises(ValueError, match="בעיה"):
-        excel_ui._in_worker(window, fail)
+        widgets.run_and_wait(window, fail)
     assert window.isEnabled() and QApplication.overrideCursor() is None
-    assert excel_ui._in_worker(window, lambda: "ok") == "ok"
+    assert widgets.run_and_wait(window, lambda: "ok") == "ok"
     assert window.isEnabled() and QApplication.overrideCursor() is None
     window.setEnabled(False)  # a window that was disabled before stays disabled
-    excel_ui._in_worker(window, lambda: None)
+    widgets.run_and_wait(window, lambda: None)
     assert not window.isEnabled()
     window.close()
 
@@ -560,6 +562,34 @@ def test_every_page_of_the_wizard_is_hebrew(sample_ctx, sample_file, latin_lefto
     assert wizard.windowTitle() == "ייבוא משימות מ־Excel"
 
 
+@pytest.mark.parametrize("project", [False, True])
+def test_the_wizard_has_the_window_buttons_and_can_be_resized(ctx, sample_file, qtbot, project):
+    """DESIGN section 7 (user requirement): minimize, maximize and close buttons; freely resizable."""
+    wizard = excel_ui.ImportWizard(ctx.repo, None, project, sample_file)
+    qtbot.addWidget(wizard)
+    flags = wizard.windowFlags()
+    for hint in (
+        Qt.WindowType.WindowMinMaxButtonsHint,
+        Qt.WindowType.WindowCloseButtonHint,
+        Qt.WindowType.WindowTitleHint,
+        Qt.WindowType.WindowSystemMenuHint,
+    ):
+        assert flags & hint, hint
+    assert not flags & Qt.WindowType.FramelessWindowHint
+    assert wizard.maximumWidth() > 16000 and wizard.maximumHeight() > 16000  # no fixed or maximum size
+    wizard.show()
+    for page in range(3):
+        wizard._go(page)
+        assert wizard.minimumSizeHint().width() <= 1100 and wizard.minimumSizeHint().height() <= 680
+    for width, height in ((1366, 768), (1100, 700), (1920, 1080)):
+        wizard.resize(width, height)
+        assert (wizard.width(), wizard.height()) == (width, height)
+    wizard.resize(1, 1)  # the layout keeps the content readable: the window stops at its minimum size
+    assert wizard.width() >= wizard.minimumSizeHint().width() - 1 and wizard.height() >= 400
+    wizard.showMaximized()
+    assert wizard.isMaximized()
+
+
 # ------------------------------------------------------------------------------------------------ the project wizard
 
 
@@ -819,3 +849,17 @@ def test_path_warnings_must_be_confirmed_before_an_existing_workspace_is_used(
     opened = excel_ui.import_project_from_launcher(None)  # confirmed
     assert opened is not None
     opened.close()
+
+
+def test_enter_goes_to_the_next_step_and_never_reopens_the_file_picker(ctx, sample_file, qtbot):
+    """Found by the QA pass: the default button of step 1 was 'choose another file'."""
+    from PySide6.QtTest import QTest
+
+    wizard = open_wizard(ctx, sample_file)
+    qtbot.addWidget(wizard)
+    wizard.show()
+    assert wizard.next_button.isDefault() and not wizard.import_button.isDefault()
+    QTest.keyClick(wizard.sheet_combo, Qt.Key.Key_Return)
+    assert wizard.pages.currentIndex() == 1
+    wizard.next_button.click()
+    assert wizard.import_button.isDefault() and wizard.pages.currentIndex() == 2

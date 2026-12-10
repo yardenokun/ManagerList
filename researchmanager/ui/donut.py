@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QToolTip, QVBoxL
 
 from researchmanager.logic import Slice
 from researchmanager.ui.app import COLORS
-from researchmanager.ui.widgets import ltr
+from researchmanager.ui.widgets import ltr, one_line
 
 PALETTE = [
     "#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9",
@@ -24,6 +24,7 @@ PALETTE = [
 ]  # fmt: skip
 GREY = "#98A2B3"
 EMPTY_TEXT = "אין משימות התואמות את המסננים"
+FIRST_USE_TEXT = "אין משימות עדיין"
 _GROW = 3  # the hovered slice gets this much thicker on each side
 _MARGIN = _GROW + 2
 _GAP_DEGREES = 1.2  # white space between neighbouring slices
@@ -101,11 +102,12 @@ class Dot(QWidget):
 
 
 class ElidedLabel(QLabel):
-    """One-line text that is cut with '…' instead of making its layout wider; the tooltip then shows it all.
-    text() returns the full text."""
+    """One line of plain text (never read as markup) that is cut with '…' instead of making its layout wider;
+    the tooltip then shows it all. text() returns the full text as it was given."""
 
     def __init__(self, text: str = "", parent: QWidget | None = None):
         super().__init__(parent)
+        self.setTextFormat(Qt.TextFormat.PlainText)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter
@@ -130,9 +132,10 @@ class ElidedLabel(QLabel):
             self._elide()
 
     def _elide(self) -> None:
-        shown = self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideRight, self.width())
+        line = one_line(self._full)
+        shown = self.fontMetrics().elidedText(line, Qt.TextElideMode.ElideRight, self.width())
         super().setText(shown)
-        self.setToolTip(self._full if shown != self._full else "")
+        self.setToolTip(line if shown != line else "")
 
 
 # ------------------------------------------------------------------------------------------------ the ring
@@ -153,6 +156,7 @@ class _Ring(QWidget):
         self.colors: list[str] = []
         self.total = 0
         self.hover: int | None = None
+        self.empty_text = EMPTY_TEXT  # the dashboard says something else while the workspace has no tasks
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
         return QSize(210, 210)
@@ -160,7 +164,7 @@ class _Ring(QWidget):
     def set_slices(self, slices: list[Slice], total: int) -> None:
         self.slices, self.total, self.hover = slices, total, None
         self.colors = slice_colors(slices)
-        self.setAccessibleDescription("; ".join(tooltip_text(s) for s in slices) or EMPTY_TEXT)
+        self.setAccessibleDescription("; ".join(tooltip_text(s) for s in slices) or self.empty_text)
         self.update()
 
     def set_hover(self, index: int | None) -> None:
@@ -221,7 +225,7 @@ class _Ring(QWidget):
             self._arc(painter, circle, 0, 360, COLORS["border"], thickness)
             painter.setPen(QColor(COLORS["muted"]))
             # a no-break space keeps "את" with the word after it when the message wraps
-            message = EMPTY_TEXT.replace("את ", "את\u00a0")
+            message = self.empty_text.replace("את ", "את\u00a0")
             painter.drawText(hole, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, message)
             return
         start = 0.0

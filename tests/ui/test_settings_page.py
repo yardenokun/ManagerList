@@ -395,6 +395,21 @@ def test_people_units_are_optional_and_persisted(page, ctx, qtbot):
     assert [p for p in repo.list_people() if p["name"] == "יוסי לוי"][0]["department_id"] is None
 
 
+def test_unit_columns_are_as_wide_as_the_names_in_them(page, ctx, qtbot):
+    repo = ctx.repo
+    long_name = "מחלקת אלקטרו־אופטיקה ומערכות לייזר"
+    unit = repo.add_item("department", long_name)
+    repo.add_person("אורי", department_id=unit)
+    repo.add_person("דנה")
+    editor = open_section(page, "אנשים")
+    editor.reload()
+    qtbot.wait(20)  # the cell widgets get their size when the table lays out
+    for row in range(editor.table.rowCount()):  # every combo of the column has the room of the widest name
+        combo = editor.table.cellWidget(row, 2)
+        assert combo.width() == editor.table.columnWidth(2) - 16  # the 8 px cell padding on both sides
+    assert editor.table.columnWidth(2) >= editor.table.fontMetrics().horizontalAdvance(long_name) + 44
+
+
 def test_people_can_be_renamed_and_archived(page, ctx, qtbot, dialogs):
     repo = ctx.repo
     editor = page.editors["person"]
@@ -578,6 +593,22 @@ def test_steps_follow_the_active_task_types(page, ctx, qtbot):
             repo.set_archived(table, item["id"], True)
     settle(qtbot)
     assert not steps.add_button.isEnabled() and steps.table.rowCount() == 0
+    assert "אין סוגי משימות פעילים" in steps.hint.text()
+
+
+def test_empty_lists_say_what_to_do_next(page, qtbot):
+    steps = open_section(page, "שלבי ברירת מחדל")
+    assert "אין עדיין שלבי ברירת מחדל" in steps.hint.text()
+    assert "אינו משנה משימות שכבר נוצרו" in steps.hint.text()
+    choose_type(steps, db.EXPERIMENT_TYPE)
+    assert "אין עדיין" not in steps.hint.text()
+
+    open_section(page, "נושאים ותתי־נושאים")
+    subtopics = page.editors["subtopic"]
+    assert not subtopics.isEnabled() and "יש לבחור נושא" in subtopics.hint.text()  # not "add the first one"
+    add(page.editors["subject"], qtbot, "ביולוגיה")
+    assert "אפשר להוסיף" in subtopics.hint.text()  # a subject is chosen: now the list is simply empty
+    assert "אין עדיין פריטים" in open_section(page, "אנשים").hint.text()
 
 
 # ------------------------------------------------------------------------------------------------ subjects
@@ -659,7 +690,11 @@ def test_status_kind_is_chosen_and_changed(page, ctx, qtbot):
 def test_the_last_done_and_not_started_status_cannot_be_archived_or_changed(page, ctx, qtbot, name, kind):
     repo = ctx.repo
     editor = page.editors["status"]
-    message = f"חייב להישאר לפחות סטטוס פעיל אחד מסוג {logic.KIND_LABELS[kind]}"
+    status_id = next(s["id"] for s in repo.list_items("status") if s["name"] == name)
+    with pytest.raises(UserError) as refused:
+        repo.set_archived("status", status_id, True)
+    message = str(refused.value)  # the page shows the message of the repository as it is
+    assert logic.KIND_LABELS[kind] in message
     pick(editor, name)
     editor.archive_button.click()
     settle(qtbot)
@@ -997,7 +1032,7 @@ def test_display_preferences_are_written_to_workspace_json(page, ctx, qtbot):
     ws = ctx.workspace
     display = open_section(page, "תצוגה")
     changes = []
-    ctx.data_changed.connect(lambda: changes.append(1))
+    ctx.prefs_changed.connect(lambda: changes.append(1))
     display.checks["branch"].setChecked(True)
     display.checks["progress"].setChecked(False)
     display.group_combo.setCurrentIndex(display.group_combo.findData("status"))
@@ -1029,3 +1064,25 @@ def test_at_least_one_column_stays_visible(page, ctx, qtbot):
     assert shown_error(display) == "יש להשאיר לפחות עמודה אחת מוצגת"
     assert ctx.workspace.prefs["task_columns"] == ["id"]
     assert display.checks["id"].isChecked()
+
+
+def test_display_settings_and_the_pages_stay_in_step(ctx):
+    """Found by the QA pass: Settings > Display changed nothing live and the two column choosers overwrote each
+    other. Now one preference store tells every page (AppContext.set_pref)."""
+    from researchmanager.ui.dashboard import DashboardPage
+    from researchmanager.ui.tasks_page import TasksPage
+
+    page, tasks, dashboard = SettingsPage(ctx), TasksPage(ctx), DashboardPage(ctx)
+    display = open_section(page, "תצוגה")
+
+    display.checks["type"].setChecked(True)  # settings -> tasks table
+    assert "type" in tasks.table.visible_columns()
+    display.group_combo.setCurrentIndex(display.group_combo.findData("project"))  # settings -> chart
+    assert dashboard.group_combo.currentData() == "project"
+
+    tasks._column_actions["branch"].setChecked(True)  # tasks-page menu -> settings, nothing is lost
+    assert display.checks["branch"].isChecked() and display.checks["type"].isChecked()
+    assert {"type", "branch"} <= set(ctx.workspace.prefs["task_columns"])
+
+    dashboard.group_combo.setCurrentIndex(dashboard.group_combo.findData("status"))  # chart -> settings
+    assert display.group_combo.currentData() == "status" and ctx.workspace.prefs["group_by"] == "status"

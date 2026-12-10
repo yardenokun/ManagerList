@@ -176,6 +176,7 @@ QPushButton:focus { border: 1px solid $accent; }
 QPushButton:disabled { background: $bg; color: $disabled; border-color: $border; }
 QPushButton#primary { background: $accent; color: $accent_text; border-color: $accent; font-weight: 600; }
 QPushButton#primary:hover { background: $accent_hover; border-color: $accent_hover; }
+QPushButton#primary:focus { border: 2px solid $text; }
 QPushButton#primary:disabled { background: $surface_alt; color: $disabled; border-color: $border; }
 QPushButton#danger { color: $danger; border-color: $danger_border; }
 QPushButton#danger:hover { background: $danger_soft; }
@@ -215,6 +216,7 @@ QSpinBox::down-button, QDoubleSpinBox::down-button {
 QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { image: url("$chevron_up"); width: 10px; height: 10px; }
 QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { image: url("$chevron_down"); width: 10px; height: 10px; }
 QCheckBox, QRadioButton { spacing: 8px; }
+QCheckBox:focus, QRadioButton:focus { background: $accent_soft; border-radius: 4px; }
 QCheckBox:disabled, QRadioButton:disabled { color: $disabled; }
 
 QTableView, QTableWidget, QListView, QListWidget, QTreeView {

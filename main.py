@@ -1,23 +1,29 @@
 """ResearchManager: shows the workspace launcher, then the main window of the workspace that was opened."""
 
-import importlib.util
+import contextlib
 import sys
 import traceback
 
 from PySide6.QtWidgets import QApplication
 
+from researchmanager.ui import widgets
 from researchmanager.ui.app import configure_application
+from researchmanager.ui.context import AppContext
 from researchmanager.ui.launcher import LauncherWindow
 
 _open_windows = []  # a top-level widget is deleted as soon as Python forgets it
+_reporting = False  # an error box is open
 
 
 def open_main_window(launcher, workspace) -> None:
-    """Replaces the launcher by the main window of `workspace`; the launcher returns when the workspace is closed."""
-    from researchmanager.ui.context import AppContext
-    from researchmanager.ui.main_window import MainWindow
-
-    window = MainWindow(AppContext(workspace))
+    """Swaps the launcher for the maximized main window; a window that cannot be built closes the workspace."""
+    from researchmanager.ui.main_window import MainWindow  # loaded when the first workspace is opened
+    try:
+        window = MainWindow(AppContext(workspace))
+    except Exception:
+        with contextlib.suppress(Exception):  # a failing backup must not hide the original error
+            workspace.close()
+        raise
     _open_windows.append(window)
 
     def back_to_launcher() -> None:
@@ -26,24 +32,30 @@ def open_main_window(launcher, workspace) -> None:
 
     window.workspace_closed.connect(back_to_launcher)
     launcher.hide()
-    window.show()
+    window.showMaximized()
 
 
 def show_unexpected_error(kind, value, tb) -> None:
-    """A mistake in the program must not pass silently (the packaged application has no console)."""
-    from researchmanager.ui import widgets
-
-    text = "אירעה שגיאה בלתי צפויה. מומלץ לסגור את סביבת העבודה ולהפעיל את התוכנה מחדש."
-    widgets.error(None, text, details="".join(traceback.format_exception(kind, value, tb)))
+    """Shows a mistake in the program (the packaged app has no console), one box at a time: the box's own
+    event loop would otherwise stack a new box on top of it for every repeated error."""
+    global _reporting
+    if _reporting:
+        return
+    _reporting = True
+    try:
+        text = "אירעה שגיאה בלתי צפויה. מומלץ לסגור את סביבת העבודה ולהפעיל את התוכנה מחדש."
+        widgets.error(None, text, details="".join(traceback.format_exception(kind, value, tb)))
+    finally:
+        _reporting = False
 
 
 def main() -> int:
     args = sys.argv[1:]
-    if "--self-test" in args and importlib.util.find_spec("researchmanager.selftest"):
-        from researchmanager import selftest
+    if "--self-test" in args:  # headless check of the built EXE, before any window exists
+        from researchmanager.selftest import run
 
-        return selftest.run(args[args.index("--self-test-out") + 1] if "--self-test-out" in args else None)
-
+        out = args.index("--self-test-out") + 1 if "--self-test-out" in args else len(args)
+        return run(args[out] if out < len(args) else None)
     app = QApplication(sys.argv)
     configure_application(app)
     sys.excepthook = show_unexpected_error

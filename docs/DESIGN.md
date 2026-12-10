@@ -18,8 +18,9 @@ Requirements: `docs/PHASE1_SPEC.md` (the user's words; they win over this file).
 
 ## 1. Module map and owners
 ```
-main.py                       entry point; `--self-test` runs a headless smoke test (used on the built EXE)
+main.py                       entry point; `--self-test` runs researchmanager/selftest.py (used on the built EXE)
 researchmanager/
+  selftest.py                 checks of the packaged exe: SQLite, Qt plugins, icons, Excel, backup, main window
   logic.py                    DONE. Pure rules + TaskRow/Filters dataclasses (read it first)
   db.py                       schema, create/connect/header check, default data      (backend)
   repo.py                     class Repo: all SQL                                    (backend)
@@ -36,6 +37,7 @@ researchmanager/
   ui/tasks_page.py            TasksPage                                              (tasks)
   ui/task_dialog.py           TaskDialog (add / edit)                                (tasks)
   ui/settings_page.py         SettingsPage (12 sections)                             (settings)
+  ui/settings_lists.py        the list editors the settings sections are made of     (settings)
   ui/excel_ui.py              import wizard, export/refresh dialogs                  (excel)
   ui/main_window.py           MainWindow: right sidebar, header, page stack          (integration, last)
 tools/make_demo_workspace.py  dev tool: builds a clearly-marked FICTIONAL demo workspace (not shipped, not in the UI)

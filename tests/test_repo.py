@@ -248,6 +248,62 @@ def test_status_kind_can_be_changed(repo):
     assert repo.all_tasks(TODAY)[0].status_kind == "blocked"
 
 
+REQUIRED = {"done": 'חייב להישאר לפחות סטטוס פעיל אחד מסוג "הושלם"',
+            "not_started": 'חייב להישאר לפחות סטטוס פעיל אחד מסוג "טרם החל"'}  # fmt: skip
+
+
+@pytest.mark.parametrize("kind", ["done", "not_started"])
+def test_the_last_active_done_and_not_started_status_cannot_be_archived_or_retyped(repo, kind):
+    only = status_id(repo, kind)
+    repo.dirty = False
+    assert errors(repo.set_archived, "status", only, True) == REQUIRED[kind]
+    assert errors(repo.update_item, "status", only, kind="in_progress") == REQUIRED[kind]
+    assert errors(repo.update_item, "status", only, name="שם חדש", kind="waiting") == REQUIRED[kind]
+    status = next(s for s in repo.list_items("status") if s["id"] == only)
+    assert status["kind"] == kind and not status["archived"] and status["name"] != "שם חדש"
+    assert repo.dirty is False
+
+
+@pytest.mark.parametrize("kind", ["done", "not_started"])
+def test_a_second_active_status_of_the_kind_frees_the_first_but_never_both(repo, kind):
+    first = status_id(repo, kind)
+    second = repo.add_item("status", "סטטוס נוסף", kind=kind)
+    repo.set_archived("status", first, True)
+    assert errors(repo.set_archived, "status", second, True) == REQUIRED[kind]
+    assert errors(repo.update_item, "status", second, kind="blocked") == REQUIRED[kind]
+    repo.set_archived("status", first, False)  # restoring is always allowed
+    repo.update_item("status", first, kind="blocked")  # two active ones again: either may change
+    assert errors(repo.set_archived, "status", second, True) == REQUIRED[kind]
+
+
+def test_status_rule_leaves_renaming_other_kinds_and_archived_statuses_alone(repo):
+    done = status_id(repo, "done")
+    repo.update_item("status", done, name="הסתיים", kind="done")  # same kind: only a rename
+    assert next(s for s in repo.list_items("status") if s["id"] == done)["name"] == "הסתיים"
+    for kind in ("in_progress", "waiting", "blocked", "cancelled"):
+        repo.set_archived("status", status_id(repo, kind), True)  # not required kinds
+    old = repo.add_item("status", "ישן", kind="done")
+    repo.set_archived("status", old, True)
+    repo.update_item("status", old, kind="cancelled")  # an archived status is not "active": free to change
+    assert next(s for s in repo.list_items("status", True) if s["id"] == old)["kind"] == "cancelled"
+    assert errors(repo.update_item, "status", 999, kind="done") == "הפריט לא נמצא"
+    assert errors(repo.set_archived, "status", 999, True) == "הפריט לא נמצא"
+
+
+def test_the_status_rule_does_not_apply_to_other_lists(repo):
+    for p in repo.list_items("priority"):
+        repo.set_archived("priority", p["id"], True)
+    assert repo.list_items("priority") == []
+
+
+def test_items_move_one_step_at_a_time(repo):
+    ids = [repo.add_item("branch", name) for name in "abc"]
+    for delta in (0, 2, -2, 5):
+        with pytest.raises(ValueError):
+            repo.move_item("branch", ids[0], delta)
+    assert [b["id"] for b in repo.list_items("branch")] == ids
+
+
 def test_only_the_lookup_tables_are_addressable(repo):
     for bad in ("person", "task", "setting", "subtopic", "branch; DROP TABLE task", "sqlite_master", ""):
         with pytest.raises(ValueError):
@@ -773,10 +829,11 @@ def test_a_kind_change_in_settings_changes_what_a_save_does(repo):
 def test_missing_status_defaults_to_the_first_active_status(repo):
     first = repo.list_items("status")[0]["id"]
     assert repo.get_task(new_task(repo, "x"))["status_id"] == first
+    repo.add_item("status", "טרם החל (חדש)", kind="not_started")  # now the first one may be archived
     repo.set_archived("status", first, True)
     assert repo.get_task(new_task(repo, "y"))["status_id"] == status_id(repo, "in_progress")
-    for s in repo.list_items("status"):
-        repo.set_archived("status", s["id"], True)
+    with repo.conn:  # a database edited outside the application
+        repo.conn.execute("UPDATE status SET archived = 1")
     errors(repo.save_task, {"title": "z"}, [], [])
 
 
@@ -1008,7 +1065,8 @@ def test_set_task_done_uses_the_first_active_done_status(repo):
 
 def test_set_task_done_without_an_active_done_status_is_a_user_error(repo):
     tid = new_task(repo, "x")
-    repo.set_archived("status", status_id(repo, "done"), True)
+    with repo.conn:  # a database edited outside the application
+        repo.conn.execute("UPDATE status SET archived = 1 WHERE kind = 'done'")
     errors(repo.set_task_done, tid)
     assert repo.get_task(tid)["status_id"] == status_id(repo, "not_started")
     assert errors(repo.set_task_done, 999) == "המשימה לא נמצאה"
@@ -1504,3 +1562,26 @@ def test_the_application_never_imports_the_demo_tool():
     for source in sources:
         if source.exists():
             assert "make_demo_workspace" not in source.read_text(encoding="utf-8"), source
+
+
+def test_changing_the_kind_of_a_status_keeps_the_completion_dates_consistent(repo):
+    """A task has a completion date exactly while its status is of kind 'done' (found by the QA pass)."""
+    extra = repo.add_item("status", "אושר", kind="done")
+    task = new_task(repo, "הושלמה", status_id=extra, completed_date="2026-05-01")
+    repo.update_item("status", extra, kind="in_progress")
+    assert repo.get_task(task)["completed_date"] is None
+    repo.update_item("status", extra, kind="done")
+    assert repo.get_task(task)["completed_date"] == date.today().isoformat()
+    repo.update_item("status", extra, name="אושר סופית")  # a rename changes no dates
+    assert repo.get_task(task)["completed_date"] == date.today().isoformat()
+
+
+def test_people_usage_counts_use_an_index(repo):
+    plan = " ".join(
+        row[3]
+        for row in repo.conn.execute(
+            "EXPLAIN QUERY PLAN SELECT COUNT(*) FROM task WHERE responsible_id = 1 OR issuer_id = 1 "
+            "OR id IN (SELECT task_id FROM task_person WHERE person_id = 1)"
+        )
+    )
+    assert "SCAN task" not in plan, plan

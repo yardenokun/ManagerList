@@ -107,6 +107,9 @@ SCHEMA = (
 
     CREATE INDEX task_status ON task(status_id);
     CREATE INDEX task_current_due ON task(current_due);
+    CREATE INDEX task_responsible ON task(responsible_id);
+    CREATE INDEX task_issuer ON task(issuer_id);
+    CREATE INDEX task_person_person ON task_person(person_id);
     CREATE INDEX task_step_task ON task_step(task_id);
     """
 )
@@ -129,8 +132,15 @@ EXPERIMENT_STEPS = (
 
 
 def _uri(path: Path | str, mode: str) -> str:
-    """SQLite URI for a path. as_uri() percent-encodes spaces, Hebrew and # % & ; = + correctly."""
-    return Path(path).absolute().as_uri() + "?mode=" + mode
+    """SQLite URI for a path. as_uri() percent-encodes spaces, Hebrew and # % & ; = + correctly.
+
+    A network path (\\\\server\\share\\x) comes out as file://server/share/x, and SQLite refuses a host there
+    ("invalid uri authority"); with four slashes the authority is empty and the path is //server/share/x.
+    """
+    uri = Path(path).absolute().as_uri()
+    if not uri.startswith("file:///"):
+        uri = "file:////" + uri[len("file://") :]
+    return f"{uri}?mode={mode}"
 
 
 def _open(path: Path | str, mode: str) -> sqlite3.Connection:
@@ -221,14 +231,20 @@ def read_header(path: Path | str) -> tuple[int, int] | None:
 
 
 def is_intact(path: Path | str) -> bool:
-    """True when SQLite's quick_check passes. Uses its own short-lived connection (safe in a worker thread)."""
+    """True when SQLite's quick_check passes, False when SQLite finds the file damaged.
+
+    Uses its own short-lived connection (safe in a worker thread). Anything that is not evidence of damage (the
+    file is locked by another program, no permission, the drive went away) raises sqlite3.Error instead, so a
+    healthy database is never reported as corrupt.
+    """
+    conn = None
     try:
         conn = _open(path, "rw")
-    except sqlite3.Error:
-        return False
-    try:
         return conn.execute("PRAGMA quick_check").fetchone()[0] == "ok"
-    except sqlite3.Error:
-        return False
+    except sqlite3.DatabaseError as e:
+        if e.sqlite_errorname.startswith(("SQLITE_CORRUPT", "SQLITE_NOTADB")):
+            return False
+        raise
     finally:
-        conn.close()
+        if conn is not None:
+            conn.close()

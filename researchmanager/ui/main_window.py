@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QPushButton,
+    QSizePolicy,
     QStackedWidget,
     QToolButton,
     QVBoxLayout,
@@ -35,6 +36,10 @@ QPushButton#nav {{ text-align: right; padding: 9px 14px; border: none; border-ra
 QPushButton#nav:hover {{ background: {COLORS["surface_alt"]}; }}
 QPushButton#nav:checked {{ background: {COLORS["accent"]}; color: {COLORS["accent_text"]}; font-weight: 600; }}
 QFrame#header {{ background: {COLORS["surface"]}; border-bottom: 1px solid {COLORS["border"]}; }}
+QToolButton#menuButton {{ border: 1px solid {COLORS["border"]}; border-radius: 6px; background: {COLORS["surface"]};
+                          padding: 6px 12px; min-height: 20px; }}
+QToolButton#menuButton:hover {{ background: {COLORS["surface_alt"]}; }}
+QToolButton#menuButton::menu-indicator {{ image: none; width: 0; }}
 """
 
 
@@ -127,12 +132,14 @@ class MainWindow(QMainWindow):
         names.setSpacing(0)
         self.name_label = QLabel()
         self.name_label.setObjectName("heading")
+        # a long workspace name is clipped instead of widening the whole window
+        self.name_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.name_label.setMinimumWidth(120)
         self.date_label = QLabel()
         self.date_label.setObjectName("muted")
         names.addWidget(self.name_label)
         names.addWidget(self.date_label)
-        row.addLayout(names)
-        row.addStretch(1)
+        row.addLayout(names, 1)
 
         self.stale_button = QPushButton("חוברת העבודה לא מעודכנת - רענון")
         self.stale_button.setObjectName("flat")
@@ -141,7 +148,8 @@ class MainWindow(QMainWindow):
         row.addWidget(self.stale_button)
 
         self.search = SearchBox(placeholder="חיפוש משימות...")
-        self.search.setFixedWidth(260)
+        self.search.setMinimumWidth(150)
+        self.search.setMaximumWidth(260)
         self.search.text_changed.connect(lambda text: self.ctx.filters.set(text=text))
         row.addWidget(self.search)
 
@@ -157,7 +165,8 @@ class MainWindow(QMainWindow):
 
     def _menu_button(self, text: str, icon_name: str, actions: list[tuple[str, object]]) -> QToolButton:
         button = QToolButton()
-        button.setText(text)
+        button.setObjectName("menuButton")
+        button.setText(f"{text} \u25be")  # the small triangle tells that a menu opens
         button.setIcon(icon(icon_name, COLORS["muted"]))
         button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -203,22 +212,25 @@ class MainWindow(QMainWindow):
         if self.search.text() != self.ctx.filters.value.text:
             self.search.setText(self.ctx.filters.value.text)
 
-    def close_workspace(self) -> None:
-        """Closes the workspace (a backup is made when data changed) and hands over to the launcher."""
+    def close_workspace(self, quit_app: bool = False) -> None:
+        """Closes the workspace (a backup is made when data changed) and hands over to the launcher.
+
+        With `quit_app` (the window's own close button) nothing is shown afterwards: the program ends."""
         if self._closed:
             return
         self._closed = True
+        self.hide()  # first: a field that loses focus must not touch the connection that is about to close
         self.ctx.repo.on_change = None
         try:
             self.ctx.workspace.close()
         except UserError as problem:
-            error(self, str(problem))
+            error(None, str(problem))
         self.ctx.deleteLater()
-        self.hide()
-        self.workspace_closed.emit()
+        if not quit_app:
+            self.workspace_closed.emit()
         self.deleteLater()
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override
-        """Closing the window closes the workspace too (so the last backup is made)."""
-        self.close_workspace()
+        """The close button ends the program; the workspace is closed first (so the last backup is made)."""
+        self.close_workspace(quit_app=True)
         event.accept()

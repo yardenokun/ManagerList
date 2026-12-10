@@ -314,14 +314,18 @@ def test_date_range_writes_the_state_and_shows_it(panel, ctx):
     assert ctx.filters.value.date_from is None and panel.date_from.date_iso() is None
 
 
-def test_an_inverted_range_is_repaired_by_moving_the_other_end(panel, ctx):
+def test_an_inverted_range_is_kept_as_typed_and_the_user_is_told(panel, ctx):
+    """Nothing is moved: a range typed key by key is inverted for a moment, so the panel only warns."""
+    panel.show()
     ctx.filters.set(date_from="2026-12-10", date_to="2026-12-20")
+    assert panel.range_warning.isHidden()
     panel.date_to.findChild(QDateEdit).setDate(QDate(2026, 12, 1))  # earlier than "from"
-    assert (ctx.filters.value.date_from, ctx.filters.value.date_to) == ("2026-12-01", "2026-12-01")
-    assert panel.date_from.date_iso() == "2026-12-01"
-    panel.date_from.findChild(QDateEdit).setDate(QDate(2026, 12, 15))  # later than "to"
-    assert (ctx.filters.value.date_from, ctx.filters.value.date_to) == ("2026-12-15", "2026-12-15")
-    assert panel.date_to.date_iso() == "2026-12-15"
+    assert (ctx.filters.value.date_from, ctx.filters.value.date_to) == ("2026-12-10", "2026-12-01")
+    assert not panel.range_warning.isHidden() and "מוקדם" in panel.range_warning.text()
+    assert ctx.filtered() == []
+    panel.date_from.findChild(QDateEdit).setDate(QDate(2026, 11, 30))  # a valid range again
+    assert (ctx.filters.value.date_from, ctx.filters.value.date_to) == ("2026-11-30", "2026-12-01")
+    assert panel.range_warning.isHidden()
 
 
 def test_a_single_day_range_and_an_open_range_are_allowed(panel, ctx):

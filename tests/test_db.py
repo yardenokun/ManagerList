@@ -188,6 +188,15 @@ def test_rename_into_place_never_replaces_a_file_that_appeared_meanwhile(tmp_pat
 # ------------------------------------------------------------------------------------------ opening
 
 
+def test_uri_of_a_network_path_has_an_empty_authority_and_keeps_the_server_in_the_path():
+    """SQLite rejects file://server/share/x ("invalid uri authority"): a network path needs four slashes."""
+    assert (
+        db._uri("\\\\server\\share\\ws\\workspace.db", "rw")
+        == "file:////server/share/ws/workspace.db?mode=rw"
+    )
+    assert db._uri("C:\\a b\\workspace.db", "rwc") == "file:///C:/a%20b/workspace.db?mode=rwc"
+
+
 def test_connect_never_creates_a_database(tmp_path):
     with pytest.raises(sqlite3.OperationalError):
         db.connect(tmp_path / "missing.db")
@@ -352,6 +361,8 @@ def test_is_intact_detects_garbage_and_damage(tmp_path):
     assert not db.is_intact(tmp_path / "workspace.db")
 
 
-def test_is_intact_does_not_create_a_missing_file(tmp_path):
-    assert not db.is_intact(tmp_path / "missing.db")
+def test_is_intact_does_not_create_a_missing_file_and_does_not_call_it_damaged(tmp_path):
+    # a missing file is not evidence of damage: it is reported as an error, not as False
+    with pytest.raises(sqlite3.OperationalError):
+        db.is_intact(tmp_path / "missing.db")
     assert list(tmp_path.iterdir()) == []

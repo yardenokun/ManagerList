@@ -10,7 +10,8 @@ from datetime import date
 from pathlib import Path
 
 import shiboken6
-from PySide6.QtCore import QDate, QPoint, Qt, QThread
+from PySide6.QtCore import QDate, QPoint, QPointF, Qt, QThread
+from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QCalendarWidget, QDateEdit, QLabel, QToolButton, QWidget
 
@@ -62,6 +63,14 @@ def test_ltr_label_shortens_in_the_middle_and_never_widens_its_layout(qtbot):
     assert QLabel.text(label) == path
 
 
+def test_ltr_label_draws_a_value_literally_and_clear_empties_it(qtbot):
+    label = LtrLabel("a<b>bold</b>&c")
+    qtbot.addWidget(label)
+    assert label.textFormat() == Qt.TextFormat.PlainText and QLabel.text(label) == "a<b>bold</b>&c"
+    label.clear()
+    assert label.text() == "" and QLabel.text(label) == "" and label.toolTip() == ""
+
+
 def test_ltr_line_edit_is_left_to_right_and_returns_exactly_what_was_typed(qtbot, type_text):
     edit = LtrLineEdit(r"C:\x")
     qtbot.addWidget(edit)
@@ -100,8 +109,8 @@ def test_date_field_accepts_other_readable_forms_and_rejects_the_rest(qtbot):
     qtbot.addWidget(field)
     for value, expected in (
         ("09/12/2026", "2026-12-09"), ("2026-12-09T10:30:00", "2026-12-09"), ("1.2.2027", "2027-02-01"),
-        ("31/02/2026", None), ("abc", None), ("", None), (None, None), ("1850-01-01", None), ("2300-01-01", None),
-        ("1900-01-01", None),
+        ("31/02/2026", None), ("abc", None), ("", None), (None, None), ("0099-12-31", None), ("0100-01-01", None),
+        ("1850-01-01", "1850-01-01"), ("9999-12-31", "9999-12-31"),
     ):  # fmt: skip
         field.set_date_iso("2026-12-09")
         field.set_date_iso(value)
@@ -111,7 +120,7 @@ def test_date_field_accepts_other_readable_forms_and_rejects_the_rest(qtbot):
 def test_date_field_boundaries(qtbot):
     field = NullableDateEdit()
     qtbot.addWidget(field)
-    for value in ("1900-01-02", "2200-12-31", "2024-02-29"):
+    for value in ("0100-01-02", "1899-12-30", "2200-12-31", "9999-12-31", "2024-02-29"):  # any date a sheet may hold
         field.set_date_iso(value)
         assert field.date_iso() == value
 
@@ -152,6 +161,25 @@ def test_date_field_keyboard_starts_from_today_and_accepts_typed_digits(qtbot):
     QTest.keyClicks(edit, "31122026")
     assert field.date_iso() == "2026-12-31"
     assert edit.text() == "31/12/2026"
+
+
+def test_date_field_ignores_the_wheel_unless_it_has_the_focus(qtbot):
+    field = NullableDateEdit()
+    qtbot.addWidget(field)
+    field.show()
+    field.set_date_iso("2026-12-09")
+    edit = date_edit(field)
+    wheel_up = lambda: QApplication.sendEvent(  # noqa: E731
+        edit, QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, 120), Qt.MouseButton.NoButton,
+                          Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+    )  # fmt: skip
+    wheel_up()  # scrolling a form over the field
+    assert field.date_iso() == "2026-12-09"
+    edit.setFocus()
+    qtbot.waitUntil(edit.hasFocus)
+    edit.setSelectedSection(QDateEdit.Section.DaySection)
+    wheel_up()
+    assert field.date_iso() == "2026-12-10"
 
 
 def test_date_field_calendar_is_sunday_first_right_to_left(qtbot):
@@ -376,6 +404,24 @@ def test_error_shows_details_only_when_given(modal):
     assert icon.name == "Critical"
 
 
+def test_a_long_message_shows_its_first_lines_and_keeps_the_rest_behind_details(modal):
+    seen = []
+
+    def inspect(box):
+        seen.append((box.text(), box.detailedText()))
+        QTest.keyClick(box, Qt.Key.Key_Escape)
+
+    lines = [f"שורה {i}" for i in range(widgets.MAX_LINES + 30)]
+    modal(inspect)
+    real_error(None, "\n".join(lines), details="פרטים טכניים")
+    modal(inspect)
+    real_say(None, "\n".join(lines[: widgets.MAX_LINES]))  # exactly the limit: shown whole
+    (shown, detailed), (whole, no_detail) = seen
+    assert shown.splitlines()[: widgets.MAX_LINES] == lines[: widgets.MAX_LINES] and shown.endswith("...")
+    assert detailed == "\n".join(lines) + "\n\nפרטים טכניים"  # nothing is lost
+    assert whole == "\n".join(lines[: widgets.MAX_LINES]) and no_detail == ""
+
+
 # ------------------------------------------------------------------------------------------ file pickers
 
 
@@ -442,8 +488,14 @@ def test_pick_save_file_proposes_the_name_and_adds_the_extension(monkeypatch, tm
     assert calls == [("save", "שמירה", os.path.join(str(tmp_path), "משימות.xlsx"), "Excel (*.xlsx)")]
     fake_dialog(monkeypatch, str(tmp_path / "x.xlsx"))
     assert real_pick_save_file(None, "שמירה", "Excel (*.xlsx)", "a.xlsx") == str(tmp_path / "x.xlsx")  # not doubled
-    fake_dialog(monkeypatch, str(tmp_path / "x.csv"))
-    assert real_pick_save_file(None, "שמירה", "Excel (*.xlsx)", "a.xlsx") == str(tmp_path / "x.csv")  # kept
+    fake_dialog(monkeypatch, str(tmp_path / "X.XLSX"))
+    assert real_pick_save_file(None, "שמירה", "Excel (*.xlsx)", "a.xlsx") == str(tmp_path / "X.XLSX")  # any case
+    fake_dialog(monkeypatch, str(tmp_path / "דוח 10.12"))  # ".12" is no extension: the file must still be an xlsx
+    assert real_pick_save_file(None, "שמירה", "Excel (*.xlsx)", "a.xlsx") == str(tmp_path / "דוח 10.12.xlsx")
+    fake_dialog(monkeypatch, str(tmp_path / "x.csv"))  # the contents are xlsx whatever the name says
+    assert real_pick_save_file(None, "שמירה", "Excel (*.xlsx)", "a.xlsx") == str(tmp_path / "x.csv.xlsx")
+    fake_dialog(monkeypatch, str(tmp_path / "x.xlsm"))
+    assert real_pick_save_file(None, "שמירה", "Excel (*.xlsx *.xlsm)", "a.xlsx") == str(tmp_path / "x.xlsm")
     fake_dialog(monkeypatch, "")
     assert real_pick_save_file(None, "שמירה", "Excel (*.xlsx)", "a.xlsx") is None
 

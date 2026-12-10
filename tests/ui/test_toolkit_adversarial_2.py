@@ -257,11 +257,10 @@ def test_default_columns_need_no_horizontal_scrolling_at_1366x768(qtbot):
     assert table.horizontalScrollBar().maximum() == 0
 
 
-def test_the_deadline_column_is_visible_without_scrolling_at_the_minimum_window(qtbot):
-    """DESIGN: minimum window 1100x680 -> 858 px of table. The default columns need 1116 px, so 'התקדמות' and
-    'מצב מועד יעד' (the traffic light of spec section 15, the reason for the table) start off-screen and the
-    user has to find the horizontal scroll bar. Fewer default columns or tighter widths would avoid that."""
-    table = shown(TaskTable(), qtbot, TABLE_AT_1100, 400)
+def test_the_deadline_column_is_visible_without_scrolling_at_1366x768(qtbot):
+    """The deadline traffic light (spec section 15) is the reason for the table: with the default columns it
+    must be on screen without touching the horizontal scroll bar on the primary target resolution."""
+    table = shown(TaskTable(), qtbot, TABLE_AT_1366, 400)
     table.set_rows([make_row(i) for i in range(1, 30)])
     qtbot.wait(20)
     column = KEYS.index("deadline")

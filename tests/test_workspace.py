@@ -187,6 +187,32 @@ def test_failed_creation_keeps_an_existing_empty_folder(tmp_path, monkeypatch):
     assert list((tmp_path / "ws").iterdir()) == []
 
 
+def test_failed_creation_after_the_database_exists_leaves_an_existing_folder_empty_and_retryable(
+    tmp_path, monkeypatch
+):
+    (tmp_path / "ws").mkdir()
+    monkeypatch.setattr(db, "connect", raising(sqlite3.OperationalError("boom")))
+    with pytest.raises(UserError):
+        create_workspace(str(tmp_path), "ws")
+    monkeypatch.undo()
+    assert list((tmp_path / "ws").iterdir()) == []
+    create_workspace(str(tmp_path), "ws").close()
+
+
+@pytest.mark.parametrize("text", ["", "   ", ".", "relative\\folder", "C:folder", "\\folder"])
+def test_blank_and_relative_paths_never_mean_the_current_directory(tmp_path, monkeypatch, text):
+    workspace = create_workspace(str(tmp_path), "here")
+    workspace.close()
+    monkeypatch.chdir(workspace.folder)  # the current directory holds a good workspace.db
+    with pytest.raises(UserError) as error:
+        check_workspace(text)
+    hebrew_message(error)
+    with pytest.raises(UserError) as error:
+        create_workspace(text, "x")
+    hebrew_message(error)
+    assert sorted(p.name for p in workspace.folder.iterdir()) == ["backups", "workspace.db", "workspace.json"]
+
+
 # ------------------------------------------------------------------------------------------ checking
 
 
@@ -329,6 +355,15 @@ def test_every_refusal_has_its_own_message(tmp_path):
     assert len(messages) == 4
 
 
+def test_a_database_that_cannot_be_read_right_now_is_not_called_damaged(tmp_path, monkeypatch):
+    folder = make_workspace_folder(tmp_path)
+    monkeypatch.setattr(db, "is_intact", raising(sqlite3.OperationalError("database is locked")))
+    with pytest.raises(UserError) as error:
+        check_workspace(str(folder))
+    message = hebrew_message(error)
+    assert "נעול" in message and "פגום" not in message and "גיבוי" not in message
+
+
 def test_check_reports_permission_and_io_problems_in_hebrew(tmp_path, monkeypatch):
     folder = make_workspace_folder(tmp_path)
     with monkeypatch.context() as m:
@@ -450,6 +485,38 @@ def test_prefs_fill_in_missing_keys_and_ignore_values_of_the_wrong_type(tmp_path
         ws.close()
 
 
+def test_nested_prefs_values_of_the_wrong_type_and_unknown_keys_are_ignored(tmp_path):
+    folder = make_workspace_folder(tmp_path)
+    (folder / "workspace.json").write_text(
+        json.dumps(
+            {
+                "task_columns": ["title", ["x"], {"a": 1}, 5, None, "due"],
+                "workbook": {"signature": 5, "refreshed_at": None, "stale": "no", "evil": 1},
+            }
+        ),
+        encoding="utf-8",
+    )
+    ws = open_workspace(str(folder))
+    try:
+        assert ws.prefs["task_columns"] == ["title", "due"]
+        assert ws.prefs["workbook"] == wsmod.DEFAULT_PREFS["workbook"]
+    finally:
+        ws.close()
+
+
+def test_absurdly_nested_json_counts_as_a_corrupt_file(tmp_path, app_data):
+    folder = make_workspace_folder(tmp_path)
+    (folder / "workspace.json").write_text("[" * 100_000, encoding="utf-8")
+    (wsmod.app_data_dir()).mkdir(parents=True)
+    (wsmod.app_data_dir() / "app_settings.json").write_text("[" * 100_000, encoding="utf-8")
+    ws = open_workspace(str(folder))
+    try:
+        assert ws.prefs == wsmod.DEFAULT_PREFS
+    finally:
+        ws.close()
+    assert load_recents() == []
+
+
 def test_defaults_are_not_shared_between_workspaces(tmp_path):
     first = create_workspace(str(tmp_path), "a")
     first.prefs["task_columns"].append("title")
@@ -516,6 +583,15 @@ def test_backup_now_creates_a_complete_database_copy(ws, tmp_path):
     check_workspace(str(restored))  # a backup is itself a valid workspace database
 
 
+def test_backup_refuses_instead_of_hanging_while_a_write_is_open(ws):
+    ws.conn.execute("INSERT INTO branch (name, sort) VALUES ('x', 1)")  # a transaction nobody committed yet
+    with pytest.raises(UserError) as error:
+        backup_now(ws)
+    hebrew_message(error)
+    assert list_backups(ws) == []
+    ws.conn.rollback()
+
+
 def test_backups_keep_the_newest_ten_and_only_delete_our_files(ws):
     ours = [f"workspace-2020{m:02d}01-000000.db" for m in range(1, 13)]
     foreign = [
@@ -562,6 +638,8 @@ def test_backup_failure_is_a_hebrew_error_and_leaves_no_partial_file(ws):
 
 def test_failing_copy_removes_its_partial_file(ws, monkeypatch):
     class FailingConnection:
+        in_transaction = False
+
         def __init__(self, conn):
             self.conn = conn
 

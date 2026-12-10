@@ -38,6 +38,7 @@ from researchmanager.ui.settings_lists import (
     StepsSection,
     SubjectsSection,
     caption,
+    labelled,
     make_button,
     make_cell,
     make_table,
@@ -91,15 +92,6 @@ def _stamp(moment: datetime) -> str:
     return widgets.ltr(moment.strftime("%d/%m/%Y %H:%M"))
 
 
-def _keep_basic_statuses(items: list[dict]) -> str | None:
-    """The rule of the status list: an active status of kind 'done' and one of kind 'not started' must remain."""
-    active = {item["kind"] for item in items if not item["archived"]}
-    for kind in ("done", "not_started"):
-        if kind not in active:
-            return f"חייב להישאר לפחות סטטוס פעיל אחד מסוג {logic.KIND_LABELS[kind]}"
-    return None
-
-
 def _units(repo, table: str, noun: str):
     """Choices of an organisational unit for a person: none, the active units, and the person's own unit when
     it has been archived since."""
@@ -131,6 +123,7 @@ class UrgencySection(QWidget):
         self._wanted: str | None = None  # rule to keep selected after the next reload
         self.error = ErrorLine()
         self.rules = QListWidget()
+        self.rules.setAccessibleName("כללי הדחיפות")
         self.rules.setFixedHeight(32 * len(logic.URGENCY_CRITERIA) + 6)
         self.rules.itemChanged.connect(self._toggled)
         self.rules.itemSelectionChanged.connect(self._update_buttons)
@@ -153,7 +146,7 @@ class UrgencySection(QWidget):
         top.addWidget(self.rules, 1)
         top.addLayout(buttons)
         limit = QHBoxLayout()
-        limit.addWidget(QLabel("מספר המשימות ברשימה הדחופה:"))
+        limit.addWidget(labelled("מספר המשימות ברשימה הדחופה:", self.limit_box))
         limit.addWidget(self.limit_box)
         limit.addStretch(1)
         limit.addWidget(self.restore_button)
@@ -254,7 +247,7 @@ class WarningsSection(QWidget):
         self.details: dict[str, QLabel] = {}  # deadline state -> its explanation
 
         row = QHBoxLayout()
-        row.addWidget(QLabel("להתריע על מועד יעד קרוב, בימים לפני המועד:"))
+        row.addWidget(labelled("להתריע על מועד יעד קרוב, בימים לפני המועד:", self.days_box))
         row.addWidget(self.days_box)
         row.addStretch(1)
         legend = QGridLayout()
@@ -324,6 +317,7 @@ class PathsSection(QWidget):
         self.error = ErrorLine()
         ws = ctx.workspace
         self.name_edit = QLineEdit()
+        self.name_edit.setAccessibleName("שם סביבת העבודה")
         self.name_edit.editingFinished.connect(self._rename)
         self.open_folder_button = make_button("פתיחת התיקייה", "folder-open", lambda: self._open(ws.folder))
         self.open_backups_button = make_button("פתיחת התיקייה", "folder-open", lambda: self._open(ws.backup_dir))
@@ -331,6 +325,7 @@ class PathsSection(QWidget):
         self.workbook_status = QLabel()
         self.backup_button = make_button("גיבוי עכשיו", "database-export", self._backup, primary=True)
         self.backups = make_table(["שם הקובץ", "גודל", "תאריך הגיבוי"], fixed={1: 110, 2: 160})
+        self.backups.setAccessibleName("גיבויים")
 
         grid = QGridLayout()
         grid.setHorizontalSpacing(12)
@@ -432,6 +427,8 @@ class DisplaySection(QWidget):
         self.ctx = ctx
         self.error = ErrorLine()
         self.checks = {key: QCheckBox(title) for key, title, *_ in COLUMNS}
+        for box in self.checks.values():
+            box.setMinimumHeight(28)
         grid = QGridLayout()
         grid.setHorizontalSpacing(16)
         grid.setVerticalSpacing(8)
@@ -446,7 +443,7 @@ class DisplaySection(QWidget):
         columns_title = QLabel("העמודות המוצגות בטבלת המשימות")
         columns_title.setObjectName("subheading")
         group = QHBoxLayout()
-        group.addWidget(QLabel("התפלגות ברירת מחדל בתרשים:"))
+        group.addWidget(labelled("התפלגות ברירת מחדל בתרשים:", self.group_combo))
         group.addWidget(self.group_combo)
         group.addStretch(1)
         layout = QVBoxLayout(self)
@@ -458,6 +455,7 @@ class DisplaySection(QWidget):
         layout.addLayout(group)
         layout.addWidget(self.error)
         layout.addStretch(1)
+        self.ctx.prefs_changed.connect(self.reload)  # the tasks page and the chart can change them too
         self.reload()
 
     def reload(self) -> None:
@@ -472,9 +470,7 @@ class DisplaySection(QWidget):
         self.group_combo.blockSignals(False)
 
     def _save(self, key: str, value) -> None:
-        self.ctx.workspace.prefs[key] = value
-        self.ctx.workspace.save_prefs()
-        self.ctx.refresh()  # the pages that show the table or the chart read the preference again
+        self.ctx.set_pref(key, value)  # the tasks table and the chart follow at once
 
     def _columns_changed(self) -> None:
         keys = [key for key, box in self.checks.items() if box.isChecked()]
@@ -508,21 +504,23 @@ class SettingsPage(QWidget):
 
         people = self._list(
             "person",
+            "אנשים",
             "שם האדם החדש",
             Column("branch_id", "ענף", _units(repo, "branch", "ענף")),
             Column("department_id", "מחלקה", _units(repo, "department", "מחלקה")),
             Column("group_id", "קבוצה", _units(repo, "grp", "קבוצה")),
         )
-        projects = self._list("project", "שם הפרויקט החדש", Column("folder", "תיקייה"))
-        types = self._list("task_type", "שם סוג המשימה החדש")
-        statuses = self._list("status", "שם הסטטוס החדש", Column("kind", "סוג", _kinds), rule=_keep_basic_statuses)
-        priorities = self._list("priority", "שם העדיפות החדשה")
+        projects = self._list("project", "פרויקטים", "שם הפרויקט החדש", Column("folder", "תיקייה"))
+        types = self._list("task_type", "סוגי משימות", "שם סוג המשימה החדש")
+        statuses = self._list("status", "סטטוסים", "שם הסטטוס החדש", Column("kind", "סוג", _kinds))
+        priorities = self._list("priority", "סדרי עדיפויות", "שם העדיפות החדשה")
         widgets_in_order = (  # the same order as SECTIONS
             self._organisation(), people, projects, types, self.steps, subjects, statuses, priorities,
             self.urgency, self.warnings, self.paths, self.display,
         )  # fmt: skip
 
         self.sections = QListWidget()
+        self.sections.setAccessibleName("סעיפי ההגדרות")
         self.sections.setFixedWidth(172)
         self.sections.setSpacing(2)
         self.sections.setIconSize(QSize(18, 18))
@@ -556,8 +554,8 @@ class SettingsPage(QWidget):
         self.sections.setCurrentRow(0)
         ctx.data_changed.connect(self.reload)
 
-    def _list(self, table: str, placeholder: str, *columns: Column, rule=None) -> ListEditor:
-        editor = ListEditor(self.ctx, table, placeholder, columns, rule=rule)
+    def _list(self, table: str, title: str, placeholder: str, *columns: Column) -> ListEditor:
+        editor = ListEditor(self.ctx, table, title, placeholder, columns)
         self.editors[table] = editor
         self._parts.append(editor)
         return editor
@@ -572,7 +570,7 @@ class SettingsPage(QWidget):
             holder = QWidget()
             inner = QVBoxLayout(holder)
             inner.setContentsMargins(12, 12, 12, 12)
-            inner.addWidget(self._list(table, placeholder))
+            inner.addWidget(self._list(table, title, placeholder))
             tabs.addTab(holder, title)
         return tabs
 

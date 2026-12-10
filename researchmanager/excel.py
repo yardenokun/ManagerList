@@ -355,8 +355,8 @@ def read_workbook(path: Path | str) -> dict[str, tuple[list[str], list[list]]]:
 
 
 def _header_key(header: str) -> str:
-    """Header text for matching: logic.norm, with every kind of dash dropped (תת־נושא = תת-נושא)."""
-    return re.sub("[-–־]", "", logic.norm(header))
+    """Header text for matching: logic.norm, without dashes (תת־נושא = תת-נושא) and invisible direction marks."""
+    return re.sub("[-–־\u200e\u200f\u202a-\u202e\u2066-\u2069]", "", logic.norm(header))
 
 
 def auto_map(headers: list[str]) -> dict[str, int | None]:

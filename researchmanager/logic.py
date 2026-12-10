@@ -45,6 +45,12 @@ DEFAULT_WARN_DAYS = 3
 HEBREW_WEEKDAYS = ("שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת", "ראשון")  # indexed by date.weekday()
 
 
+EARLIEST_DATE = date(100, 1, 2)  # the date field of the task dialog shows nothing earlier (0100-01-01 means "empty")
+# 'YYYY-MM-DD', optionally followed by a valid time ('T' or space, hh:mm[:ss[.fraction]]); nothing else may follow
+_ISO_DATE = r"^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?)?$"
+_DAY_FIRST_DATE = r"^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})$"
+
+
 def parse_date(value) -> date | None:
     """Accepts date/datetime, 'YYYY-MM-DD' or 'DD/MM/YYYY' (also '.' or '-' separators). None if empty/invalid."""
     if value is None or value == "":
@@ -54,15 +60,16 @@ def parse_date(value) -> date | None:
     if isinstance(value, date):
         return value
     text = str(value).strip()
-    for pattern, order in ((r"^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ].*)?$", "ymd"), (r"^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})$", "dmy")):
+    for pattern, order in ((_ISO_DATE, "ymd"), (_DAY_FIRST_DATE, "dmy")):
         m = re.match(pattern, text)
         if m:
             a, b, c = (int(g) for g in m.groups())
             y, mo, d = (a, b, c) if order == "ymd" else (c, b, a)
             try:
-                return date(y, mo, d)
+                parsed = date(y, mo, d)
             except ValueError:
                 return None
+            return parsed if parsed >= EARLIEST_DATE else None
     return None
 
 

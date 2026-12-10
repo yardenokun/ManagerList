@@ -123,7 +123,7 @@ def test_the_total_counts_only_tasks_that_are_not_archived(ctx, three, qtbot):
     page.archive_toggle.setChecked(True)
     assert shown_ids(page) == [three.steps, three.plain, three.done]
     assert page.count_label.text() == "3 משימות מתוך 3"
-    assert shown_titles(page)[2] == "(בארכיון) משימה שהושלמה"  # marked, also when the title is long
+    assert shown_titles(page)[2] == "משימה שהושלמה (בארכיון)"  # the table marks archived tasks
     assert shown_titles(page)[0] == "משימה עם שלבים"
     page.archive_toggle.setChecked(False)
     assert shown_ids(page) == [three.steps, three.plain]
@@ -318,9 +318,8 @@ def test_mark_done_with_nothing_open_does_nothing(ctx, three, qtbot, dialogs):
 
 
 def test_mark_done_is_all_or_nothing(ctx, three, qtbot, dialogs):
-    for status in ctx.repo.list_items("status"):
-        if status["kind"] == "done":
-            ctx.repo.set_archived("status", status["id"], True)  # there is no status to complete into
+    with ctx.repo.conn:  # a damaged workspace: the repository itself refuses to archive the last "done" status
+        ctx.repo.conn.execute("UPDATE status SET archived = 1 WHERE kind = 'done'")
     page = make_page(ctx, qtbot)
     before = ctx.repo.get_task(three.steps)
     dialogs.expect("choose", 0)
@@ -496,11 +495,12 @@ def test_columns_menu_changes_and_saves_the_visible_columns(ctx, three, qtbot):
     titles = {key: title for key, title, *_ in COLUMNS}
     assert [a.text() for a in page.columns_menu.actions()] == [title for _key, title, *_ in COLUMNS]
     before = page.table.visible_columns()
-    assert "type" in before and "branch" not in before
-    action(page.columns_menu, titles["type"]).setChecked(False)
-    action(page.columns_menu, titles["branch"]).setChecked(True)
+    shown = next(key for key in before if key not in ("id", "title"))  # whatever the table shows by default
+    hidden = next(key for key, *_ in COLUMNS if key not in before)
+    action(page.columns_menu, titles[shown]).setChecked(False)
+    action(page.columns_menu, titles[hidden]).setChecked(True)
     after = page.table.visible_columns()
-    assert "type" not in after and "branch" in after
+    assert shown not in after and hidden in after
     saved = json.loads((ctx.workspace.folder / "workspace.json").read_text(encoding="utf-8"))
     assert saved["task_columns"] == after
 
@@ -660,7 +660,7 @@ def test_the_top_bar_controls_are_comfortable_to_hit(ctx, three, qtbot):
     for control in (page.search, page.add_button, page.columns_button, page.export_button):
         assert control.height() >= 28, control
     assert page.add_button.text() == "הוספת משימה" and page.export_button.text() == "ייצוא משימות מסוננות"
-    assert page.archive_toggle.text() == "הצג ארכיון" and page.columns_button.text() == "עמודות"
+    assert page.archive_toggle.text() == "הצג ארכיון" and page.columns_button.text() == "עמודות ▾"
     page.hide()
 
 
@@ -673,3 +673,35 @@ def test_the_page_works_with_the_demo_workspace(demo_ctx, qtbot, dialogs):
     dialogs.expect("choose", 0)
     page.mark_done([task.id])
     assert demo_ctx.repo.get_task(task.id)["completed_date"] == date.today().isoformat()
+
+
+def test_buttons_under_the_table_act_on_the_selected_tasks(ctx, three, qtbot, dialogs):
+    """Marking done and archiving used to exist only in the context menu and the Delete key (QA finding)."""
+    page = make_page(ctx, qtbot)
+    assert not page.done_button.isEnabled() and not page.archive_button.isEnabled()  # nothing selected
+    page.table.select_id(three.plain)
+    assert page.done_button.isEnabled() and page.archive_button.isEnabled()
+    page.done_button.click()
+    ctx.refresh()  # (the page redraws itself one event-loop turn after a write)
+    assert ctx.repo.get_task(three.plain)["status_id"] == status_id(ctx, "done")
+    assert not page.done_button.isEnabled()  # nothing open is selected any more
+
+    dialogs.expect("ask", True, True)
+    page.archive_button.click()
+    ctx.refresh()
+    assert [r.archived for r in ctx.tasks() if r.id == three.plain] == [True]
+    page.archive_toggle.setChecked(True)  # archived tasks are listed now
+    page.table.select_id(three.plain)
+    assert page.archive_button.text() == "שחזור מארכיון"
+    page.archive_button.click()
+    assert [r.archived for r in ctx.tasks() if r.id == three.plain] == [False]
+
+
+def test_an_empty_workspace_says_how_to_start(ctx, qtbot):
+    from researchmanager.ui.task_table import EMPTY_TEXT, FIRST_USE_TEXT
+
+    page = make_page(ctx, qtbot)
+    assert page.table.empty_label.text() == FIRST_USE_TEXT
+    add_task(ctx, "המשימה הראשונה")
+    ctx.filters.set(text="אין כזה")
+    assert page.table.empty_label.text() == EMPTY_TEXT  # tasks exist, the filters hide them

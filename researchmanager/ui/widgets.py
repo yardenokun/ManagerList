@@ -13,7 +13,7 @@ import re
 import threading
 
 import shiboken6
-from PySide6.QtCore import QDate, QEvent, QObject, Qt, QTimer, Signal, Slot
+from PySide6.QtCore import QDate, QEvent, QEventLoop, QObject, Qt, QTimer, Signal, Slot
 from PySide6.QtWidgets import (
     QApplication,
     QCalendarWidget,
@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from researchmanager import APP_NAME, logic, workspace
+from researchmanager.repo import UserError
 from researchmanager.ui.app import icon
 
 # ------------------------------------------------------------------------------------------------ LTR text
@@ -54,10 +55,14 @@ class LtrLabel(QLabel):
         self.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.setTextFormat(Qt.TextFormat.PlainText)  # a value such as "a<b>x</b>" is drawn exactly as given
         self.setText(text)
 
     def text(self) -> str:
         return self._full
+
+    def clear(self) -> None:
+        self.setText("")
 
     def setText(self, text: str) -> None:  # noqa: N802 - Qt override
         self._full = text
@@ -84,8 +89,10 @@ class LtrLineEdit(QLineEdit):
 
 # ------------------------------------------------------------------------------------------------ date field
 
-_EMPTY = QDate(1900, 1, 1)  # the minimum date stands for "no date" (shown as the special value text)
-_LAST = QDate(2200, 12, 31)
+# The minimum date stands for "no date" (shown as the special value text). The range is as wide as Qt's date
+# field allows, because spreadsheets use dates like 31/12/9999 and a save must give every stored date back.
+_EMPTY = QDate(100, 1, 1)
+_LAST = QDate(9999, 12, 31)
 
 
 class _DateEdit(QDateEdit):
@@ -96,6 +103,13 @@ class _DateEdit(QDateEdit):
             self.setDate(QDate.currentDate())
         else:
             super().stepBy(steps)
+
+    def wheelEvent(self, event) -> None:  # noqa: N802 - Qt override
+        # Scrolling a form must not change a date the user is not editing.
+        if self.hasFocus():
+            super().wheelEvent(event)
+        else:
+            event.ignore()
 
     def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt override
         if self.date() == _EMPTY and event.text().isdigit():
@@ -186,9 +200,18 @@ class SearchBox(QLineEdit):
 # ------------------------------------------------------------------------------------------------ message boxes
 
 
-def _box(parent, kind, text: str, title: str) -> QMessageBox:
+MAX_LINES = 15  # a longer message would grow taller than the screen and push its buttons out of reach
+
+
+def _box(parent, kind, text: str, title: str, details: str | None = None) -> QMessageBox:
+    lines = text.split("\n")
+    if len(lines) > MAX_LINES:  # the first lines stay visible, the whole text is behind "show details"
+        details = "\n\n".join(part for part in (text, details) if part)
+        text = "\n".join(lines[:MAX_LINES]) + "\n..."
     box = QMessageBox(kind, title or APP_NAME, text, QMessageBox.StandardButton.NoButton, parent)
     box.setTextFormat(Qt.TextFormat.PlainText)  # user text (names, paths) is never read as HTML
+    if details:
+        box.setDetailedText(details)
     return box
 
 
@@ -219,10 +242,8 @@ def ask(parent, text: str, yes: str = "כן", no: str = "לא", default_yes: boo
 
 def error(parent, text: str, details: str | None = None) -> None:
     """Error box; `details` (technical text) is behind an expandable "show details" button."""
-    box = _box(parent, QMessageBox.Icon.Critical, text, "שגיאה")
+    box = _box(parent, QMessageBox.Icon.Critical, text, "שגיאה", details)
     _button(box, "סגירה", QMessageBox.ButtonRole.AcceptRole, primary=True)
-    if details:
-        box.setDetailedText(details)
     box.exec()
 
 
@@ -254,14 +275,14 @@ def pick_open_file(parent, title: str, name_filter: str, start: str | None = Non
 
 
 def pick_save_file(parent, title: str, name_filter: str, default_name: str, start: str | None = None) -> str | None:
-    """Native save dialog proposing `default_name`; the file extension of the filter is added when missing."""
+    """Native save dialog proposing `default_name`; the extension of the filter is added when the name lacks it."""
     initial = os.path.join(workspace.safe_start_dir(start), default_name)
     path, _ = QFileDialog.getSaveFileName(parent, title, initial, name_filter)
     if not path:
         return None
-    suffix = re.search(r"\(\*(\.\w+)", name_filter)
-    if suffix and not os.path.splitext(path)[1]:
-        path += suffix.group(1)
+    suffixes = re.findall(r"\*(\.\w+)", name_filter)
+    if suffixes and not path.lower().endswith(tuple(suffixes)):  # "דוח 10.12" has no real extension
+        path += suffixes[0]
     return os.path.normpath(path)
 
 
@@ -318,6 +339,49 @@ def run_in_worker(fn, *args, on_done, on_error, parent=None) -> None:
     job = next(_job_ids)
     _mailbox.jobs[job] = (on_done, on_error, parent)
     threading.Thread(target=_work, args=(_mailbox, job, fn, args), daemon=True).start()
+
+
+_BIDI_CONTROLS = re.compile("[\u202a-\u202e\u2066-\u2069]")  # embeddings, overrides, isolates
+
+
+def one_line(text: str) -> str:
+    """User text for a one-line label: line breaks and runs of spaces become one space, and bidi controls that
+    could reverse the rest of the line (a name with an unclosed override) are dropped."""
+    return " ".join(_BIDI_CONTROLS.sub("", text).split())
+
+
+def run_and_wait(parent, fn, *args):
+    """Run fn(*args) in a worker thread and wait for it. The window stays painted but disabled, the cursor busy.
+
+    Returns the result or raises the exception of fn. fn must not touch Qt objects or the sqlite connection.
+    """
+    loop = QEventLoop()
+    outcome: dict = {}
+
+    def stored(key: str):
+        def store(value) -> None:
+            outcome[key] = value
+            loop.quit()
+
+        return store
+
+    window = parent.window() if parent is not None else None
+    was_enabled = window.isEnabled() if window is not None else True
+    if window is not None:
+        window.setEnabled(False)
+    QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+    try:
+        run_in_worker(fn, *args, on_done=stored("result"), on_error=stored("error"))
+        loop.exec()
+    finally:
+        QApplication.restoreOverrideCursor()
+        if window is not None:
+            window.setEnabled(was_enabled)
+    if "error" in outcome:
+        raise outcome["error"]
+    if "result" not in outcome:
+        raise UserError("הפעולה הופסקה")
+    return outcome["result"]
 
 
 # ------------------------------------------------------------------------------------------------ Explorer

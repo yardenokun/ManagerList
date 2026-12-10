@@ -13,10 +13,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
+from itertools import pairwise
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QAbstractButton,
     QAbstractItemView,
     QCheckBox,
     QComboBox,
@@ -39,7 +41,15 @@ from researchmanager.ui.app import COLORS, icon
 
 START = Qt.AlignmentFlag.AlignLeading | Qt.AlignmentFlag.AlignVCenter  # the right edge in this RTL application
 ROW_HEIGHT = 36
+MIN_COLUMN = 100  # no column of a list shrinks below this; the table scrolls sideways instead
+USAGE_WIDTH = 150  # 'בשימוש ב־13 משימות' with its cell padding
+COMBO_PADDING = 60  # drop-down arrow, combo padding and border, plus the table cell padding around it
 HINT = "לחיצה כפולה על שם מאפשרת לשנות אותו. כל שינוי נשמר מיד."
+EMPTY_HINT = "אין עדיין פריטים ברשימה. אפשר להוסיף את הראשון בשדה שמעל הטבלה."
+NO_SUBJECT_HINT = "יש לבחור נושא כדי לערוך את תתי־הנושאים שלו."
+STEPS_NOTE = "שינוי ברירות המחדל אינו משנה משימות שכבר נוצרו. לחיצה כפולה על שלב מאפשרת לשנות אותו."
+NO_TYPE_HINT = "אין סוגי משימות פעילים. אפשר להוסיף סוג בסעיף סוגי משימות."
+STEPS_EMPTY = "לסוג משימה זה אין עדיין שלבי ברירת מחדל. אפשר להוסיף את הראשון בשדה שמעל הטבלה. "
 
 
 def usage_text(count: int) -> str:
@@ -101,17 +111,18 @@ def make_table(headers: list[str], fixed: dict[int, int] | None = None) -> QTabl
     table.setAlternatingRowColors(True)
     table.setShowGrid(False)
     table.setWordWrap(False)
+    table.findChild(QAbstractButton).setToolTip("בחירת כל השורות")  # Qt's select-all corner button
     return table
 
 
 def make_cell(text: str, editable: bool = False, muted: bool = False) -> QTableWidgetItem:
-    """A table cell on the right edge; `muted` greys it (archived items)."""
+    """A table cell on the right edge; `muted` shows it in the secondary text colour (archived items)."""
     cell = QTableWidgetItem(text)
     flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
     cell.setFlags(flags | Qt.ItemFlag.ItemIsEditable if editable else flags)
     cell.setTextAlignment(START)
     if muted:
-        cell.setForeground(QBrush(QColor(COLORS["disabled"])))
+        cell.setForeground(QBrush(QColor(COLORS["muted"])))
     return cell
 
 
@@ -130,8 +141,16 @@ def make_tool_button(icon_name: str, tooltip: str, slot: Callable[[], None]) -> 
     button = QToolButton()
     button.setIcon(icon(icon_name))
     button.setToolTip(tooltip)
+    button.setAccessibleName(tooltip)
     button.clicked.connect(lambda _checked=False: slot())
     return button
+
+
+def labelled(text: str, field: QWidget) -> QLabel:
+    """A label that names `field`: clicking it focuses the field and a screen reader reads it with the field."""
+    label = QLabel(text)
+    label.setBuddy(field)
+    return label
 
 
 def caption(text: str) -> QLabel:
@@ -169,15 +188,18 @@ class FolderField(QWidget):
         super().__init__(parent)
         self.edit = widgets.LtrLineEdit()
         self.edit.setPlaceholderText("ללא תיקייה")
+        self.edit.setAccessibleName("תיקייה")
         self.edit.editingFinished.connect(lambda: self.committed.emit(self.edit.text()))
         self.edit.textChanged.connect(lambda text: self.open_button.setEnabled(bool(text.strip())))
         self.browse_button = QToolButton()
         self.browse_button.setIcon(icon("folder"))
         self.browse_button.setToolTip("בחירת תיקייה...")
+        self.browse_button.setAccessibleName("בחירת תיקייה")
         self.browse_button.clicked.connect(self._browse)
         self.open_button = QToolButton()
         self.open_button.setIcon(icon("external-link"))
         self.open_button.setToolTip("פתיחת התיקייה בסייר הקבצים")
+        self.open_button.setAccessibleName("פתיחת התיקייה")
         self.open_button.setEnabled(False)
         self.open_button.clicked.connect(lambda: widgets.open_folder_in_explorer(self, self.text()))
         layout = QHBoxLayout(self)
@@ -213,6 +235,13 @@ class Column:
     choices: Callable[[object], list[tuple[str, object]]] | None = None
 
 
+def _tab_stops(widget: QWidget) -> tuple[QWidget, ...]:
+    """The parts of an input that Tab visits (a folder field has three)."""
+    if isinstance(widget, FolderField):
+        return widget.edit, widget.browse_button, widget.open_button
+    return (widget,)
+
+
 def _value(widget: QWidget):
     return widget.currentData() if isinstance(widget, QComboBox) else widget.text()
 
@@ -242,10 +271,9 @@ def _operations(repo, table: str, scope: Callable[[], int | None] | None):
 class ListEditor(QWidget):
     """Add, rename, reorder, archive and restore the items of one list, with how many tasks use each.
 
-    `table` is a lookup table of the repo ("branch", "status", "project", ...), "person" or "subtopic".
-    `columns` are the extra fields of an item. `rule(items)` may veto a change: it gets the items as they would
-    be after archiving one or changing a field and returns a Hebrew message when that is not allowed.
-    `scope()` gives the subject whose subtopics are listed (None = no subject chosen: the editor is disabled).
+    `table` is a lookup table of the repo ("branch", "status", "project", ...), "person" or "subtopic"; `title`
+    names the list for screen readers. `columns` are the extra fields of an item. `scope()` gives the subject
+    whose subtopics are listed (None = no subject chosen: the editor is disabled).
     """
 
     selected = Signal(object)  # id of the selected item, None when nothing is selected; fires only on a change
@@ -254,9 +282,9 @@ class ListEditor(QWidget):
         self,
         ctx,
         table: str,
+        title: str,
         placeholder: str,
         columns: tuple[Column, ...] = (),
-        rule: Callable[[list[dict]], str | None] | None = None,
         scope: Callable[[], int | None] | None = None,
         parent: QWidget | None = None,
     ):
@@ -264,7 +292,6 @@ class ListEditor(QWidget):
         self.repo = ctx.repo
         self.source = table
         self.columns = columns
-        self._rule = rule
         self._scope = scope
         self._list, self._add, self._change, self._archive, self._move = _operations(ctx.repo, table, scope)
         self._items: list[dict] = []
@@ -276,11 +303,13 @@ class ListEditor(QWidget):
         self.table = make_table(
             ["שם", *(c.title for c in columns), "שימוש", "מצב"],
             fixed={
-                **{i: 120 for i, c in enumerate(columns, 1) if c.choices},
-                self._state_column - 1: 118,
-                self._state_column: 70,
+                **{i: MIN_COLUMN + 20 for i, c in enumerate(columns, 1) if c.choices},
+                self._state_column - 1: USAGE_WIDTH,
+                self._state_column: MIN_COLUMN,
             },
         )
+        self.table.setAccessibleName(title)
+        self.table.horizontalHeader().setMinimumSectionSize(MIN_COLUMN)
         self.table.itemSelectionChanged.connect(self._selection_changed)
         self.table.itemChanged.connect(self._renamed)
         layout = QVBoxLayout(self)
@@ -301,12 +330,15 @@ class ListEditor(QWidget):
         row.setVerticalSpacing(4)
         self.name_edit = QLineEdit()
         self.name_edit.setPlaceholderText(placeholder)
+        self.name_edit.setAccessibleName(placeholder)
         self.name_edit.returnPressed.connect(self._add_clicked)
         _escape_clears(self.name_edit)
         self.inputs: dict[str, QWidget] = {}  # extra field -> its input in the add row
         fields = [("שם", self.name_edit)]
         for column in self.columns:
             self.inputs[column.key] = QComboBox() if column.choices else FolderField()
+            if column.choices:
+                self.inputs[column.key].setAccessibleName(column.title)
             fields.append((column.title, self.inputs[column.key]))
         for position, (title, field) in enumerate(fields):
             if self.columns:
@@ -323,6 +355,7 @@ class ListEditor(QWidget):
         self.down_button = make_tool_button("arrow-down", "הזזה למטה", lambda: self._move_clicked(1))
         self.archive_button = make_button("", "archive", self._archive_clicked)
         self.show_archived = QCheckBox("הצג בארכיון")
+        self.show_archived.setMinimumHeight(28)
         self.show_archived.toggled.connect(lambda _checked: self.reload())
         for button in (self.up_button, self.down_button):
             button.setVisible(self._move is not None)
@@ -362,7 +395,9 @@ class ListEditor(QWidget):
             self._fill_row(row, item)
         self.table.setColumnHidden(self._state_column, not archived_too)
         self.table.blockSignals(False)
-        self.hint.setText(HINT if self._items else "אין עדיין פריטים ברשימה. אפשר להוסיף את הראשון בשדה שמעל הטבלה.")
+        self._fit_combo_columns()
+        self._set_tab_order()
+        self.hint.setText(HINT if self._items else EMPTY_HINT if usable else NO_SUBJECT_HINT)
         for row, item in enumerate(self._items):
             if item["id"] == keep:
                 self.table.setCurrentCell(row, 0)  # never selectRow: it selects nothing in a right-to-left table
@@ -381,6 +416,7 @@ class ListEditor(QWidget):
         """The editor of one extra field of one row. It saves when the user changes it."""
         if column.choices:
             widget = QComboBox()
+            widget.setAccessibleName(column.title)
             _fill_combo(widget, column.choices(item[column.key]), item[column.key])
             widget.currentIndexChanged.connect(lambda _index: self._extra_edited(item, column.key, widget))
         else:
@@ -388,6 +424,30 @@ class ListEditor(QWidget):
             widget.setText(item[column.key])
             widget.committed.connect(lambda _text: self._extra_edited(item, column.key, widget))
         return widget
+
+    def _fit_combo_columns(self) -> None:
+        """Each combo column is as wide as the longest name shown in it, so that no name is cut."""
+        metrics = self.table.fontMetrics()
+        for number, column in enumerate(self.columns, 1):
+            if column.choices:
+                shown = [self.table.cellWidget(row, number).currentText() for row in range(len(self._items))]
+                widest = max((metrics.horizontalAdvance(text) for text in shown), default=0)
+                self.table.setColumnWidth(number, max(MIN_COLUMN + 20, widest + COMBO_PADDING))
+
+    def _set_tab_order(self) -> None:
+        """Tab goes through the fields above the table, the table, the editors inside its rows, then the buttons
+        below it (Qt would visit the rows last, because the row editors are created after the buttons)."""
+        fields = [stop for widget in self.inputs.values() for stop in _tab_stops(widget)]
+        cells = [
+            stop
+            for row in range(len(self._items))
+            for number in range(1, 1 + len(self.columns))
+            for stop in _tab_stops(self.table.cellWidget(row, number))
+        ]
+        stops = [self.name_edit, *fields, self.add_button, self.table, *cells]
+        stops += [self.up_button, self.down_button, self.archive_button, self.show_archived]
+        for before, after in pairwise(stops):
+            QWidget.setTabOrder(before, after)
 
     def _selection_changed(self) -> None:
         item = self.current_item()
@@ -430,7 +490,6 @@ class ListEditor(QWidget):
             return
         with self.error.guard(undo=self.reload):
             self._wanted = item["id"]
-            self._check_rule(item, {key: value})
             self._change(item["id"], **{key: value})
 
     def _archive_clicked(self) -> None:
@@ -440,7 +499,6 @@ class ListEditor(QWidget):
         archive = not item["archived"]
         with self.error.guard(undo=self.reload):
             if archive:
-                self._check_rule(item, {"archived": 1})
                 used = self.repo.usage_count(self.source, item["id"])
                 question = (
                     f'הפריט "{item["name"]}" {usage_text(used)}.\n'
@@ -459,16 +517,6 @@ class ListEditor(QWidget):
             self._wanted = item["id"]
             self._move(item["id"], delta)
 
-    def _check_rule(self, item: dict, change: dict) -> None:
-        """Refuses a change that would break the rule of this list."""
-        if self._rule is None:
-            return
-        after = [{**i, **change} if i["id"] == item["id"] else i for i in self._list(True)]
-        message = self._rule(after)
-        if message:
-            raise UserError(message)
-
-
 # ------------------------------------------------------------------------------------------------ subjects
 
 
@@ -477,8 +525,8 @@ class SubjectsSection(QWidget):
 
     def __init__(self, ctx, parent: QWidget | None = None):
         super().__init__(parent)
-        self.subjects = ListEditor(ctx, "subject", "שם הנושא החדש")
-        self.subtopics = ListEditor(ctx, "subtopic", "שם תת־הנושא החדש", scope=self.subjects.current_id)
+        self.subjects = ListEditor(ctx, "subject", "נושאים", "שם הנושא החדש")
+        self.subtopics = ListEditor(ctx, "subtopic", "תתי־נושאים", "שם תת־הנושא החדש", scope=self.subjects.current_id)
         self.subtopics_title = QLabel()
         self.subtopics_title.setWordWrap(True)
         subjects_title = QLabel("נושאים")
@@ -521,10 +569,12 @@ class StepsSection(QWidget):
         self.type_combo.currentIndexChanged.connect(self._type_changed)
         self.step_edit = QLineEdit()
         self.step_edit.setPlaceholderText("שם השלב החדש")
+        self.step_edit.setAccessibleName("שם השלב החדש")
         self.step_edit.returnPressed.connect(self._add_clicked)
         _escape_clears(self.step_edit)
         self.add_button = make_button("הוספה", "plus", self._add_clicked, primary=True)
         self.table = make_table(["מס׳", "שלב"], fixed={0: 60})
+        self.table.setAccessibleName("שלבי ברירת המחדל")
         self.table.itemSelectionChanged.connect(self._update_buttons)
         self.table.itemChanged.connect(self._renamed)
         self.up_button = make_tool_button("arrow-up", "הזזה למעלה", lambda: self._move_clicked(-1))
@@ -532,7 +582,7 @@ class StepsSection(QWidget):
         self.remove_button = make_button("הסרת השלב", "trash", self._remove_clicked)
 
         top = QHBoxLayout()
-        top.addWidget(QLabel("סוג משימה:"))
+        top.addWidget(labelled("סוג משימה:", self.type_combo))
         top.addWidget(self.type_combo, 1)
         top.addStretch(2)
         add_row = QHBoxLayout()
@@ -551,9 +601,8 @@ class StepsSection(QWidget):
         layout.addWidget(self.error)
         layout.addWidget(self.table, 1)
         layout.addLayout(tools)
-        layout.addWidget(
-            caption("שינוי ברירות המחדל אינו משנה משימות שכבר נוצרו. לחיצה כפולה על שלב מאפשרת לשנות אותו.")
-        )
+        self.hint = caption(STEPS_NOTE)
+        layout.addWidget(self.hint)
         self.reload()
 
     def reload(self) -> None:
@@ -584,6 +633,10 @@ class StepsSection(QWidget):
             self.table.setItem(row, 0, make_cell(str(row + 1)))
             self.table.setItem(row, 1, make_cell(title, editable=True))
         self.table.blockSignals(False)
+        if type_id is None:
+            self.hint.setText(NO_TYPE_HINT)
+        else:
+            self.hint.setText(STEPS_NOTE if titles else STEPS_EMPTY + STEPS_NOTE)
         if 0 <= keep < len(titles):
             self.table.setCurrentCell(keep, 0)
         self._update_buttons()

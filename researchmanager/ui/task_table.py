@@ -33,13 +33,14 @@ from PySide6.QtWidgets import (
     QToolTip,
 )
 
-from researchmanager.logic import TaskRow, fmt_date, parse_date
+from researchmanager.logic import DEADLINE_CLOSED, TaskRow, fmt_date, parse_date
 from researchmanager.ui.app import COLORS, DEADLINE_COLORS
-from researchmanager.ui.widgets import ltr
+from researchmanager.ui.widgets import ltr, one_line
 
 # (key, Hebrew title, visible by default in the full table, visible by default in the compact table).
 # The order of this list is the order of the columns. The default columns of the full table are the ones that fit
-# without scrolling in the smallest window (1100 px wide: 844 px of table); the others are one click away.
+# without scrolling on a 1366 px wide screen (about 1110 px of table, the deadline traffic light included); the
+# organisation columns, type, subject and issuer are one click away in the column chooser.
 COLUMNS = [
     ("id", "מספר משימה", True, True),
     ("title", "שם המשימה", True, True),
@@ -51,8 +52,8 @@ COLUMNS = [
     ("department", "מחלקה", False, False),
     ("group", "קבוצה", False, False),
     ("due", "מועד יעד", True, True),
-    ("days_left", "ימים שנותרו", False, False),
-    ("priority", "עדיפות", False, False),
+    ("days_left", "ימים שנותרו", True, False),
+    ("priority", "עדיפות", True, False),
     ("status", "סטטוס", True, True),
     ("progress", "התקדמות", True, False),
     ("deadline", "מצב מועד יעד", True, True),
@@ -66,6 +67,8 @@ _WIDTHS = {  # wide enough for the bold header text plus the sort arrow
 _MIN_TITLE_WIDTH = 180
 _ROW_HEIGHT = {False: 32, True: 26}
 EMPTY_TEXT = "אין משימות להצגה"
+FIRST_USE_TEXT = "אין משימות עדיין. אפשר להוסיף משימה בכפתור ״הוספת משימה״ או לייבא רשימה מקובץ אקסל."
+ARCHIVED = " (בארכיון)"  # added to the title of an archived task, which is also drawn in grey
 
 # Text columns: the TaskRow attribute that holds the text.
 _TEXT_ATTR = {
@@ -87,11 +90,14 @@ _dots: dict[str, QIcon] = {}
 
 
 def _text(row: TaskRow, key: str) -> str:
-    """The text of a text column as one line: the line breaks of an imported Excel cell become spaces."""
-    return " ".join(getattr(row, _TEXT_ATTR[key]).splitlines())
+    """The text of a text column as one line: line breaks of an imported Excel cell become spaces and bidi
+    controls that could reverse the rest of the cell are dropped."""
+    return one_line(getattr(row, _TEXT_ATTR[key]))
 
 
 def _cell_text(row: TaskRow, key: str) -> str:
+    if key == "title":
+        return _text(row, key) + (ARCHIVED if row.archived else "")
     if key == "id":
         return str(row.id)
     if key == "due":
@@ -175,9 +181,11 @@ class _Model(QAbstractTableModel):
         row, key = self.rows[index.row()], _KEYS[index.column()]
         if role == Qt.ItemDataRole.DisplayRole:
             return _cell_text(row, key)
+        if role == Qt.ItemDataRole.ForegroundRole and row.archived:
+            return QBrush(QColor(COLORS["muted"]))  # an archived task is greyed out, whatever its deadline
         if key == "deadline":
             if role == Qt.ItemDataRole.DecorationRole:
-                return _dot(row.deadline)
+                return _dot(DEADLINE_CLOSED if row.archived else row.deadline)
             if role == Qt.ItemDataRole.ForegroundRole:
                 return QBrush(QColor(DEADLINE_COLORS[row.deadline][1]))
         if key == "progress":
@@ -226,7 +234,8 @@ class _Delegate(QStyledItemDelegate):
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(COLORS["border"]))
         painter.drawRoundedRect(track, _BAR_HEIGHT / 2, _BAR_HEIGHT / 2)
-        painter.setBrush(QColor(COLORS["accent"]))
+        archived = index.data(Qt.ItemDataRole.ForegroundRole) is not None  # only archived rows set a colour here
+        painter.setBrush(QColor(COLORS["disabled" if archived else "accent"]))
         painter.drawRoundedRect(fill, _BAR_HEIGHT / 2, _BAR_HEIGHT / 2)
         painter.restore()
 
@@ -308,6 +317,10 @@ class TaskTable(QTableView):
         self.empty_label.setVisible(not rows)
         if set(self.selected_ids()) != set(selected):  # the same tasks in another order are not a change
             self.selection_changed.emit()
+
+    def set_empty_text(self, text: str) -> None:
+        """What to say while no row is shown (callers say something else when the workspace has no tasks yet)."""
+        self.empty_label.setText(text)
 
     def _select(self, ids: list[int], current: int | None) -> None:
         """Select the rows of these task numbers (those still in the table) and make `current` the current row."""

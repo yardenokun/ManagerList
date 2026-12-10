@@ -460,6 +460,11 @@ def test_auto_map_normalises_but_does_not_guess():
     assert excel.auto_map([]) == dict.fromkeys(MAPPING)
 
 
+def test_auto_map_ignores_invisible_direction_marks_added_by_other_programs():
+    mapping = excel.auto_map(["\u200fשם המשימה\u200f", "\u2067סטטוס\u2069"])
+    assert mapping["title"] == 0 and mapping["status"] == 1
+
+
 def test_auto_map_of_our_own_export_covers_every_import_field(seeded, tmp_path):
     ws, _ = seeded
     path = tmp_path / "e.xlsx"
@@ -549,11 +554,12 @@ def test_empty_status_uses_the_first_active_not_started_status(ws):
     assert tasks(repo)[0].status_id == first
 
 
-def test_without_a_not_started_status_the_first_active_status_is_used(ws):
+def test_a_database_without_a_not_started_status_gets_the_first_active_status(ws):
     repo = ws.repo
-    repo.set_archived("status", repo.list_items("status")[0]["id"], True)  # "טרם החל" is the only not-started one
+    with repo.conn:
+        repo.conn.execute("UPDATE status SET kind = 'waiting' WHERE kind = 'not_started'")  # the repo refuses this
     excel.commit_import(repo, check(repo, line(title="א")))
-    assert tasks(repo)[0].status_name == "בתהליך"
+    assert tasks(repo)[0].status_id == repo.list_items("status")[0]["id"]
 
 
 def test_lookups_that_do_not_exist_are_created_and_listed(ws):

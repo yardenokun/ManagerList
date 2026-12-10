@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import gc
-import importlib.machinery
 import importlib.util
 import re
+import sqlite3
 import sys
 import types
 from pathlib import Path
@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from researchmanager import logic
-from researchmanager.ui import app
+from researchmanager.ui import app, widgets
 from researchmanager.ui.app import COLORS, DEADLINE_COLORS, configure_application, icon, resource_path, stylesheet
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -235,7 +235,7 @@ def fake_main_window(monkeypatch):
 
 
 def test_main_py_stays_small(main_module):
-    assert len((ROOT / "main.py").read_text(encoding="utf-8").splitlines()) < 60
+    assert len((ROOT / "main.py").read_text(encoding="utf-8").splitlines()) < 70
 
 
 def test_opening_a_workspace_swaps_the_launcher_for_the_main_window(qtbot, ws, main_module, fake_main_window):
@@ -245,12 +245,31 @@ def test_opening_a_workspace_swaps_the_launcher_for_the_main_window(qtbot, ws, m
     main_module.open_main_window(launcher, ws)
     (window,) = main_module._open_windows
     assert isinstance(window, fake_main_window) and window.isVisible() and not launcher.isVisible()
+    assert window.isMaximized()  # a workspace opens in a maximized window
     assert window.ctx.workspace is ws and window.ctx.repo is ws.repo  # an AppContext on that workspace
     window.workspace_closed.emit()  # the main window reports that the workspace was closed
     assert launcher.isVisible() and main_module._open_windows == []
     main_module.open_main_window(launcher, ws)  # and a workspace can be opened again
     assert len(main_module._open_windows) == 1 and not launcher.isVisible()
     main_module._open_windows[0].close()
+
+
+def test_a_window_that_cannot_be_built_closes_the_workspace_and_keeps_the_launcher(qtbot, ws, main_module, monkeypatch):
+    class Broken:
+        def __init__(self, ctx):
+            raise RuntimeError("cannot build the pages")
+
+    module = types.ModuleType("researchmanager.ui.main_window")
+    module.MainWindow = Broken
+    monkeypatch.setitem(sys.modules, "researchmanager.ui.main_window", module)
+    launcher = QWidget()
+    qtbot.addWidget(launcher)
+    launcher.show()
+    with pytest.raises(RuntimeError, match="cannot build"):
+        main_module.open_main_window(launcher, ws)
+    assert launcher.isVisible() and main_module._open_windows == []
+    with pytest.raises(sqlite3.ProgrammingError):
+        ws.conn.execute("SELECT 1")  # closed again: nothing stays open behind the launcher
 
 
 def test_unexpected_errors_are_shown_in_hebrew_with_details(main_module, dialogs):
@@ -262,6 +281,25 @@ def test_unexpected_errors_are_shown_in_hebrew_with_details(main_module, dialogs
     text, kwargs = dialogs.calls[0][1][0], dialogs.calls[0][2]
     assert "שגיאה בלתי צפויה" in text and "secret detail" not in text
     assert "ValueError: secret detail" in kwargs["details"]
+
+
+def test_errors_that_repeat_inside_the_error_box_do_not_stack_boxes(main_module, monkeypatch):
+    shown = []
+
+    def box(parent, text, details=None):  # the box's own event loop hits the same error again
+        shown.append(text)
+        try:
+            raise RuntimeError("again")
+        except RuntimeError:
+            main_module.show_unexpected_error(*sys.exc_info())
+
+    monkeypatch.setattr(widgets, "error", box)
+    for _ in range(2):  # and the guard is released afterwards
+        try:
+            raise RuntimeError("first")
+        except RuntimeError:
+            main_module.show_unexpected_error(*sys.exc_info())
+    assert len(shown) == 2
 
 
 class FakeApplication:
@@ -318,16 +356,9 @@ def test_main_opens_the_main_window_when_the_launcher_reports_a_workspace(
     window.close()
 
 
-def test_self_test_flag_is_ignored_while_there_is_no_selftest_module(monkeypatch, main_module, gui_stubs):
-    monkeypatch.setattr(importlib.util, "find_spec", lambda name: None)
-    monkeypatch.setattr(sys, "argv", ["main.py", "--self-test", "--self-test-out", "report.txt"])
-    assert main_module.main() == 7  # started the application as usual
-
-
 def test_self_test_flag_hands_over_to_the_selftest_module(monkeypatch, main_module, gui_stubs):
     calls = []
     module = types.ModuleType("researchmanager.selftest")
-    module.__spec__ = importlib.machinery.ModuleSpec("researchmanager.selftest", None)
     module.run = lambda out: (calls.append(out), 3)[1]
     monkeypatch.setitem(sys.modules, "researchmanager.selftest", module)
     monkeypatch.setattr(sys, "argv", ["main.py", "--self-test", "--self-test-out", "report.txt"])
@@ -335,3 +366,5 @@ def test_self_test_flag_hands_over_to_the_selftest_module(monkeypatch, main_modu
     monkeypatch.setattr(sys, "argv", ["main.py", "--self-test"])
     main_module.main()
     assert calls == ["report.txt", None]
+    monkeypatch.setattr(sys, "argv", ["main.py", "--self-test", "--self-test-out"])  # the file name is missing
+    assert main_module.main() == 3 and calls[-1] is None

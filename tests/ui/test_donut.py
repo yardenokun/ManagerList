@@ -23,6 +23,7 @@ from researchmanager.ui.donut import (
     DonutChart,
     ElidedLabel,
     count_text,
+    one_line,
     percent_text,
     slice_at_angle,
     slice_colors,
@@ -378,6 +379,25 @@ def test_elided_label_shows_everything_when_there_is_room(qtbot):
     assert label.toolTip() == "דנה אלון"
     label.setText("שם אחר")
     assert label.text() == "שם אחר"
+
+
+def test_one_line_text_has_no_line_breaks_and_no_dangling_bidi_controls():
+    assert one_line("שורה ראשונה\nשורה שנייה\r\nשלישית\u2028רביעית") == "שורה ראשונה שורה שנייה שלישית רביעית"
+    assert one_line("  כותרת\tעם   רווחים  ") == "כותרת עם רווחים"
+    assert one_line("\u202eדנה אלון\u202c") == "דנה אלון"  # an override could reverse the rest of the line
+    assert one_line("\u2067שם\u2069 ושם") == "שם ושם"
+    assert one_line("\u200fשלום\u200e") == "\u200fשלום\u200e"  # plain direction marks are harmless: kept
+    assert one_line("") == ""
+
+
+def test_elided_label_shows_markup_and_line_breaks_as_typed_text(qtbot):
+    label = ElidedLabel()
+    qtbot.addWidget(label)
+    label.resize(400, 24)
+    label.setText("<b>חשוב</b>\nלבדוק")
+    assert label.textFormat() == Qt.TextFormat.PlainText
+    assert QLabel.text(label) == "<b>חשוב</b> לבדוק"
+    assert label.text() == "<b>חשוב</b>\nלבדוק"  # the full text is what was given
 
 
 # ------------------------------------------------------------------------------------------------ empty state

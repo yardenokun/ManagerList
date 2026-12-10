@@ -9,9 +9,18 @@ from datetime import date
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QAbstractButton, QLabel, QLineEdit
+from PySide6.QtWidgets import (
+    QAbstractButton,
+    QComboBox,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QPlainTextEdit,
+    QPushButton,
+    QWidget,
+)
 
 from researchmanager.ui import task_dialog, widgets
 from researchmanager.ui.app import COLORS
@@ -528,8 +537,8 @@ def test_repository_errors_are_shown_inline_and_the_dialog_stays(ctx, org, qtbot
 
 
 def test_a_workspace_without_active_status_reports_it(ctx, org, qtbot):
-    for status in ctx.repo.list_items("status"):
-        ctx.repo.set_archived("status", status["id"], True)
+    with ctx.repo.conn:  # a damaged workspace: the repository itself refuses to archive the last status of a kind
+        ctx.repo.conn.execute("UPDATE status SET archived = 1")
     dlg = new_dialog(ctx, qtbot)
     dlg.title.setText("t")
     dlg.save_button.click()
@@ -943,6 +952,49 @@ def test_the_essentials_fit_without_scrolling(ctx, org, qtbot):
         bottom = widget.mapTo(dlg, rect.bottomLeft()).y()
         assert widget.isVisible() and bottom <= tabs_top and rect.height() >= 28, widget
     assert dlg.save_button.isVisible()
+    dlg.hide()
+
+
+def test_the_window_has_the_standard_buttons_and_is_freely_resizable(ctx, org, qtbot):
+    dlg = new_dialog(ctx, qtbot)
+    flags = dlg.windowFlags()
+    for wanted in (Qt.WindowType.WindowMinMaxButtonsHint, Qt.WindowType.WindowCloseButtonHint,
+                   Qt.WindowType.WindowTitleHint, Qt.WindowType.WindowSystemMenuHint):  # fmt: skip
+        assert flags & wanted, wanted
+    assert not flags & Qt.WindowType.FramelessWindowHint
+    assert dlg.maximumSize() == QSize(16777215, 16777215)  # never limited
+    assert dlg.minimumSize().width() <= 800 and dlg.minimumSize().height() <= 600
+    assert dlg.minimumSizeHint().expandedTo(dlg.minimumSize()) == dlg.minimumSize()  # the minimum is enough
+    dlg.show()
+    qtbot.waitExposed(dlg)
+    for size in (dlg.minimumSize(), QSize(1366, 700), QSize(1920, 1000)):
+        dlg.resize(size)
+        qtbot.wait(20)
+        assert dlg.size() == size
+        assert dlg.tabs.width() > dlg.width() - 60  # the content follows the window
+        assert dlg.save_button.isVisible() and dlg.save_button.geometry().bottom() <= dlg.height()
+    dlg.showMaximized()
+    assert dlg.isMaximized()
+    dlg.showMinimized()
+    assert dlg.isMinimized()
+    dlg.hide()
+
+
+def test_every_tab_fits_the_smallest_window_without_overlap(ctx, org, qtbot):
+    dlg = new_dialog(ctx, qtbot)
+    dlg.resize(dlg.minimumSize())
+    dlg.show()
+    qtbot.waitExposed(dlg)
+    for index in range(dlg.tabs.count()):
+        dlg.tabs.setCurrentIndex(index)
+        qtbot.wait(10)
+        page = dlg.tabs.currentWidget()
+        for widget in page.findChildren(QWidget):
+            if isinstance(widget, (QAbstractButton, QComboBox, QPlainTextEdit, QListWidget)) and widget.isVisible():
+                inside = QRect(widget.mapTo(page, QPoint(0, 0)), widget.size())
+                assert page.rect().contains(inside), (index, widget)  # not cut off by the window
+                if isinstance(widget, (QPushButton, QComboBox)):
+                    assert widget.height() >= 28, (index, widget)
     dlg.hide()
 
 

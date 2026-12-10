@@ -8,6 +8,8 @@ task, import/export) belongs to the main window, not to this page.
 
 from __future__ import annotations
 
+from itertools import pairwise
+
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QComboBox,
@@ -25,9 +27,10 @@ from researchmanager import logic
 from researchmanager.repo import UserError
 from researchmanager.ui import widgets
 from researchmanager.ui.app import COLORS, DEADLINE_COLORS, icon
+from researchmanager.ui import donut
 from researchmanager.ui.donut import GREY, DonutChart, Dot, ElidedLabel, count_text
 from researchmanager.ui.filters import FilterPanel
-from researchmanager.ui.task_table import TaskTable
+from researchmanager.ui.task_table import EMPTY_TEXT, FIRST_USE_TEXT, TaskTable
 
 _BOTH = "סטטוס הביצוע ומצב מועד היעד נבדקים בנפרד: משימה בתהליך שעבר מועד היעד שלה נספרת גם ב״בתהליך״ וגם ב״באיחור״."
 # Summary field, Hebrew label, colour of the dot, tooltip.
@@ -87,6 +90,21 @@ def _titled_card(title: str) -> tuple[QFrame, QHBoxLayout, QVBoxLayout]:
     return card, header, body
 
 
+class _GroupCombo(QComboBox):
+    """The grouping selector. The mouse wheel changes it only while it has the keyboard focus; without the
+    focus the wheel scrolls the page instead of silently regrouping the chart."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)  # the default (WheelFocus) lets the wheel take the focus
+
+    def wheelEvent(self, event) -> None:  # noqa: N802 - Qt override
+        if self.hasFocus():
+            super().wheelEvent(event)
+        else:
+            event.ignore()
+
+
 class _SummaryCard(QFrame):
     """A number with its label and a coloured dot; extra widgets can be added under it (the completion bar)."""
 
@@ -121,6 +139,11 @@ class _SummaryCard(QFrame):
         self.setAccessibleName(f"{self.label}: {text}")
 
 
+def _rate_percent(rate: float) -> int:
+    """The completion rate in whole percent. It never reads 100% while a task is still open (99.6 shows 99)."""
+    return 100 if rate >= 100 else min(int(rate + 0.5), 99)  # half-up, like the progress of a task
+
+
 def _details(row: logic.TaskRow) -> str:
     """'אחראי: דנה אלון · עדיפות: גבוהה · יעד: 12/12/2026' (what is missing is said so)."""
     parts = [
@@ -151,7 +174,7 @@ def _chip(row: logic.TaskRow) -> QFrame:
 
 class _UrgentItem(QFrame):
     """One urgent task: title and deadline chip, then responsible person, priority and due date.
-    A click, Enter or Space asks for the task to be opened; Up/Down walk the list."""
+    A click, Enter or Space asks for the task to be opened; Up/Down walk the list but never leave it."""
 
     clicked = Signal(int)  # task number
 
@@ -163,6 +186,7 @@ class _UrgentItem(QFrame):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFixedHeight(_ITEM_HEIGHT)
         self.setAccessibleName(f"{row.title}, {row.deadline_label}")
+        self.setAccessibleDescription(_details(row))
         title = ElidedLabel(row.title)
         font = title.font()
         font.setBold(True)
@@ -191,7 +215,9 @@ class _UrgentItem(QFrame):
         if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
             self.clicked.emit(self.task_id)
         elif key in (Qt.Key.Key_Down, Qt.Key.Key_Up):
-            self.focusNextPrevChild(key == Qt.Key.Key_Down)
+            neighbour = self.nextInFocusChain() if key == Qt.Key.Key_Down else self.previousInFocusChain()
+            if isinstance(neighbour, _UrgentItem):  # the page keeps the items together in the focus chain
+                self.focusNextPrevChild(key == Qt.Key.Key_Down)  # (scrolls the list to the new item)
         else:
             super().keyPressEvent(event)
 
@@ -222,6 +248,7 @@ class DashboardPage(QScrollArea):
         self.table = TaskTable(compact=True)
         self.count_label = QLabel()
         self.open_button = QPushButton("פתח את כל המשימות")
+        self.open_button.setAutoDefault(True)  # Enter works like Space on the focused button
 
         content = QWidget()
         content.setAutoFillBackground(True)  # the page's own background, whatever the host window is
@@ -248,6 +275,7 @@ class DashboardPage(QScrollArea):
     def _rate_card(self) -> _SummaryCard:
         card = _SummaryCard(RATE_LABEL, COLORS["accent"], RATE_TIP)
         self.rate_bar.setRange(0, 100)
+        self.rate_bar.setAccessibleName(RATE_LABEL)
         note = QLabel(RATE_NOTE)
         note.setObjectName("muted")
         font = note.font()
@@ -259,7 +287,7 @@ class DashboardPage(QScrollArea):
         return card
 
     def _group_combo(self) -> QComboBox:
-        combo = QComboBox()
+        combo = _GroupCombo()
         combo.setAccessibleName("התפלגות לפי")
         for key, (label, _id_attr, _name_attr) in logic.GROUPINGS.items():
             combo.addItem(label, key)
@@ -269,6 +297,7 @@ class DashboardPage(QScrollArea):
             index = combo.findData("department")
         combo.setCurrentIndex(index)
         combo.currentIndexChanged.connect(self._group_changed)
+        self.ctx.prefs_changed.connect(self._group_pref_changed)
         return combo
 
     def _cards_row(self) -> QHBoxLayout:
@@ -296,9 +325,7 @@ class DashboardPage(QScrollArea):
         self.urgent_scroll.setWidget(self._urgent_list)
         self.urgent_scroll.setWidgetResizable(True)
         self.urgent_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.urgent_scroll.setFocusPolicy(
-            Qt.FocusPolicy.NoFocus
-        )  # the items take the focus, not their scroll area
+        self.urgent_scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # the items take the focus, not the area
         self.urgent_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.urgent_scroll.viewport().setAutoFillBackground(False)
         self._urgent_list.setAutoFillBackground(False)
@@ -336,18 +363,29 @@ class DashboardPage(QScrollArea):
         """Redraws every part of the page from the tasks that match the shared filters."""
         self._pending.stop()
         rows = self.ctx.filtered()
+        first_use = not any(not r.archived for r in self.ctx.tasks())  # nothing entered yet, not "filtered away"
+        self.donut.empty_text = donut.FIRST_USE_TEXT if first_use else donut.EMPTY_TEXT
+        self.table.set_empty_text(FIRST_USE_TEXT if first_use else EMPTY_TEXT)
         self._show_cards(logic.summarize(rows))
         self._show_distribution(rows)
         self._show_urgent(rows)
         self.table.set_rows(rows)
         self.count_label.setText(count_text(len(rows)))
+        self._set_tab_order()
+
+    def _set_tab_order(self) -> None:
+        """Tab follows the reading order of the page: grouping, legend, urgent tasks, then the table card. The
+        legend rows and urgent items are new widgets after every redraw and would otherwise be visited last."""
+        chain = [self.group_combo, *self.donut.rows, *self.urgent_items, self.open_button, self.table]
+        for before, after in pairwise(chain):
+            self.setTabOrder(before, after)
 
     def _show_cards(self, summary: logic.Summary) -> None:
         for key, _label, _color, _tip in CARDS:
             self.cards[key].set_value(str(getattr(summary, key)))
-        rate = summary.completion_rate
-        self.cards["rate"].set_value("—" if rate is None else f"{rate:.0f}%")
-        self.rate_bar.setValue(0 if rate is None else round(rate))
+        rate = None if summary.completion_rate is None else _rate_percent(summary.completion_rate)
+        self.cards["rate"].set_value("—" if rate is None else f"{rate}%")
+        self.rate_bar.setValue(rate or 0)
 
     def _show_distribution(self, rows: list[logic.TaskRow]) -> None:
         self.donut.set_slices(logic.distribution(rows, self.group_combo.currentData()), len(rows))
@@ -375,12 +413,18 @@ class DashboardPage(QScrollArea):
 
     def _group_changed(self) -> None:
         """The grouping is a view setting of this workspace: remember it; the filters stay as they are."""
-        self.ctx.workspace.prefs["group_by"] = self.group_combo.currentData()
         try:
-            self.ctx.workspace.save_prefs()
+            self.ctx.set_pref("group_by", self.group_combo.currentData())
         except UserError as exc:
             widgets.error(self, str(exc))
         self._show_distribution(self.ctx.filtered())
+        self._set_tab_order()
+
+    def _group_pref_changed(self) -> None:
+        """The settings page changed the default grouping: show it."""
+        index = self.group_combo.findData(self.ctx.workspace.prefs.get("group_by"))
+        if index >= 0 and index != self.group_combo.currentIndex():
+            self.group_combo.setCurrentIndex(index)  # fires _group_changed, which redraws
 
     def _open_task(self, task_id: int) -> None:
         self.ctx.edit_task(task_id, parent=self)

@@ -46,6 +46,7 @@ _TASK_DATES = {
     "completed_date": "תאריך השלמה",
 }
 _TASK_TEXTS = ("description", "notes", "folder")
+_REQUIRED_KINDS = ("done", "not_started")  # an active status of each of these kinds must always remain
 _USAGE_COLUMN = {table: col for col, (table, _) in _TASK_REFS.items() if table != "person"}
 # SQLite errors that mean "cannot write right now" (as opposed to a bug in a query)
 _CANNOT_WRITE = (
@@ -260,10 +261,39 @@ class Repo:
         values = _extras(_lookup_table(table), {k: v for k, v in fields.items() if k != "name"})
         if "name" in fields:
             values["name"] = _clean_name(fields["name"])
-        self._update(table, item_id, values)
+        if "kind" in values:
+            self._keep_required_status(item_id, new_kind=values["kind"])
+        with self.transaction():
+            self._update(table, item_id, values)
+            if "kind" in values:  # the completion date exists exactly while the status is of kind 'done'
+                if values["kind"] == "done":
+                    self.conn.execute(
+                        "UPDATE task SET completed_date = ? WHERE status_id = ? AND completed_date IS NULL",
+                        (date.today().isoformat(), item_id),
+                    )
+                else:
+                    self.conn.execute(
+                        "UPDATE task SET completed_date = NULL WHERE status_id = ?", (item_id,)
+                    )
 
     def set_archived(self, table: str, item_id: int, flag: bool) -> None:
+        """Archive or restore an item. The last active 'done' / 'not_started' status cannot be archived."""
+        if table == "status" and flag:
+            self._keep_required_status(item_id, new_kind=None)
         self._update(_lookup_table(table), item_id, {"archived": int(flag)})
+
+    def _keep_required_status(self, status_id: int, new_kind: str | None) -> None:
+        """Refuse archiving (new_kind None) or re-typing the only active status of kind done / not_started."""
+        row = self.conn.execute("SELECT kind, archived FROM status WHERE id = ?", (status_id,)).fetchone()
+        if row is None or row["archived"] or row["kind"] not in _REQUIRED_KINDS or new_kind == row["kind"]:
+            return
+        others = self.conn.execute(
+            "SELECT COUNT(*) FROM status WHERE kind = ? AND archived = 0 AND id <> ?",
+            (row["kind"], status_id),
+        ).fetchone()[0]
+        if not others:
+            label = logic.KIND_LABELS[row["kind"]]
+            raise UserError(f'חייב להישאר לפחות סטטוס פעיל אחד מסוג "{label}"')
 
     def move_item(self, table: str, item_id: int, delta: int) -> None:
         """Move one step up (-1) or down (+1) among the items with the same archived state."""
@@ -292,6 +322,8 @@ class Repo:
 
     def _move(self, table: str, item_id: int, delta: int, scope: str = "1 = 1", args: tuple = ()) -> None:
         """Swap an item with its neighbour and renumber `sort` 1..n (robust against gaps and ties)."""
+        if delta not in (-1, 1):
+            raise ValueError("an item moves one step at a time (-1 or +1)")
         self._require(table, item_id)
         rows = self.conn.execute(
             f"SELECT id, archived FROM {table} WHERE {scope} ORDER BY sort, id", args
@@ -437,10 +469,15 @@ class Repo:
         return task
 
     def find_task_ids(self, title: str, responsible_id: int | None, current_due: str | None) -> list[int]:
-        """Tasks with the same normalised title, responsible person and current due date (duplicate detection)."""
+        """Tasks with the same normalised title, responsible person and current due date (duplicate detection).
+
+        A date that cannot be read matches nothing (it is not the same as "no date").
+        """
+        due = logic.iso(current_due)
+        if due is None and current_due not in (None, ""):
+            return []
         rows = self.conn.execute(
-            "SELECT id, title FROM task WHERE responsible_id IS ? AND current_due IS ?",
-            (responsible_id, logic.iso(current_due)),
+            "SELECT id, title FROM task WHERE responsible_id IS ? AND current_due IS ?", (responsible_id, due)
         )
         wanted = logic.norm(title)
         return [r["id"] for r in rows if logic.norm(r["title"]) == wanted]
@@ -514,7 +551,7 @@ class Repo:
             if first is None:
                 raise UserError("לא הוגדרו סטטוסים פעילים. יש להגדיר סטטוס בהגדרות")
             row["status_id"] = first["id"]
-        self._check_subtopic(row)
+        self._check_subtopic(row, old)
         # The original deadline is set once (from the first current deadline) and never follows later revisions.
         row["original_due"] = row["original_due"] or (old or {}).get("original_due") or row["current_due"]
         kind = self.conn.execute("SELECT kind FROM status WHERE id = ?", (row["status_id"],)).fetchone()[
@@ -533,7 +570,7 @@ class Repo:
         if found["archived"] and not already_on_task:
             raise UserError("לא ניתן לבחור פריט שהועבר לארכיון")
 
-    def _check_subtopic(self, row: dict) -> None:
+    def _check_subtopic(self, row: dict, old: dict | None) -> None:
         """A subtopic belongs to one subject: fill in the subject when missing, refuse a mismatch."""
         if row["subtopic_id"] is None:
             return
@@ -541,6 +578,9 @@ class Repo:
             "SELECT subject_id FROM subtopic WHERE id = ?", (row["subtopic_id"],)
         ).fetchone()[0]
         if row["subject_id"] is None:
+            self._check_choice(
+                "subject", owner, already_on_task=old is not None and old["subject_id"] == owner
+            )
             row["subject_id"] = owner
         elif row["subject_id"] != owner:
             raise UserError("תת־הנושא אינו שייך לנושא שנבחר")

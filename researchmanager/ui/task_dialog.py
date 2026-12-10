@@ -249,7 +249,8 @@ class TaskDialog(QDialog):
         self._user_units: set[str] = set()  # organisational units chosen by the user (never overwritten)
         self.setWindowTitle("הוספת משימה" if task_id is None else f"עריכת משימה #{task_id}")
         self.setModal(True)
-        self.setMinimumWidth(800)
+        self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowMinMaxButtonsHint)
+        self.setMinimumSize(780, 560)
         self.resize(820, 590)
         self._statuses = {s["id"]: s for s in self.repo.list_items("status", include_archived=True)}
         self._people = {p["id"]: p for p in self.repo.list_people(include_archived=True)}
@@ -467,10 +468,9 @@ class TaskDialog(QDialog):
         self.copy_steps.toggled.connect(self._steps_source_changed)
 
     def _default_status(self) -> int | None:
-        """The first active status of kind 'not started' (else the first active status)."""
-        active = [s for s in self._statuses.values() if not s["archived"]]
-        first = next((s for s in active if s["kind"] == "not_started"), active[0] if active else None)
-        return first["id"] if first else None
+        """The first active status of kind 'not started'."""
+        wanted = (s["id"] for s in self._statuses.values() if s["kind"] == "not_started" and not s["archived"])
+        return next(wanted, None)
 
     def _load(self, task: dict) -> None:
         """Fills the whole form from `task` (task columns, "participants", "steps"; a missing key = empty)."""

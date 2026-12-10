@@ -11,7 +11,7 @@ import os
 import traceback
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 from researchmanager import APP_NAME, workspace
 from researchmanager.repo import UserError
 from researchmanager.ui import widgets
-from researchmanager.ui.app import COLORS, icon
+from researchmanager.ui.app import COLORS, icon, resource_path
 from researchmanager.ui.widgets import LtrLabel, LtrLineEdit, ltr
 
 PATH_ROLE = Qt.ItemDataRole.UserRole
@@ -55,6 +55,7 @@ class CreateDialog(QDialog):
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
+        self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowMinMaxButtonsHint)
         self.setWindowTitle("יצירת סביבת עבודה חדשה")
         self.setMinimumWidth(580)
         self.created: workspace.Workspace | None = None  # set when the workspace was created
@@ -64,6 +65,7 @@ class CreateDialog(QDialog):
         self.target = LtrLabel()
         self.problem = QLabel()
         self.problem.setObjectName("error")
+        self.problem.setTextFormat(Qt.TextFormat.PlainText)
         self.problem.setWordWrap(True)
         self.problem.hide()
         browse = QPushButton("עיון...")
@@ -88,6 +90,7 @@ class CreateDialog(QDialog):
         layout.setSpacing(12)
         layout.addLayout(form)
         layout.addWidget(self.problem)
+        layout.addStretch(1)  # a larger window gives the extra room to the empty space, not to the message
         layout.addWidget(buttons)
         self.folder.textChanged.connect(self._update_target)
         self.name.textChanged.connect(self._update_target)
@@ -110,14 +113,18 @@ class CreateDialog(QDialog):
             return
         if not _confirm_warnings(self, os.path.join(folder, name), "ליצור את סביבת העבודה כאן בכל זאת?"):
             return
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            self.created = workspace.create_workspace(folder, name)
+            # the file-system questions about the chosen place (a dead network drive can take minutes) go to a
+            # worker thread; the dialog stays painted. Only then the (fast) creation itself runs here.
+            checked = widgets.run_and_wait(self, workspace.check_new_workspace, folder, name)
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                self.created = workspace.create_workspace(folder, name, checked)
+            finally:
+                QApplication.restoreOverrideCursor()
         except UserError as e:
             self._show_problem(str(e))
             return
-        finally:
-            QApplication.restoreOverrideCursor()
         super().accept()
 
     def _show_problem(self, text: str) -> None:
@@ -128,6 +135,7 @@ class CreateDialog(QDialog):
 def _recent_row(entry: dict, on_remove) -> QWidget:
     """One remembered workspace: name, path (left to right) and the fixed status text 'not checked'."""
     name = QLabel(entry["name"])
+    name.setTextFormat(Qt.TextFormat.PlainText)  # a workspace called "<b>x</b>" is listed as typed
     name.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
     name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
     font = name.font()
@@ -169,12 +177,26 @@ class LauncherWindow(QWidget):
         self.setMinimumSize(800, 560)
         self._check_id = 0  # the folder check in progress; cancelling changes it, so a late result is ignored
 
+        logo = QLabel()
+        logo.setPixmap(QIcon(str(resource_path("app.ico"))).pixmap(128, 128))
         title = QLabel(APP_NAME)
         title.setObjectName("title")
-        title.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         subtitle = QLabel("ניהול משימות לעבודת מחקר")
         subtitle.setObjectName("muted")
-        subtitle.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute  # Latin text must not jump to the left
+        title.setAlignment(right)
+        subtitle.setAlignment(right)
+        names = QVBoxLayout()
+        names.addStretch(1)
+        names.addWidget(title)
+        names.addWidget(subtitle)
+        names.addStretch(1)
+        header = QHBoxLayout()
+        header.setSpacing(16)
+        header.addStretch(1)
+        header.addWidget(logo)  # right-to-left: the icon is on the right, the name next to it
+        header.addLayout(names)
+        header.addStretch(1)
         footer = QLabel("הנתונים נשמרים במחשב זה בלבד. התוכנה אינה מתחברת לאינטרנט.")
         footer.setObjectName("muted")
         footer.setAlignment(Qt.AlignmentFlag.AlignHCenter)
@@ -204,9 +226,8 @@ class LauncherWindow(QWidget):
         layout = QVBoxLayout(column)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(16)
-        layout.addWidget(title)
-        layout.addWidget(subtitle)
-        layout.addSpacing(16)
+        layout.addLayout(header)
+        layout.addSpacing(8)
         layout.addWidget(self.content, 1)
         layout.addWidget(self.busy)
         layout.addWidget(footer)
@@ -361,8 +382,8 @@ class LauncherWindow(QWidget):
         self._set_busy(False)
         try:
             opened = workspace.open_workspace(path)
-        except UserError as e:
-            widgets.error(self, str(e))
+        except Exception as e:  # a UserError, or something unexpected: the user always gets a message
+            self._report(e)
             return
         self._opened(opened)
 
@@ -370,11 +391,15 @@ class LauncherWindow(QWidget):
         if check != self._check_id:
             return
         self._set_busy(False)
+        self._report(exc)
+
+    def _report(self, exc: Exception) -> None:
+        """A UserError has its own Hebrew text; anything else gets a general message with the technical details."""
         if isinstance(exc, UserError):
             widgets.error(self, str(exc))
         else:
             details = "".join(traceback.format_exception(exc))
-            widgets.error(self, "לא ניתן לבדוק את התיקייה שנבחרה", details=details)
+            widgets.error(self, "לא ניתן לפתוח את סביבת העבודה שנבחרה", details=details)
 
     def cancel_check(self) -> None:
         """Stops waiting for the folder check; its result, if it ever arrives, is ignored."""
@@ -387,5 +412,12 @@ class LauncherWindow(QWidget):
         self.busy.setVisible(busy)
 
     def _opened(self, opened: workspace.Workspace) -> None:
-        workspace.add_recent(opened.name, str(opened.folder))
+        """Remembers a workspace that was created, opened or imported and hands it over."""
+        try:
+            name = opened.name  # the first read of the database: a damaged one fails here, after every check
+        except Exception as e:
+            opened.close()
+            self._report(e)
+            return
+        workspace.add_recent(name, str(opened.folder))
         self.workspace_opened.emit(opened)
