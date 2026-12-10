@@ -252,7 +252,7 @@ def test_hostile_names_are_listed_verbatim_and_select_the_right_id(qtbot, ctx, d
     for name in names:
         try:
             added[name] = ctx.repo.add_item("branch", name)
-        except Exception:  # noqa: BLE001 - the repository may refuse a blank name; the others must work
+        except Exception:
             continue
     ctx.refresh()
     panel = FilterPanel(ctx)

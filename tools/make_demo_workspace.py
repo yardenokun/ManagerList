@@ -13,8 +13,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from manager_ist.repo import Repo, UserError  # noqa: E402
-from manager_ist.workspace import Workspace, create_workspace  # noqa: E402
+from manager_ist.repo import Repo, UserError
+from manager_ist.workspace import Workspace, create_workspace
 
 DEMO_NAME = "סביבת עבודה לדוגמה (נתונים מדומים)"
 SEED = 20260101

@@ -20,7 +20,7 @@ from manager_ist.ui.widgets import SearchBox
 class _ColumnMenu(QMenu):
     """A menu whose checkable entries toggle without closing it, so several columns can be changed in one go."""
 
-    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def mouseReleaseEvent(self, event) -> None:
         action = self.actionAt(event.position().toPoint())
         if action is not None and action.isCheckable() and action.isEnabled():
             action.trigger()

@@ -8,9 +8,9 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 # `manager_ist` and `tools` are importable without installing the project
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import pytest  # noqa: E402
+import pytest
 
-from manager_ist.workspace import create_workspace  # noqa: E402
+from manager_ist.workspace import create_workspace
 
 _network_blocked = False
 

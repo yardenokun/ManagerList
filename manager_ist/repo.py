@@ -468,20 +468,6 @@ class Repo:
         task["steps"] = [{"id": s["id"], "title": s["title"], "done": bool(s["done"])} for s in steps]
         return task
 
-    def find_task_ids(self, title: str, responsible_id: int | None, current_due: str | None) -> list[int]:
-        """Tasks with the same normalised title, responsible person and current due date (duplicate detection).
-
-        A date that cannot be read matches nothing (it is not the same as "no date").
-        """
-        due = logic.iso(current_due)
-        if due is None and current_due not in (None, ""):
-            return []
-        rows = self.conn.execute(
-            "SELECT id, title FROM task WHERE responsible_id IS ? AND current_due IS ?", (responsible_id, due)
-        )
-        wanted = logic.norm(title)
-        return [r["id"] for r in rows if logic.norm(r["title"]) == wanted]
-
     # ----------------------------------------------------------------------------------------- writing tasks
 
     def save_task(self, data: dict, participants: list[int], steps: list[dict]) -> int:

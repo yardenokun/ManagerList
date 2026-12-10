@@ -432,17 +432,17 @@ class FakeFileDialog:
     answer = ""
 
     @classmethod
-    def getExistingDirectory(cls, parent, title, start):  # noqa: N802
+    def getExistingDirectory(cls, parent, title, start):
         cls.calls.append(("folder", title, start))
         return cls.answer
 
     @classmethod
-    def getOpenFileName(cls, parent, title, start, name_filter):  # noqa: N802
+    def getOpenFileName(cls, parent, title, start, name_filter):
         cls.calls.append(("open", title, start, name_filter))
         return cls.answer, ""
 
     @classmethod
-    def getSaveFileName(cls, parent, title, start, name_filter):  # noqa: N802
+    def getSaveFileName(cls, parent, title, start, name_filter):
         cls.calls.append(("save", title, start, name_filter))
         return cls.answer, ""
 

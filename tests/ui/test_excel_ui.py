@@ -65,10 +65,6 @@ def titles(repo):
     return [t.title for t in repo.all_tasks(date(2026, 12, 10))]
 
 
-def task_status_id(repo, kind):
-    return next(s["id"] for s in repo.list_items("status") if s["kind"] == kind)
-
-
 @pytest.fixture
 def sample_ctx(ctx):
     """A workspace that already holds the task that row 2 of SAMPLE duplicates."""

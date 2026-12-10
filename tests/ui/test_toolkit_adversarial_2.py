@@ -23,7 +23,6 @@ KEYS = [c[0] for c in COLUMNS]
 
 # the width the tasks page gives its table: window - sidebar (210) - page margins (2 x 16)
 TABLE_AT_1366 = 1366 - 210 - 32
-TABLE_AT_1100 = 1100 - 210 - 32
 
 
 def make_row(task_id: int, days: int | None = 5, kind: str = "in_progress", **fields) -> TaskRow:

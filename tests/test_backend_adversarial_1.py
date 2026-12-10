@@ -431,16 +431,6 @@ def test_subtopics_are_moved_inside_their_own_subject_only(repo):
     assert [s["id"] for s in repo.list_subtopics(s2)] == b
 
 
-def test_find_task_ids_ignores_niqqud_final_letters_case_and_date_format(repo):
-    person = repo.add_person("דנה")
-    tid = new_task(repo, "בדיקת שָׁלוֹם  ALPHA", responsible_id=person, current_due="2026-03-05")
-    assert repo.find_task_ids("בדיקת שלום alpha", person, "05/03/2026") == [tid]
-    assert repo.find_task_ids("בדיקת שלום alpha", person, date(2026, 3, 5)) == [tid]
-    assert repo.find_task_ids("בדיקת שלום alpha", None, "2026-03-05") == []
-    assert repo.find_task_ids("בדיקת שלום alpha", person, None) == []
-    assert repo.find_task_ids("בדיקת שלום alpha", person, "2026-03-06") == []
-
-
 def test_very_long_titles_and_notes_round_trip(repo):
     title = ("כותרת ארוכה מאוד " * 8000).strip()
     notes = "הערה\n" * 50_000

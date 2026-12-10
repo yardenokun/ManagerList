@@ -1,7 +1,7 @@
-# מנהל-יסט (Manager-ist) — Phase 1 design (the contract every module is built against)
+# מנהל-יסט (Manager-ist) — Phase 1 design (the contract the modules are built against)
 
 Requirements: `docs/PHASE1_SPEC.md` (the user's words; they win over this file). This file only decides
-*how*, keeps the code small, and fixes the interfaces so several people can work in parallel.
+*how*, keeps the code small, and fixes the interfaces between the modules.
 
 ## 0. Principles
 - **Small and plain.** Plain functions and a few classes. No plugin systems, registries, base-class hierarchies,
@@ -16,33 +16,33 @@ Requirements: `docs/PHASE1_SPEC.md` (the user's words; they win over this file).
   (+defusedxml). No other runtime dependency. No network access of any kind. No C/JS needed.
 - Run everything through uv: `set UV_SYSTEM_CERTS=1`, `uv run pytest -q`, `uv run ruff check .` (line length 110).
 
-## 1. Module map and owners
+## 1. Module map
 ```
 main.py                       entry point; `--self-test` runs manager_ist/selftest.py (used on the built EXE)
 manager_ist/
   selftest.py                 checks of the packaged exe: SQLite, Qt plugins, icons, Excel, backup, main window
-  logic.py                    DONE. Pure rules + TaskRow/Filters dataclasses (read it first)
-  db.py                       schema, create/connect/header check, default data      (backend)
-  repo.py                     class Repo: all SQL                                    (backend)
-  workspace.py                workspace folder, backups, recents, path warnings      (backend)
-  excel.py                    xlsx export / workbook refresh / import parsing        (excel)
-  ui/app.py                   QApplication setup (RTL, Hebrew Qt strings), light theme, icons   (shell)
-  ui/widgets.py               message boxes, file pickers, date field, LTR label, worker thread  (shell)
-  ui/context.py               AppContext (workspace, repo, shared filters, cached rows)          (shell)
-  ui/launcher.py              workspace launcher window                              (shell)
-  ui/filters.py               FilterPanel                                            (toolkit)
-  ui/task_table.py            TaskTable widget (deadline chips, progress bars)       (toolkit)
-  ui/donut.py                 DonutChart widget                                      (dashboard)
-  ui/dashboard.py             DashboardPage                                          (dashboard)
-  ui/tasks_page.py            TasksPage                                              (tasks)
-  ui/task_dialog.py           TaskDialog (add / edit)                                (tasks)
-  ui/settings_page.py         SettingsPage (12 sections)                             (settings)
-  ui/settings_lists.py        the list editors the settings sections are made of     (settings)
-  ui/excel_ui.py              import wizard, export/refresh dialogs                  (excel)
-  ui/main_window.py           MainWindow: right sidebar, header, page stack          (integration, last)
+  logic.py                    Pure rules + TaskRow/Filters dataclasses (read it first)
+  db.py                       schema, create/connect/header check, default data
+  repo.py                     class Repo: all SQL
+  workspace.py                workspace folder, backups, recents, path warnings
+  excel.py                    xlsx export / workbook refresh / import parsing
+  ui/app.py                   QApplication setup (RTL, Hebrew Qt strings), light theme, icons
+  ui/widgets.py               message boxes, file pickers, date field, LTR label, worker thread
+  ui/context.py               AppContext (workspace, repo, shared filters, cached rows)
+  ui/launcher.py              workspace launcher window
+  ui/filters.py               FilterPanel
+  ui/task_table.py            TaskTable widget (deadline chips, progress bars)
+  ui/donut.py                 DonutChart widget
+  ui/dashboard.py             DashboardPage
+  ui/tasks_page.py            TasksPage
+  ui/task_dialog.py           TaskDialog (add / edit)
+  ui/settings_page.py         SettingsPage (12 sections)
+  ui/settings_lists.py        the list editors the settings sections are made of
+  ui/excel_ui.py              import wizard, export/refresh dialogs
+  ui/main_window.py           MainWindow: right sidebar, header, page stack
 tools/make_demo_workspace.py  dev tool: builds a clearly-marked FICTIONAL demo workspace (not shipped, not in the UI)
 tests/                        pytest + pytest-qt (offscreen), conftest.py with fixtures
-packaging/Manager-ist.spec, build.bat, run.bat     (integration, last)
+packaging/Manager-ist.spec, build.bat, run.bat
 ```
 Pages are ordinary widgets: `DashboardPage(ctx, parent=None)`, `TasksPage(ctx, parent=None)`,
 `SettingsPage(ctx, parent=None)`. They refresh themselves when `ctx.data_changed` / `ctx.filters.changed` fire.

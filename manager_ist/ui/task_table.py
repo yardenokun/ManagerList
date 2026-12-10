@@ -164,13 +164,13 @@ class _Model(QAbstractTableModel):
         super().__init__(parent)
         self.rows: list[TaskRow] = []
 
-    def rowCount(self, parent=QModelIndex()) -> int:  # noqa: B008, N802
+    def rowCount(self, parent=QModelIndex()) -> int:  # noqa: B008
         return 0 if parent.isValid() else len(self.rows)
 
-    def columnCount(self, parent=QModelIndex()) -> int:  # noqa: B008, N802
+    def columnCount(self, parent=QModelIndex()) -> int:  # noqa: B008
         return 0 if parent.isValid() else len(COLUMNS)
 
-    def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):  # noqa: N802
+    def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
         if orientation == Qt.Orientation.Horizontal and role == Qt.ItemDataRole.DisplayRole:
             return COLUMNS[section][1]
         return None
@@ -204,7 +204,7 @@ class _Model(QAbstractTableModel):
 class _Delegate(QStyledItemDelegate):
     """Draws the slim bar of the progress column, a focus mark, and a tooltip for text that does not fit."""
 
-    def initStyleOption(self, option, index) -> None:  # noqa: N802
+    def initStyleOption(self, option, index) -> None:
         super().initStyleOption(option, index)
         colour = index.data(Qt.ItemDataRole.ForegroundRole)
         if colour is not None:  # the text of a selected row keeps its deadline colour
@@ -239,7 +239,7 @@ class _Delegate(QStyledItemDelegate):
         painter.drawRoundedRect(fill, _BAR_HEIGHT / 2, _BAR_HEIGHT / 2)
         painter.restore()
 
-    def helpEvent(self, event, view, option, index) -> bool:  # noqa: N802
+    def helpEvent(self, event, view, option, index) -> bool:
         text = index.data(Qt.ItemDataRole.DisplayRole)
         if event.type() == QEvent.Type.ToolTip and not index.data(Qt.ItemDataRole.ToolTipRole) and text:
             if option.fontMetrics.horizontalAdvance(text) + _DOT + 24 > option.rect.width():
@@ -401,7 +401,7 @@ class TaskTable(QTableView):
 
     # ---- events ---------------------------------------------------------------------------------------
 
-    def viewportEvent(self, event) -> bool:  # noqa: N802
+    def viewportEvent(self, event) -> bool:
         """Keep the title column and the empty-state label fitted whenever the visible area changes size."""
         handled = super().viewportEvent(event)
         if event.type() == QEvent.Type.Resize:
@@ -412,7 +412,7 @@ class TaskTable(QTableView):
     def _activated(self, index: QModelIndex) -> None:
         self.task_activated.emit(self._model.rows[index.row()].id)
 
-    def contextMenuEvent(self, event: QContextMenuEvent) -> None:  # noqa: N802
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
         """Right click (on a row) or the menu key (on the current row) asks the page for a context menu."""
         if event.reason() == QContextMenuEvent.Reason.Keyboard:
             index = self.currentIndex()

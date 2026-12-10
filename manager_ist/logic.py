@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 
 # --------------------------------------------------------------------------------------------------
 # Statuses and deadlines
@@ -250,9 +250,6 @@ class Filters:
         n += 1 if self.text.strip() else 0
         return n
 
-    def is_empty(self) -> bool:
-        return self.active_count() == 0
-
     def copy(self, **changes) -> Filters:
         return replace(self, **changes)
 
@@ -422,9 +419,3 @@ def urgent_tasks(rows: list[TaskRow], rules: list[str], limit: int = DEFAULT_URG
     open_rows.sort(key=lambda r: ([_urgency_key(r, c) for c in rules], r.id))
     return open_rows[:limit]
 
-
-def month_range(year: int, month: int) -> tuple[str, str]:
-    """First and last ISO day of a month (convenience for the UI)."""
-    first = date(year, month, 1)
-    nxt = date(year + (month == 12), month % 12 + 1, 1)
-    return first.isoformat(), (nxt - timedelta(days=1)).isoformat()

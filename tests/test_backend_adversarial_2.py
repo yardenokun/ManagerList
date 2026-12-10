@@ -364,15 +364,6 @@ def test_moving_by_two_places_keeps_the_other_items_in_order(ws):
     assert [b["name"] for b in ws.repo.list_items("branch")] == ["b", "c", "a", "d"]
 
 
-def test_find_task_ids_does_not_treat_an_unreadable_date_as_no_date(ws):
-    ws.repo.save_task({"title": "משימה ללא מועד"}, [], [])
-    try:
-        found = ws.repo.find_task_ids("משימה ללא מועד", None, "not a date")
-    except UserError:
-        return
-    assert found == []
-
-
 def test_a_subtopic_cannot_smuggle_in_an_archived_subject(ws):
     """DESIGN: archived items can stay on an existing task but cannot be newly chosen."""
     repo = ws.repo
@@ -413,7 +404,7 @@ def test_a_connection_cannot_be_used_from_another_thread(ws):
     def use():
         try:
             ws.repo.list_items("branch")
-        except BaseException as e:  # noqa: BLE001 - the whole point is to see what happens
+        except BaseException as e:
             caught.append(e)
 
     thread = threading.Thread(target=use)
@@ -429,7 +420,7 @@ def test_check_workspace_is_safe_in_worker_threads_while_the_gui_thread_writes(w
         try:
             for _ in range(10):
                 check_workspace(str(ws.folder))
-        except BaseException as e:  # noqa: BLE001
+        except BaseException as e:
             errors.append(e)
 
     threads = [threading.Thread(target=worker) for _ in range(6)]

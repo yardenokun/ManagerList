@@ -80,7 +80,7 @@ class _Combo(QComboBox):
         too_long = self.fontMetrics().horizontalAdvance(text) > self._option()[1]
         self.setToolTip(text if too_long else "")
 
-    def paintEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, event) -> None:
         painter = QStylePainter(self)
         painter.setPen(self.palette().color(QPalette.ColorRole.Text))
         option, width = self._option()
@@ -88,7 +88,7 @@ class _Combo(QComboBox):
         painter.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, option)
         painter.drawControl(QStyle.ControlElement.CE_ComboBoxLabel, option)
 
-    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._update_tip()
 
@@ -97,7 +97,7 @@ class _WheelGuard(QObject):
     """Event filter: a field without the keyboard focus passes the mouse wheel on to the page, so scrolling a page
     with the pointer over a filter never changes the filter."""
 
-    def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt override
+    def eventFilter(self, obj, event) -> bool:
         if event.type() == QEvent.Type.Wheel and not obj.hasFocus():
             event.ignore()
             return True
@@ -303,7 +303,7 @@ class FilterPanel(QFrame):
 
     # ---- layout -----------------------------------------------------------------------------------------
 
-    def resizeEvent(self, event) -> None:  # noqa: N802
+    def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._arrange()
 

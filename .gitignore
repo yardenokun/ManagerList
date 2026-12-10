@@ -14,4 +14,3 @@ workspace.db
 workspace.db.creating
 *.partial
 *.xlsx
-!docs/*.xlsx

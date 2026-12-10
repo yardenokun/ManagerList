@@ -314,7 +314,7 @@ class LauncherWindow(QWidget):
 
     # ------------------------------------------------------------------ recents (text only)
 
-    def showEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def showEvent(self, event) -> None:
         super().showEvent(event)
         self.reload_recents()  # after a workspace was closed the list has changed
 

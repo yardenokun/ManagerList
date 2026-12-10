@@ -689,7 +689,7 @@ class TaskDialog(QDialog):
         else:
             super().reject()
 
-    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def keyPressEvent(self, event) -> None:
         """Ctrl+Enter saves. Enter alone never does (it only works on a focused button, which handles it itself)."""
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             if event.modifiers() & Qt.KeyboardModifier.ControlModifier:

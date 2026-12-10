@@ -66,14 +66,10 @@ def test_iso_and_fmt_date():
     assert logic.fmt_date("bad") == ""
 
 
-def test_weekday_name_and_month_range():
+def test_weekday_name():
     assert logic.weekday_name(date(2026, 12, 10)) == "חמישי"  # a Thursday
     assert logic.weekday_name(date(2026, 12, 13)) == "ראשון"
     assert logic.weekday_name(date(2026, 12, 12)) == "שבת"
-    assert logic.month_range(2026, 12) == ("2026-12-01", "2026-12-31")
-    assert logic.month_range(2028, 2) == ("2028-02-01", "2028-02-29")
-    assert logic.month_range(2027, 2) == ("2027-02-01", "2027-02-28")
-    assert logic.month_range(2026, 1) == ("2026-01-01", "2026-01-31")
 
 
 # ------------------------------------------------------------------------------------------ deadlines
@@ -689,7 +685,7 @@ def test_norm():
 
 
 def test_filter_counting_and_copy():
-    assert Filters().is_empty()
+    assert Filters().active_count() == 0
     assert Filters().active_count() == 0
     f = Filters(branch_id=1, department_id=2)
     assert f.active_count() == 2
@@ -702,7 +698,7 @@ def test_filter_counting_and_copy():
     g = f.copy(branch_id=None, status_id=3)
     assert (g.branch_id, g.department_id, g.status_id) == (None, 2, 3)
     assert f.branch_id == 1  # the original is untouched
-    assert not f.is_empty()
+    assert f.active_count() > 0
 
 
 def test_status_kinds_and_labels_are_consistent():

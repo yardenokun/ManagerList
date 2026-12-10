@@ -15,7 +15,6 @@ from manager_ist.ui.main_window import MainWindow
 from manager_ist.ui.task_dialog import TaskDialog
 
 SOURCES = sorted((Path(__file__).resolve().parents[2] / "manager_ist").rglob("*.py"))
-WINDOW_BASES = {"QDialog", "QMainWindow", "QWidget"}
 SIZES = ((1100, 680), (1366, 768), (1920, 1080))
 UNBOUNDED = 16777215  # QWIDGETSIZE_MAX
 

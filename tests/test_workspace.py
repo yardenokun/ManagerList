@@ -247,7 +247,7 @@ def test_check_works_in_a_worker_thread_and_while_the_workspace_is_open(ws):
     def run():
         try:
             check_workspace(str(ws.folder))
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             errors.append(e)
 
     thread = threading.Thread(target=run)

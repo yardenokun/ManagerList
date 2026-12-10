@@ -98,7 +98,7 @@ class Dot(QWidget):
         self._color = QColor(color)
         self.setFixedSize(size, size)
 
-    def paintEvent(self, _event) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
@@ -123,15 +123,15 @@ class ElidedLabel(QLabel):
     def text(self) -> str:
         return self._full
 
-    def setText(self, text: str) -> None:  # noqa: N802 - Qt override
+    def setText(self, text: str) -> None:
         self._full = text
         self._elide()
 
-    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._elide()
 
-    def changeEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def changeEvent(self, event) -> None:
         super().changeEvent(event)
         if event.type() == QEvent.Type.FontChange:
             self._elide()
@@ -164,7 +164,7 @@ class _Ring(QWidget):
         self.hover: int | None = None
         self.empty_text = EMPTY_TEXT  # the dashboard says something else while the workspace has no tasks
 
-    def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
+    def sizeHint(self) -> QSize:
         return QSize(210, 210)
 
     def set_slices(self, slices: list[Slice], total: int) -> None:
@@ -207,7 +207,7 @@ class _Ring(QWidget):
             return True
         return super().event(event)
 
-    def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def mouseMoveEvent(self, event) -> None:
         index = self.slice_at(event.position())
         if index != self.hover:
             self.set_hover(index)
@@ -215,22 +215,22 @@ class _Ring(QWidget):
         pointing = index is not None and clickable(self.slices[index])
         self.setCursor(Qt.CursorShape.PointingHandCursor if pointing else Qt.CursorShape.ArrowCursor)
 
-    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def mousePressEvent(self, event) -> None:
         event.accept()  # a widget that ignores the press does not get the release of the same click
 
-    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def mouseReleaseEvent(self, event) -> None:
         index = self.slice_at(event.position())
         if event.button() == Qt.MouseButton.LeftButton and index is not None:
             self.clicked.emit(index)
 
-    def leaveEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def leaveEvent(self, event) -> None:
         self.unsetCursor()
         if self.hover is not None:
             self.set_hover(None)
             self.hovered.emit(None)
         super().leaveEvent(event)
 
-    def paintEvent(self, _event) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         centre, outer, thickness = self.geometry_of_ring()
@@ -319,36 +319,36 @@ class _Row(QWidget):
         self.highlighted = on
         self.update()
 
-    def enterEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def enterEvent(self, event) -> None:
         self.hovered.emit(self.index)
         super().enterEvent(event)
 
-    def leaveEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def leaveEvent(self, event) -> None:
         self.hovered.emit(None)
         super().leaveEvent(event)
 
-    def focusInEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def focusInEvent(self, event) -> None:
         self.hovered.emit(self.index)
         super().focusInEvent(event)
 
-    def focusOutEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def focusOutEvent(self, event) -> None:
         self.hovered.emit(None)
         super().focusOutEvent(event)
 
-    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def mousePressEvent(self, event) -> None:
         event.accept()  # a widget that ignores the press does not get the release of the same click
 
-    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def mouseReleaseEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
             self.activated.emit(self.index)
 
-    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def keyPressEvent(self, event) -> None:
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
             self.activated.emit(self.index)
         else:
             super().keyPressEvent(event)
 
-    def paintEvent(self, _event) -> None:  # noqa: N802 - Qt override
+    def paintEvent(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setBrush(QColor(COLORS["surface_alt"]) if self.highlighted else Qt.BrushStyle.NoBrush)

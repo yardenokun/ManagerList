@@ -64,12 +64,12 @@ class LtrLabel(QLabel):
     def clear(self) -> None:
         self.setText("")
 
-    def setText(self, text: str) -> None:  # noqa: N802 - Qt override
+    def setText(self, text: str) -> None:
         self._full = text
         self.setToolTip(text)
         self._shorten()
 
-    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._shorten()
 
@@ -98,20 +98,20 @@ _LAST = QDate(9999, 12, 31)
 class _DateEdit(QDateEdit):
     """QDateEdit that treats the minimum date as "empty": the first step or digit typed starts from today."""
 
-    def stepBy(self, steps: int) -> None:  # noqa: N802 - Qt override
+    def stepBy(self, steps: int) -> None:
         if self.date() == _EMPTY:
             self.setDate(QDate.currentDate())
         else:
             super().stepBy(steps)
 
-    def wheelEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def wheelEvent(self, event) -> None:
         # Scrolling a form must not change a date the user is not editing.
         if self.hasFocus():
             super().wheelEvent(event)
         else:
             event.ignore()
 
-    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt override
+    def keyPressEvent(self, event) -> None:
         if self.date() == _EMPTY and event.text().isdigit():
             self.setDate(QDate.currentDate())
             self.setSelectedSection(QDateTimeEdit.Section.DaySection)
@@ -163,7 +163,7 @@ class NullableDateEdit(QWidget):
         date = QDate(parsed.year, parsed.month, parsed.day) if parsed else _EMPTY
         self._edit.setDate(date if _EMPTY < date <= _LAST else _EMPTY)
 
-    def eventFilter(self, obj, event):  # noqa: N802 - Qt override
+    def eventFilter(self, obj, event):
         # An empty field would open its calendar on January 1900: open on today's month instead.
         if event.type() == QEvent.Type.Show and self.date_iso() is None:
             self._edit.calendarWidget().showToday()

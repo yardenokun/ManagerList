@@ -1271,47 +1271,6 @@ def test_five_thousand_tasks_load_in_well_under_a_second(repo):
     assert elapsed < 1.0, f"all_tasks took {elapsed:.2f}s for 5000 tasks"
 
 
-# ------------------------------------------------------------------------------------------ find_task_ids
-
-
-def test_find_task_ids_matches_title_responsible_and_due_date(repo):
-    p, q = repo.add_person("דנה"), repo.add_person("נועם")
-    a = new_task(repo, "סיכום חודשי", responsible_id=p, current_due="2026-07-01")
-    new_task(repo, "סיכום חודשי", responsible_id=q, current_due="2026-07-01")  # other person
-    new_task(repo, "סיכום חודשי", responsible_id=p, current_due="2026-07-02")  # other date
-    new_task(repo, "סיכום שבועי", responsible_id=p, current_due="2026-07-01")  # other title
-    assert repo.find_task_ids("סיכום חודשי", p, "2026-07-01") == [a]
-    assert repo.find_task_ids("סיכום חודשי", p, "2026-08-08") == []
-    assert repo.find_task_ids("אין כזה", p, "2026-07-01") == []
-
-
-def test_find_task_ids_normalises_title_and_date(repo):
-    p = repo.add_person("דנה")
-    a = new_task(repo, "סִיכּוּם   חודשים", responsible_id=p, current_due="2026-07-01")
-    assert repo.find_task_ids("  סיכומ חודשימ ", p, "01/07/2026") == [
-        a
-    ]  # niqqud, final letters, spaces, date format
-    assert repo.find_task_ids("סיכום חודשים", p, date(2026, 7, 1)) == [a]
-    new_task(repo, "Review PLC", responsible_id=p, current_due="2026-07-01")
-    assert len(repo.find_task_ids("review plc", p, "2026-07-01")) == 1
-
-
-def test_find_task_ids_treats_no_responsible_and_no_due_date_as_values(repo):
-    p = repo.add_person("דנה")
-    a = new_task(repo, "ללא אחראי")
-    new_task(repo, "ללא אחראי", responsible_id=p)
-    assert repo.find_task_ids("ללא אחראי", None, None) == [a]
-    assert repo.find_task_ids("ללא אחראי", None, "") == [a]
-    assert repo.find_task_ids("ללא אחראי", None, "2026-01-01") == []
-
-
-def test_find_task_ids_includes_archived_tasks_and_finds_every_duplicate(repo):
-    first = new_task(repo, "כפולה", current_due="2026-07-01")
-    second = new_task(repo, "כפולה", current_due="2026-07-01")
-    repo.set_task_archived(second, True)
-    assert repo.find_task_ids("כפולה", None, "2026-07-01") == [first, second]
-
-
 # ------------------------------------------------------------------------------------------ change notification and transactions
 
 
@@ -1352,7 +1311,6 @@ def test_reads_and_refused_writes_do_not_notify(repo):
     repo.list_subtopics()
     repo.all_tasks(TODAY)
     repo.get_task(tid)
-    repo.find_task_ids("x", None, None)
     repo.usage_count("branch", 1)
     repo.type_steps(1)
     repo.get_setting("warn_days")

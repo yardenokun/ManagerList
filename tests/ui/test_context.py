@@ -37,7 +37,7 @@ def signals(qtbot, ctx):
 
 def test_filter_state_starts_empty(qapp):
     state = FilterState()
-    assert state.value == logic.Filters() and state.value.is_empty()
+    assert state.value == logic.Filters() and state.value.active_count() == 0
 
 
 def test_filter_set_changes_and_signals_once(qapp):
@@ -56,7 +56,7 @@ def test_filter_set_rejects_unknown_fields(qapp):
     state = FilterState()
     with pytest.raises(TypeError):
         state.set(colour="red")
-    assert state.value.is_empty()
+    assert state.value.active_count() == 0
 
 
 def test_filter_reset(qapp):
@@ -160,7 +160,7 @@ def test_hebrew_search_ignores_niqqud_and_final_letters(qtbot, ctx):
 def test_filters_are_per_context(qtbot, ws, demo_ctx):
     other = AppContext(ws)
     demo_ctx.filters.set(text="x")
-    assert other.filters.value.is_empty()
+    assert other.filters.value.active_count() == 0
 
 
 # ------------------------------------------------------------------------------------------ refresh

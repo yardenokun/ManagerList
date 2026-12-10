@@ -83,7 +83,7 @@ class _GapTranslator(QTranslator):
         # None means "not found" and Qt asks the next translator. "" would blank the string.
         return _GAPS.get((context, source_text))
 
-    def isEmpty(self):  # noqa: N802 - Qt override
+    def isEmpty(self):
         return False
 
 

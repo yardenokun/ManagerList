@@ -230,7 +230,7 @@ class MainWindow(QMainWindow):
             self.workspace_closed.emit()
         self.deleteLater()
 
-    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt override
+    def closeEvent(self, event: QCloseEvent) -> None:
         """The close button ends the program; the workspace is closed first (so the last backup is made)."""
         self.close_workspace(quit_app=True)
         event.accept()

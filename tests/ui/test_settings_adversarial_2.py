@@ -94,10 +94,6 @@ def tab_stops(page: SettingsPage, start: QWidget) -> list[QWidget]:
 # ------------------------------------------------------------------------------------------------ clipping
 
 
-def list_editors(page: SettingsPage) -> dict[str, settings_lists.ListEditor]:
-    return page.editors
-
-
 @pytest.mark.parametrize("width,height", [PAGE_AT_MIN_WINDOW, (1366 - 210, 768 - 65), (1920 - 210, 1080 - 65)])
 def test_usage_text_is_not_cut_in_any_list(demo_ctx, qtbot, width, height):
     """Screenshots (every list section, 100/125/150 %, 890 to 1710 px): 'בשימוש ב־13 משי...' and even the

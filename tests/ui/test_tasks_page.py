@@ -27,7 +27,6 @@ from manager_ist.ui.tasks_page import TasksPage
 
 ROOT = Path(__file__).resolve().parents[2]
 NIQQUD_TITLE = "בדיקת איכות של מסמך סופי"
-ENTER = (Qt.Key.Key_Return, Qt.Key.Key_Enter)
 
 
 # ------------------------------------------------------------------------------------------------ helpers
