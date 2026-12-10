@@ -1,0 +1,383 @@
+# ResearchManager built-in workflow template: experiments
+# Format: researchmanager.workflow, schema_version 1 (see researchmanager/core/workflow_io.py).
+# Safe YAML only: no tags, anchors or aliases. Loaded by core/seed.py through workflow_io, so it passes the
+# same validation as a template a user imports, and it is published as version 1 of a built-in definition.
+# CANONICAL: the data below equals workflow_io.export_definition() of the imported definition, key for key
+# (tests/test_seed.py enforces it). Every key is written, in export order (transitions grouped by source stage,
+# required fields sorted by key). To change the template, edit the values here, or import it, change it in the
+# application, export it and copy the result.
+# Hebrew texts are data (what a new workspace starts with); the user may change every one of them.
+# HOOK - folder subtemplates (spec sections 10 and 17, Phase 3): the workflow format has no key for a stage's
+# folder template yet, and the importer rejects unknown keys. When Phase 3 adds one, add the per-stage reference
+# to this file and to the seed together. Nothing is invented here.
+format: researchmanager.workflow
+schema_version: 1
+name: ניהול ניסויים
+description: 'תהליך ברירת מחדל לניסוי, בשמונה שלבים: הגדרת מטרת הניסוי, תכנון, הכנות ואישורים, כיול ובדיקת מוכנות, ביצוע,
+  עיבוד וניתוח נתונים, אימות ובקרת תוצאות, וסיכום ותיעוד. זו תבנית לדוגמה הניתנת לעריכה מלאה: אפשר לשנות כל שלב, משך, שדה
+  חובה, צעד ותוצר, ולהוסיף או להסיר שלבים. שלבים 3 ו-4 הם שלבי רשות, וניסוי פשוט יכול לדלג עליהם. משכי השלבים בימי עבודה הם
+  נקודת מוצא כללית בלבד ואינם תחזית, ויש להתאים אותם לניסוי. שלב 7 כולל שער אישור של הבודק, שאפשר לעקוף רק עם סיבה מתועדת.
+  משלב 7 אפשר לחזור לתכנון או לביצוע חוזר, וניסוי שסוכם אפשר לפתוח מחדש. תוצאת הניסוי נשמרת בשדה נפרד ואינה תלויה בסיום המשימה.
+  תבניות תיקיות לשלבים (פרוטוקול, נתונים גולמיים ומעובדים, ניתוח, תוצאות ודוחות) יתווספו בשלב מאוחר יותר.'
+stages:
+- key: goal
+  name: הגדרת מטרת הניסוי
+  description: ניסוח שאלת המחקר, המטרה או ההשערה, וקריטריוני ההצלחה של הניסוי.
+  optional: false
+  initial: true
+  terminal: false
+  duration_days: 1
+  duration_basis: workdays
+  owner: אחראי הניסוי
+  reviewer: null
+  entry_criteria: יש צורך מחקרי או שאלה פתוחה שהניסוי אמור לענות עליה.
+  exit_criteria: המטרה או ההשערה וקריטריוני ההצלחה מנוסחים ונרשמו בשדות הניסוי.
+  require_steps_done: false
+  color: '#4338ca'
+  required_fields:
+  - work_type: ניהול ניסויים
+    key: acceptance_criteria
+  - work_type: ניהול ניסויים
+    key: objective
+  - work_type: ניהול ניסויים
+    key: research_question
+  gates: []
+  deliverables: []
+  steps:
+  - name: ניסוח שאלת המחקר
+    description: null
+    weight: null
+  - name: ניסוח המטרה או ההשערה
+    description: null
+    weight: null
+  - name: הגדרת קריטריוני הצלחה וקבלה
+    description: null
+    weight: null
+  - name: בדיקת ידע קיים וניסויים קודמים
+    description: null
+    weight: null
+- key: design
+  name: תכנון הניסוי
+  description: הגדרת המשתנים, קבוצות הביקורת, מספר החזרות ותכנית הביצוע, ורישום הפרוטוקול.
+  optional: false
+  initial: false
+  terminal: false
+  duration_days: 3
+  duration_basis: workdays
+  owner: אחראי הניסוי
+  reviewer: null
+  entry_criteria: המטרה וקריטריוני ההצלחה הוגדרו.
+  exit_criteria: תכנית הניסוי והפרוטוקול מוכנים, וגרסת הפרוטוקול נרשמה.
+  require_steps_done: false
+  color: '#175cd3'
+  required_fields:
+  - work_type: ניהול ניסויים
+    key: objective
+  - work_type: ניהול ניסויים
+    key: protocol_version
+  - work_type: ניהול ניסויים
+    key: research_question
+  gates: []
+  deliverables:
+  - name: פרוטוקול הניסוי
+    description: 'הפרוטוקול המלא: הליך, חומרים, משתנים ושיטת מדידה, ועליו מספר הגרסה.'
+    required: true
+  steps:
+  - name: הגדרת משתנים ותנאים
+    description: null
+    weight: null
+  - name: תכנון קבוצות ביקורת
+    description: null
+    weight: null
+  - name: קביעת מספר חזרות
+    description: null
+    weight: null
+  - name: כתיבת פרוטוקול הניסוי
+    description: null
+    weight: null
+  - name: תכנון איסוף הנתונים
+    description: null
+    weight: null
+- key: prepare
+  name: הכנות ואישורים
+  description: הכנת הדגימות, החומרים והציוד, והשגת אישורים אם נדרשים. אפשר לדלג על השלב בניסוי פשוט.
+  optional: true
+  initial: false
+  terminal: false
+  duration_days: 2
+  duration_basis: workdays
+  owner: אחראי הניסוי
+  reviewer: null
+  entry_criteria: תכנית הניסוי והפרוטוקול מוכנים.
+  exit_criteria: הדגימות, החומרים, הציוד והאישורים הנדרשים זמינים.
+  require_steps_done: false
+  color: '#0e7490'
+  required_fields: []
+  gates: []
+  deliverables: []
+  steps:
+  - name: הכנת דגימות וחומרים
+    description: null
+    weight: null
+  - name: הכנה או הזמנה של ציוד
+    description: null
+    weight: null
+  - name: השגת אישורים נדרשים, אם נדרשים
+    description: null
+    weight: null
+  - name: תיאום זמני מכשור ואנשים
+    description: null
+    weight: null
+- key: calibrate
+  name: כיול ובדיקת מוכנות
+  description: כיול המכשור ובדיקה שהכול מוכן לביצוע. אפשר לדלג על השלב כשאין מכשור לכייל.
+  optional: true
+  initial: false
+  terminal: false
+  duration_days: 1
+  duration_basis: workdays
+  owner: מבצע הניסוי
+  reviewer: null
+  entry_criteria: ההכנות הושלמו, או שהשלב דולג.
+  exit_criteria: המכשור מכויל ובדיקת המוכנות עברה.
+  require_steps_done: false
+  color: '#0f766e'
+  required_fields: []
+  gates: []
+  deliverables: []
+  steps:
+  - name: כיול המכשור
+    description: null
+    weight: null
+  - name: הרצת בדיקת מוכנות
+    description: null
+    weight: null
+  - name: אימות תנאי הסביבה
+    description: null
+    weight: null
+  - name: רישום תוצאות הכיול
+    description: null
+    weight: null
+- key: execute
+  name: ביצוע הניסוי
+  description: ביצוע המדידות והתצפיות לפי הפרוטוקול, ותיעוד יומן הרצה וסטיות. הרצה חוזרת אפשרית מכאן ומשלב האימות.
+  optional: false
+  initial: false
+  terminal: false
+  duration_days: 3
+  duration_basis: workdays
+  owner: מבצע הניסוי
+  reviewer: null
+  entry_criteria: הפרוטוקול סופי והציוד מוכן.
+  exit_criteria: כל ההרצות המתוכננות בוצעו והנתונים הגולמיים נשמרו.
+  require_steps_done: false
+  color: '#18794e'
+  required_fields:
+  - work_type: ניהול ניסויים
+    key: operator
+  - work_type: ניהול ניסויים
+    key: run_date
+  gates: []
+  deliverables:
+  - name: נתונים גולמיים
+    description: הנתונים כפי שנמדדו, לפני כל עיבוד, שמורים במקום ידוע.
+    required: true
+  steps:
+  - name: ביצוע המדידות לפי הפרוטוקול
+    description: null
+    weight: null
+  - name: רישום יומן הרצה
+    description: null
+    weight: null
+  - name: תיעוד סטיות ואירועים חריגים
+    description: null
+    weight: null
+  - name: שמירת הנתונים הגולמיים
+    description: null
+    weight: null
+- key: analyze
+  name: עיבוד וניתוח נתונים
+  description: עיבוד הנתונים הגולמיים, ניתוחם והפקת גרפים וטבלאות.
+  optional: false
+  initial: false
+  terminal: false
+  duration_days: 2
+  duration_basis: workdays
+  owner: מבצע הניסוי
+  reviewer: null
+  entry_criteria: הנתונים הגולמיים נשמרו.
+  exit_criteria: הנתונים עובדו והניתוח הושלם.
+  require_steps_done: false
+  color: '#b7791f'
+  required_fields: []
+  gates: []
+  deliverables:
+  - name: נתונים מעובדים
+    description: הנתונים לאחר ניקוי ועיבוד. תוצר רשות, כי לא כל ניסוי מייצר סט נתונים מעובד.
+    required: false
+  - name: ניתוח
+    description: הניתוח הסטטיסטי או החישובי, כולל הגרפים והטבלאות.
+    required: true
+  steps:
+  - name: בדיקת איכות הנתונים
+    description: null
+    weight: null
+  - name: עיבוד הנתונים
+    description: null
+    weight: null
+  - name: ניתוח סטטיסטי או חישובי
+    description: null
+    weight: null
+  - name: הפקת גרפים וטבלאות
+    description: null
+    weight: null
+- key: verify
+  name: אימות ובקרת תוצאות
+  description: השוואת התוצאות לקריטריוני ההצלחה, בדיקה של בודק, והחלטה אם לסכם, לחזור על הניסוי או לתכנן אותו מחדש.
+  optional: false
+  initial: false
+  terminal: false
+  duration_days: 2
+  duration_basis: workdays
+  owner: אחראי הניסוי
+  reviewer: בודק
+  entry_criteria: הניתוח הושלם.
+  exit_criteria: הבודק בדק את התוצאות, והן הושוו לקריטריוני ההצלחה.
+  require_steps_done: false
+  color: '#c2410c'
+  required_fields:
+  - work_type: ניהול ניסויים
+    key: results
+  gates:
+  - name: אישור הבודק על התוצאות
+    kind: approval
+    applies_on: exit
+    description: הבודק מאשר שהתוצאות נבדקו מול הקריטריונים. אפשר לעקוף את השער רק עם סיבה מתועדת, והעקיפה נרשמת עם שם המאשר
+      והתאריך.
+    allow_override: true
+    approver: בודק
+  deliverables: []
+  steps:
+  - name: השוואת התוצאות לקריטריוני ההצלחה
+    description: null
+    weight: null
+  - name: בדיקת הנתונים והחישובים על ידי בודק
+    description: null
+    weight: null
+  - name: תיעוד סטיות מהפרוטוקול
+    description: null
+    weight: null
+  - name: 'החלטה: סיכום, הרצה חוזרת או תכנון מחדש'
+    description: null
+    weight: null
+- key: summarize
+  name: סיכום ותיעוד
+  description: ניסוח המסקנות, קביעת תוצאת הניסוי, כתיבת הדוח, ושמירת הראיות וסגירת הניסוי.
+  optional: false
+  initial: false
+  terminal: true
+  duration_days: 1
+  duration_basis: workdays
+  owner: אחראי הניסוי
+  reviewer: null
+  entry_criteria: התוצאות נבדקו ואושרו, או שהעקיפה תועדה.
+  exit_criteria: המסקנות ותוצאת הניסוי תועדו, הדוח נכתב והראיות נשמרו.
+  require_steps_done: false
+  color: '#6d28d9'
+  required_fields:
+  - work_type: ניהול ניסויים
+    key: conclusions
+  - work_type: ניהול ניסויים
+    key: outcome
+  gates: []
+  deliverables:
+  - name: דוח
+    description: 'דוח הניסוי: מטרה, שיטה, תוצאות, סטיות ומסקנות.'
+    required: true
+  steps:
+  - name: ניסוח המסקנות
+    description: null
+    weight: null
+  - name: קביעת תוצאת הניסוי
+    description: null
+    weight: null
+  - name: כתיבת הדוח
+    description: null
+    weight: null
+  - name: ארגון הראיות והנתונים לשמירה
+    description: null
+    weight: null
+  - name: סגירת הניסוי
+    description: null
+    weight: null
+transitions:
+- from: goal
+  to: design
+  kind: advance
+  label: null
+  requires_reason: false
+- from: design
+  to: prepare
+  kind: advance
+  label: null
+  requires_reason: false
+- from: design
+  to: calibrate
+  kind: skip
+  label: ללא הכנות ואישורים
+  requires_reason: false
+- from: design
+  to: execute
+  kind: skip
+  label: 'ניסוי פשוט: ללא הכנות וכיול'
+  requires_reason: false
+- from: prepare
+  to: calibrate
+  kind: advance
+  label: null
+  requires_reason: false
+- from: prepare
+  to: execute
+  kind: skip
+  label: ללא כיול
+  requires_reason: false
+- from: calibrate
+  to: execute
+  kind: advance
+  label: null
+  requires_reason: false
+- from: execute
+  to: analyze
+  kind: advance
+  label: null
+  requires_reason: false
+- from: execute
+  to: execute
+  kind: rework
+  label: הרצה חוזרת
+  requires_reason: false
+- from: analyze
+  to: verify
+  kind: advance
+  label: null
+  requires_reason: false
+- from: verify
+  to: summarize
+  kind: advance
+  label: null
+  requires_reason: false
+- from: verify
+  to: execute
+  kind: rework
+  label: 'חזרה לביצוע: הרצה חוזרת'
+  requires_reason: true
+- from: verify
+  to: design
+  kind: rework
+  label: חזרה לתכנון הניסוי
+  requires_reason: true
+- from: summarize
+  to: verify
+  kind: reopen
+  label: פתיחה מחדש לבדיקה
+  requires_reason: true

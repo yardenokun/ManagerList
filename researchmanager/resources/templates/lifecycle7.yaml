@@ -1,0 +1,489 @@
+# ResearchManager built-in workflow template: lifecycle7
+# Format: researchmanager.workflow, schema_version 1 (see researchmanager/core/workflow_io.py).
+# Safe YAML only: no tags, anchors or aliases. Loaded by core/seed.py through workflow_io, so it passes the
+# same validation as a template a user imports, and it is published as version 1 of a built-in definition.
+# CANONICAL: the data below equals workflow_io.export_definition() of the imported definition, key for key
+# (tests/test_seed.py enforces it). Every key is written, in export order (transitions grouped by source stage,
+# required fields sorted by key). To change the template, edit the values here, or import it, change it in the
+# application, export it and copy the result.
+# Hebrew texts are data (what a new workspace starts with); the user may change every one of them.
+# HOOK - folder subtemplates (spec sections 10 and 17, Phase 3): the workflow format has no key for a stage's
+# folder template yet, and the importer rejects unknown keys. When Phase 3 adds one, add the per-stage reference
+# to this file and to the seed together. Nothing is invented here.
+format: researchmanager.workflow
+schema_version: 1
+name: מחזור חיי פרויקט
+description: 'תבנית ברירת מחדל לפרויקט מקצה לקצה בשבעה שלבים: גילוי ותיאום פנימי, חקר שוק וסינון ספקים, מכרז ובחירת ספק, ניסויים
+  ואימות, התקשרות והסדרה משפטית, ביצוע, מעקב ובקרה, והשקה, העברה וסגירה. זו תבנית הניתנת לעריכה מלאה, ולא תהליך חובה או הליך
+  משפטי כללי: בעבודה פנימית אפשר לדלג על שלבי הרכש וההתקשרות (שלבים 2, 3 ו-5 הם שלבי רשות), ואפשר לשנות סדר, להוסיף, להסיר
+  ולחזור על שלבים. השערים הם החלטות אנושיות בלבד: אישור פנימי בשלב 1, בחירת ספק בשלב 3, החלטת המשך, עצירה או חזרה בשלב 4 ואישור
+  סגירה בשלב 7. אין עקיפה של שער בתבנית זו, ואפשר לשנות זאת בעריכה. המערכת אינה פונה לספקים, אינה חושפת מידע, אינה חותמת ואינה
+  מאשרת דבר באופן אוטומטי. התבנית אינה קובעת תנאי חוזה ואינה טוענת לתוקף משפטי של מסמך כלשהו. ניהול ספקים, מטריצת החלטה משוקללת
+  וגרסאות הסכמים כישויות נתונים ייעודיות נדחה לשלב מאוחר יותר, ובינתיים הם מופיעים כתוצרים (מסמכים) ברשימת התוצרים של כל שלב.
+  בתבנית אין משכי זמן ברירת מחדל, כדי לא להמציא תחזית. תבניות תיקיות לשלבים יתווספו בשלב מאוחר יותר.'
+stages:
+- key: discovery
+  name: גילוי ותיאום פנימי
+  description: הגדרת הבעיה, המטרות וההיקף, תיאום פנימי עם בעלי העניין, וקבלת אישור פנימי להמשך.
+  optional: false
+  initial: true
+  terminal: false
+  duration_days: null
+  duration_basis: workdays
+  owner: מוביל הפרויקט
+  reviewer: null
+  entry_criteria: יש צורך או רעיון שמצדיק בדיקה.
+  exit_criteria: המטרות וההיקף מוגדרים והאישור הפנימי התקבל.
+  require_steps_done: false
+  color: '#4338ca'
+  required_fields: []
+  gates:
+  - name: אישור פנימי של מטרות והיקף
+    kind: approval
+    applies_on: exit
+    description: החלטה אנושית של גורם פנימי מוסמך. המערכת אינה מאשרת בשמו.
+    allow_override: false
+    approver: נותן החסות
+  deliverables:
+  - name: הצדקה עסקית ואמנת פרויקט
+    description: מסמך שמסביר את הבעיה, את החזר ההשקעה (ROI), את התקציב ואת גורם החסות, ומגדיר את הפרויקט.
+    required: true
+  - name: מסמך דרישות (PRD/BRD)
+    description: PRD הוא מסמך דרישות מוצר, ו-BRD הוא מסמך דרישות עסקיות. אפשר לכתוב אחד מהם או את שניהם, לפי הצורך.
+    required: true
+  - name: דיון בארכיטקטורה והערות (RFD/RFC)
+    description: RFD היא בקשה לדיון ו-RFC היא בקשה להערות, על ארכיטקטורה, סיכונים ופשרות. כאן RFD פירושו דיון פנימי, ולא בקשת
+      הדגמה מספק, שמופיעה בשלב 2.
+    required: false
+  steps:
+  - name: הגדרת הבעיה והמטרות
+    description: null
+    weight: null
+  - name: הערכה ראשונית של היקף, תקציב והחזר השקעה
+    description: null
+    weight: null
+  - name: זיהוי בעלי עניין וגורם חסות
+    description: null
+    weight: null
+  - name: הפצת טיוטה לדיון והערות
+    description: null
+    weight: null
+  - name: קבלת אישור פנימי
+    description: null
+    weight: null
+- key: market
+  name: חקר שוק וסינון ספקים
+  description: 'מיפוי ספקים ופתרונות, הדגמות, וגיבוש רשימה קצרה. כל פנייה לספק וכל שיתוף מידע הם פעולה ידנית של המשתמש: המערכת
+    אינה פונה לספקים ואינה חושפת מידע. אפשר לדלג על השלב בעבודה פנימית.'
+  optional: true
+  initial: false
+  terminal: false
+  duration_days: null
+  duration_basis: workdays
+  owner: מוביל הפרויקט
+  reviewer: null
+  entry_criteria: הבעיה והדרישות מוגדרות, ויש אישור פנימי להמשך.
+  exit_criteria: נבנתה רשימה קצרה והדגמות הוערכו, אם התקיימו.
+  require_steps_done: false
+  color: '#175cd3'
+  required_fields: []
+  gates: []
+  deliverables:
+  - name: הסכם סודיות (NDA)
+    description: NDA הוא הסכם סודיות. אם נדרש, יש להסדיר אותו לפני כל חשיפת מידע מורשית לספק. ההסדרה והחתימה נעשות על ידי
+      בעלי הסמכות ולא במערכת.
+    required: false
+  - name: בקשת מידע (RFI)
+    description: RFI היא בקשה לקבל מידע מספקים על יכולות, מוצרים ושירותים.
+    required: false
+  - name: בקשה להדגמה (RFD)
+    description: כאן RFD פירושו בקשה להדגמה מספק. אין זו בקשת הדיון (RFD) שבשלב 1.
+    required: false
+  - name: רשימה קצרה של ספקים
+    description: הספקים שנבחרו להמשך, עם נימוק קצר. הרשימה ניתנת להגדרה ולעריכה.
+    required: true
+  - name: הערכת הדגמות
+    description: סיכום הערכת ההדגמות מול הדרישות.
+    required: false
+  steps:
+  - name: מיפוי ספקים ופתרונות אפשריים
+    description: null
+    weight: null
+  - name: הגדרת קריטריונים לסינון
+    description: null
+    weight: null
+  - name: אישור ידני לכל חשיפת מידע לספק
+    description: null
+    weight: null
+  - name: קבלת מידע והדגמות
+    description: null
+    weight: null
+  - name: גיבוש רשימה קצרה
+    description: null
+    weight: null
+- key: tender
+  name: מכרז ובחירת ספק
+  description: קבלת הצעות, השוואה לפי קריטריונים ומשקלות שנקבעו מראש, ובחירת ספק בהחלטה אנושית. אפשר לדלג על השלב בעבודה פנימית.
+  optional: true
+  initial: false
+  terminal: false
+  duration_days: null
+  duration_basis: workdays
+  owner: מוביל הפרויקט
+  reviewer: null
+  entry_criteria: נקבעו הדרישות, ויש רשימה קצרה או רשימת ספקים אפשריים.
+  exit_criteria: נבחר ספק, והנימוק לבחירה נרשם.
+  require_steps_done: false
+  color: '#0e7490'
+  required_fields: []
+  gates:
+  - name: החלטת בחירת ספק
+    kind: approval
+    applies_on: exit
+    description: הבחירה והנימוק נרשמים על ידי אדם. מטריצת ההחלטה עוזרת להחליט, אך אינה מחליטה.
+    allow_override: false
+    approver: ועדת בחירה
+  deliverables:
+  - name: בקשה להצעות (RFP)
+    description: RFP היא בקשה להצעות מפורטות מספקים.
+    required: false
+  - name: בקשה להצעת מחיר (RFQ)
+    description: RFQ היא בקשה להצעת מחיר לפריטים או לשירותים מוגדרים.
+    required: false
+  - name: הצעות ומחירים שהתקבלו
+    description: ההצעות, המחירים והמטבע של כל ספק. יש לוודא שאין נתונים חסרים לפני ההשוואה.
+    required: false
+  - name: מטריצת החלטה משוקללת
+    description: טבלת השוואה בין הספקים לפי קריטריונים כגון עלות, התאמה, אבטחה ולוח זמנים. הקריטריונים והמשקלות ניתנים לעריכה.
+    required: true
+  - name: נימוק לבחירת הספק
+    description: ההחלטה והנימוק לבחירה, כפי שנרשמו על ידי מקבל ההחלטה.
+    required: true
+  steps:
+  - name: הכנת מסמכי המכרז
+    description: null
+    weight: null
+  - name: פנייה ידנית לספקים שנבחרו
+    description: null
+    weight: null
+  - name: הגדרת קריטריונים ומשקלות
+    description: null
+    weight: null
+  - name: קבלת הצעות ורישום מחירים ומטבע
+    description: null
+    weight: null
+  - name: בדיקת השלמות הנתונים
+    description: null
+    weight: null
+  - name: מתן ציונים והערות
+    description: null
+    weight: null
+  - name: רישום נימוק הבחירה
+    description: null
+    weight: null
+- key: trials
+  name: ניסויים ואימות
+  description: בדיקת ההתאמה בפועל באמצעות הוכחת היתכנות, אב-טיפוס, פיילוט או ניסוי מבוקר, ואיסוף ראיות להחלטה. אין הנחה קבועה
+    לגבי היקף או משך. ניסויים מפורטים אפשר לנהל כמשימות מסוג ניהול ניסויים.
+  optional: false
+  initial: false
+  terminal: false
+  duration_days: null
+  duration_basis: workdays
+  owner: מוביל הפרויקט
+  reviewer: null
+  entry_criteria: ידוע מה צריך לאמת, וקיימים קריטריוני קבלה.
+  exit_criteria: 'הראיות נאספו ונרשמה החלטה: המשך, עצירה או חזרה.'
+  require_steps_done: false
+  color: '#0f766e'
+  required_fields: []
+  gates:
+  - name: החלטת המשך, עצירה או חזרה
+    kind: approval
+    applies_on: exit
+    description: החלטה אנושית על סמך הראיות והקריטריונים. אפשר להחליט להמשיך, לעצור או לחזור על האימות.
+    allow_override: false
+    approver: מוביל הפרויקט
+  deliverables:
+  - name: קריטריוני קבלה
+    description: התנאים שבהם האימות נחשב מוצלח, שנקבעו מראש.
+    required: true
+  - name: הוכחת היתכנות (PoC)
+    description: 'PoC היא הוכחת היתכנות: מימוש מצומצם שבודק אם הרעיון אפשרי.'
+    required: false
+  - name: אב-טיפוס או מוצר מינימלי (MVP)
+    description: MVP הוא מוצר מינימלי שמאפשר ללמוד מהר. אב-טיפוס מדגים רעיון או ממשק.
+    required: false
+  - name: פיילוט או ניסוי מבוקר
+    description: הפעלה מצומצמת בתנאים אמיתיים, או השוואה מבוקרת בין שתי חלופות.
+    required: false
+  - name: ראיות ותוצאות
+    description: הנתונים, התוצאות והסטיות שנאספו, כראיה להחלטה.
+    required: true
+  - name: תיעוד ההחלטה
+    description: ההחלטה, הנימוק לה ומי שקיבל אותה.
+    required: true
+  steps:
+  - name: הגדרת השערות וקריטריוני קבלה
+    description: null
+    weight: null
+  - name: בחירת שיטת האימות
+    description: null
+    weight: null
+  - name: ביצוע האימות
+    description: null
+    weight: null
+  - name: איסוף ראיות ותוצאות
+    description: null
+    weight: null
+  - name: גיבוש המלצה להחלטה
+    description: null
+    weight: null
+- key: contract
+  name: התקשרות והסדרה משפטית
+  description: הכנת מסמכי ההתקשרות עם הספק שנבחר, וקבלת ייעוץ משפטי לפי הצורך. התבנית אינה קובעת תנאי חוזה ואינה טוענת לתוקף
+    משפטי של מסמך. ההסכמה והחתימה נעשות מחוץ למערכת על ידי בעלי הסמכות. אפשר לדלג על השלב בעבודה פנימית.
+  optional: true
+  initial: false
+  terminal: false
+  duration_days: null
+  duration_basis: workdays
+  owner: מוביל הפרויקט
+  reviewer: null
+  entry_criteria: נבחר ספק או שותף, והוחלט להמשיך.
+  exit_criteria: מסמכי ההתקשרות הנדרשים סוכמו ואושרו על ידי בעלי הסמכות, והמחויבויות נרשמו.
+  require_steps_done: false
+  color: '#18794e'
+  required_fields: []
+  gates: []
+  deliverables:
+  - name: מסמך כוונות (LOI/MOU)
+    description: LOI הוא מכתב כוונות, ו-MOU הוא תזכיר הבנות. אלה מסמכים מקדימים לפני הסכם מלא.
+    required: false
+  - name: הסכם מסגרת (MSA)
+    description: MSA הוא הסכם מסגרת, שקובע את תנאי היסוד של שיתוף הפעולה.
+    required: false
+  - name: הגדרת עבודה (SOW)
+    description: 'SOW היא הגדרת העבודה: תוצרים, אבני דרך, קריטריוני קבלה ומחירים.'
+    required: false
+  - name: הסכם רמת שירות (SLA)
+    description: 'SLA הוא הסכם רמת שירות: התחייבויות לגבי השירות והזמינות.'
+    required: false
+  steps:
+  - name: קביעת סוגי המסמכים הנדרשים
+    description: null
+    weight: null
+  - name: הכנת טיוטות וניהול גרסאות
+    description: null
+    weight: null
+  - name: בדיקה משפטית על ידי גורם מוסמך
+    description: null
+    weight: null
+  - name: רישום הצדדים, התאריכים והמחויבויות
+    description: null
+    weight: null
+- key: delivery
+  name: ביצוע, מעקב ובקרה
+  description: ביצוע העבודה לפי התכנית, מעקב אחר התקדמות, בקרת איכות, בקרת שינויים וניהול סיכונים. ראיות קבלה נפרדות מאחוזי
+    ההתקדמות.
+  optional: false
+  initial: false
+  terminal: false
+  duration_days: null
+  duration_basis: workdays
+  owner: מוביל הפרויקט
+  reviewer: null
+  entry_criteria: התכנית מאושרת והמשאבים זמינים.
+  exit_criteria: התוצרים עברו בדיקות איכות וקבלה, ויש ראיות קבלה.
+  require_steps_done: false
+  color: '#b7791f'
+  required_fields: []
+  gates: []
+  deliverables:
+  - name: פגישת פתיחה
+    description: פגישה שבה מסכמים מטרות, תכנית, תפקידים וכללי עבודה.
+    required: false
+  - name: פירוט עבודה (WBS)
+    description: WBS הוא פירוק העבודה לחלקים ולמשימות. אפשר לעבוד גם במחזורים קצרים.
+    required: false
+  - name: בדיקות איכות (QA)
+    description: 'QA היא בקרת איכות: בדיקות פנימיות לפני המסירה.'
+    required: false
+  - name: בדיקות קבלה (UAT)
+    description: UAT היא בדיקת קבלה שעורכים המשתמשים או הלקוח, לפני אישור התוצר.
+    required: false
+  - name: ראיות קבלה
+    description: ראיות לכך שהתוצרים עומדים בקריטריוני הקבלה. הן נפרדות מאחוזי ההתקדמות.
+    required: true
+  - name: בקשות שינוי (CR)
+    description: 'CR היא בקשת שינוי בהיקף, בתקציב או בלוח הזמנים: ההשפעה, ההצדקה, ההחלטה, המאשר ועדכון קו הבסיס.'
+    required: false
+  - name: דוחות סטטוס
+    description: דוחות מצב תקופתיים על התקדמות, סיכונים והחלטות.
+    required: false
+  - name: יומן סיכונים ותקלות
+    description: רשימת הסיכונים (סבירות והשפעה, צעדי הפחתה, אחראי ותאריך בדיקה) והתקלות הפתוחות.
+    required: false
+  steps:
+  - name: פגישת פתיחה
+    description: null
+    weight: null
+  - name: פירוק העבודה למשימות
+    description: null
+    weight: null
+  - name: ביצוע ומעקב שוטף
+    description: null
+    weight: null
+  - name: בדיקות איכות וקבלה
+    description: null
+    weight: null
+  - name: ניהול בקשות שינוי
+    description: null
+    weight: null
+  - name: עדכון דוח סטטוס וסיכונים
+    description: null
+    weight: null
+- key: launch
+  name: השקה, העברה וסגירה
+  description: מעבר להפעלה, אישור סופי, העברה לגורמים המפעילים וסיכום לקחים. אישור הסגירה נפרד מהעברת הפרויקט לארכיון.
+  optional: false
+  initial: false
+  terminal: true
+  duration_days: null
+  duration_basis: workdays
+  owner: מוביל הפרויקט
+  reviewer: null
+  entry_criteria: התוצרים עברו בדיקות קבלה.
+  exit_criteria: אישור הסגירה התקבל, מסמכי ההעברה נמסרו, וההתחייבויות הפתוחות והלקחים נרשמו.
+  require_steps_done: false
+  color: '#6d28d9'
+  required_fields: []
+  gates:
+  - name: אישור סגירה
+    kind: approval
+    applies_on: exit
+    description: החלטה אנושית של גורם מוסמך. אישור הסגירה נפרד מהעברת הפרויקט לארכיון, שהיא פעולה נפרדת.
+    allow_override: false
+    approver: נותן החסות
+  deliverables:
+  - name: תכנית השקה ומעבר
+    description: תכנית המעבר להפעלה, כולל הגירת נתונים ודרך חזרה לאחור אם המעבר נכשל.
+    required: false
+  - name: אישור סופי ותעודת קבלה
+    description: האישור הסופי או תעודת הקבלה, כפי שנחתמו על ידי הגורם המוסמך. המערכת אינה חותמת.
+    required: true
+  - name: מדריכי תפעול ותחזוקה
+    description: מסמכים שמאפשרים לגורם המפעיל להפעיל ולתחזק את התוצר.
+    required: false
+  - name: מסמכי העברה
+    description: העברת הידע, התוצרים והאחריות לגורמים המפעילים.
+    required: true
+  - name: תחקיר לקחים
+    description: סיכום של מה שעבד ושל מה שאפשר לשפר.
+    required: false
+  - name: התחייבויות פתוחות
+    description: התחייבויות, אחריות ופריטים שנותרו לאחר הסגירה.
+    required: false
+  steps:
+  - name: הכנת תכנית השקה והגירה
+    description: null
+    weight: null
+  - name: ביצוע ההשקה
+    description: null
+    weight: null
+  - name: קבלת אישור סופי
+    description: null
+    weight: null
+  - name: העברת מסמכים וידע
+    description: null
+    weight: null
+  - name: תחקיר לקחים
+    description: null
+    weight: null
+  - name: רישום התחייבויות פתוחות
+    description: null
+    weight: null
+  - name: אישור סגירה
+    description: null
+    weight: null
+transitions:
+- from: discovery
+  to: market
+  kind: advance
+  label: null
+  requires_reason: false
+- from: discovery
+  to: tender
+  kind: skip
+  label: 'עבודה פנימית: ללא חקר שוק'
+  requires_reason: false
+- from: discovery
+  to: trials
+  kind: skip
+  label: 'עבודה פנימית: ללא חקר שוק ומכרז'
+  requires_reason: false
+- from: market
+  to: tender
+  kind: advance
+  label: null
+  requires_reason: false
+- from: market
+  to: trials
+  kind: skip
+  label: ללא מכרז
+  requires_reason: false
+- from: tender
+  to: trials
+  kind: advance
+  label: null
+  requires_reason: false
+- from: trials
+  to: contract
+  kind: advance
+  label: null
+  requires_reason: false
+- from: trials
+  to: delivery
+  kind: skip
+  label: ללא התקשרות משפטית
+  requires_reason: false
+- from: trials
+  to: trials
+  kind: rework
+  label: חזרה על האימות
+  requires_reason: false
+- from: trials
+  to: tender
+  kind: rework
+  label: חזרה לבחירת ספק
+  requires_reason: true
+- from: contract
+  to: delivery
+  kind: advance
+  label: null
+  requires_reason: false
+- from: delivery
+  to: launch
+  kind: advance
+  label: null
+  requires_reason: false
+- from: delivery
+  to: delivery
+  kind: rework
+  label: מחזור ביצוע נוסף
+  requires_reason: false
+- from: delivery
+  to: trials
+  kind: rework
+  label: חזרה לאימות
+  requires_reason: true
+- from: launch
+  to: delivery
+  kind: rework
+  label: חזרה לביצוע לתיקונים
+  requires_reason: true
+- from: launch
+  to: delivery
+  kind: reopen
+  label: פתיחה מחדש לאחר סגירה
+  requires_reason: true
