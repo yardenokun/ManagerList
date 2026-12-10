@@ -773,3 +773,53 @@ def test_status_kinds_and_labels_are_consistent():
     assert set(logic.KIND_LABELS) == set(logic.STATUS_KINDS)
     assert set(logic.CLOSED_KINDS) <= set(logic.STATUS_KINDS)
     assert logic.KIND_LABELS["done"] == "הושלם"
+
+
+# ------------------------------------------------------------------------------------------ folder names
+
+
+def test_safe_folder_name_drops_what_windows_forbids():
+    assert logic.safe_folder_name('בדיקה: "יציבות" / שלב 2?') == "בדיקה יציבות שלב 2"
+    assert logic.safe_folder_name("  שני   רווחים\t וטאב ") == "שני רווחים וטאב"
+    assert logic.safe_folder_name("a<b>c|d*e\\f") == "a b c d e f"
+    assert logic.safe_folder_name("עם\u2067בקרה\u2069 ו\x07פעמון") == "עם בקרה ו פעמון"  # bidi and control characters
+
+
+def test_safe_folder_name_has_no_trailing_dots_or_spaces_and_no_device_names():
+    assert logic.safe_folder_name("דוח...") == "דוח"
+    assert logic.safe_folder_name("...") == "" and logic.safe_folder_name("   ") == "" and logic.safe_folder_name("???") == ""
+    assert logic.safe_folder_name("con") == "_con" and logic.safe_folder_name("LPT1") == "_LPT1"
+    assert logic.safe_folder_name("nul.txt") == "_nul.txt"  # Windows treats it as the device as well
+    assert logic.safe_folder_name("console") == "console" and logic.safe_folder_name("COM10") == "COM10"
+
+
+def test_safe_folder_name_is_short_enough_for_a_path():
+    long = "א" * 200
+    assert logic.safe_folder_name(long) == "א" * 80
+    assert logic.safe_folder_name("ב" * 79 + " . ") == "ב" * 79
+    assert logic.safe_folder_name(None) == ""
+
+
+# ------------------------------------------------------------------------------------------ passwords
+
+
+def test_a_password_is_checked_against_what_was_stored():
+    stored = logic.hash_password("סיסמה סודית 123")
+    assert logic.check_password("סיסמה סודית 123", stored)
+    assert not logic.check_password("סיסמה סודית 124", stored)
+    assert not logic.check_password("", stored)
+    assert not logic.check_password("סיסמה סודית 123 ", stored)  # spaces count
+
+
+def test_the_stored_value_is_salted_and_never_holds_the_password():
+    first, second = logic.hash_password("abcd"), logic.hash_password("abcd")
+    assert first != second  # a new random salt each time
+    assert "abcd" not in first
+    rounds, salt, digest = first.split("$")
+    assert int(rounds) == logic.PASSWORD_ROUNDS and len(salt) == 32 and len(digest) == 64
+    assert logic.check_password("abcd", first) and logic.check_password("abcd", second)
+
+
+def test_a_damaged_stored_value_never_matches():
+    for stored in ("", "abc", "1$2$3", "x$y$z", "200000$zz$00", "200000$00$zz", "$$", "a$b"):
+        assert logic.check_password("abcd", stored) is False, stored

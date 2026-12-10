@@ -83,20 +83,21 @@ def dialogs(monkeypatch):
     return Dialogs(monkeypatch)
 
 
-FOLDER_QUESTION = "לא נבחרה תיקייה למשימה"
+FOLDER_QUESTION = "למשימה אין תיקייה או מסמך"
 
 
 @pytest.fixture(autouse=True)
 def folder_asked(dialogs, monkeypatch) -> list[str]:
-    """Most tests save a task without a folder. The task dialog then asks for one: the question answers "save
-    without a folder" and is listed here, unless the test queued its own answer with dialogs.expect("choose", ...)."""
+    """Most tests save a task without a folder or document. The task dialog then asks whether it has documents: the
+    question answers "no documents" and is listed here, unless the test queued its own answer with
+    dialogs.expect("choose", ...)."""
     asked: list[str] = []
     recorded = widgets.choose
 
     def choose(parent, text, *args, **kwargs):
         if text.startswith(FOLDER_QUESTION) and not dialogs.queued("choose"):
             asked.append(text)
-            return 1
+            return 2  # "אין מסמכים"
         return recorded(parent, text, *args, **kwargs)
 
     monkeypatch.setattr(widgets, "choose", choose)

@@ -3,6 +3,7 @@ can be resized freely. Static checks cover every dialog class of the program; ru
 that can be built without a dialog flow."""
 
 import ast
+import time
 from pathlib import Path
 
 import pytest
@@ -74,6 +75,18 @@ def test_main_window_has_the_buttons_and_scales(demo_ctx, qapp):
         assert_scales(window, qapp)
     finally:
         window.close_workspace()
+
+
+def test_closing_the_workspace_stops_the_redraws_and_the_typed_search_that_were_waiting(demo_ctx, qapp):
+    """Found by a full test run: a redraw (next turn) or a search typed 250 ms ago ran on the closed database."""
+    window = MainWindow(demo_ctx)
+    window.show()
+    window.search.setText("אחראי")  # typed: it is sent to the filters after 250 ms
+    demo_ctx.filters.set(month=5)  # the dashboard redraws at the next turn
+    window.close_workspace()
+    time.sleep(0.3)  # longer than the search delay
+    qapp.processEvents()  # whatever is due runs now; pytest-qt fails the test when it raises in the event loop
+    assert demo_ctx.filters.value.text == ""  # the typed text never arrived
 
 
 def test_task_dialog_has_the_buttons_and_scales(ctx, qapp):

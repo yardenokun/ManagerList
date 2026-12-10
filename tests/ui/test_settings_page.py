@@ -39,6 +39,7 @@ TITLES = [
     "התראות ומועדי יעד",
     "נתיבים ותיקיות",
     "תצוגה",
+    "סיסמה",
 ]
 EMPTY_NAME = "השם הוא שדה חובה"
 DUPLICATE = "שם זה כבר קיים"
@@ -98,9 +99,9 @@ def type_id(repo, name):
 
 
 def test_every_section_loads_in_order(page):
-    assert len(TITLES) == 11
+    assert len(TITLES) == 12
     assert [page.sections.item(i).text() for i in range(page.sections.count())] == TITLES
-    assert page.stack.count() == 11 and [title for title, _icon, _hint in settings_page.SECTIONS] == TITLES
+    assert page.stack.count() == 12 and [title for title, _icon, _hint in settings_page.SECTIONS] == TITLES
     for row, title in enumerate(TITLES):
         page.sections.setCurrentRow(row)
         assert page.title_label.text() == title
@@ -1075,3 +1076,132 @@ def test_display_settings_and_the_pages_stay_in_step(ctx):
 
     dashboard.group_combo.setCurrentIndex(dashboard.group_combo.findData("priority"))  # chart -> settings
     assert display.group_combo.currentData() == "priority" and ctx.workspace.prefs["group_by"] == "priority"
+
+
+# ------------------------------------------------------------------------------------------------ password
+
+
+def locked_page(ctx, qtbot, password="סיסמה1"):
+    """A settings page of a workspace whose settings have a password that was not typed in yet."""
+    ctx.repo.set_settings_password("", password)
+    ctx.settings_unlocked = False
+    return page_of(ctx, qtbot)
+
+
+def page_of(ctx, qtbot):
+    built = SettingsPage(ctx)
+    qtbot.addWidget(built)
+    built.resize(1100, 680)
+    built.show()
+    return built
+
+
+def test_without_a_password_the_settings_are_open(page):
+    assert page.gate.currentWidget() is not page.lock_screen
+    assert page.stack.isVisible() and not page.lock_screen.isVisible()
+    assert page.sections.item(page.sections.count() - 1).text() == "סיסמה"
+
+
+def test_with_a_password_the_page_shows_only_the_lock_screen(ctx, qtbot):
+    page = locked_page(ctx, qtbot)
+    assert page.gate.currentWidget() is page.lock_screen and page.lock_screen.isVisible()
+    assert not page.sections.isVisible() and not page.stack.isVisible()  # nothing of the settings can be reached
+    assert page.lock_screen.field.echoMode() == QLineEdit.EchoMode.Password
+
+
+def test_a_wrong_password_keeps_the_settings_locked(ctx, qtbot):
+    page = locked_page(ctx, qtbot)
+    screen = page.lock_screen
+    for attempt in ("", "סיסמה2", "סיסמה"):
+        screen.field.setText(attempt)
+        screen.open_button.click()
+        assert not screen.error.isHidden() and screen.error.text() == "הסיסמה שגויה"
+        assert page.gate.currentWidget() is screen and ctx.settings_unlocked is False
+
+
+def test_the_right_password_opens_the_settings_for_the_session(ctx, qtbot):
+    page = locked_page(ctx, qtbot)
+    page.lock_screen.field.setText("סיסמה1")
+    qtbot.keyClick(page.lock_screen.field, Qt.Key.Key_Return)  # Enter works like the button
+    assert page.gate.currentWidget() is not page.lock_screen and page.stack.isVisible()
+    assert ctx.settings_unlocked is True and page.lock_screen.field.text() == ""
+    assert page_of(ctx, qtbot).stack.isVisible()  # a rebuilt page (a theme switch) does not ask again
+
+
+def test_a_workspace_opened_again_asks_again(ctx, ws, qtbot):
+    ctx.repo.set_settings_password("", "סיסמה1")
+    ctx.settings_unlocked = True
+    again = AppContext(ws)  # a new session of the same workspace
+    try:
+        assert again.settings_unlocked is False
+        assert not page_of(again, qtbot).stack.isVisible()
+    finally:
+        again.deleteLater()
+
+
+def test_setting_a_password_from_the_password_section(page, ctx, qtbot):
+    section = open_section(page, "סיסמה")
+    assert section.status.text() == "אין סיסמה להגדרות" and section.current.isHidden() and section.remove_button.isHidden()
+    section.new.setText("סיסמה1")
+    section.again.setText("סיסמה1")
+    section.save_button.click()
+    assert ctx.repo.has_settings_password() and ctx.repo.settings_password_ok("סיסמה1")
+    assert section.status.text() == "ההגדרות מוגנות בסיסמה"
+    assert not section.current.isHidden() and not section.remove_button.isHidden() and not section.lock_button.isHidden()
+    assert section.new.text() == section.again.text() == ""  # typed passwords are not left on the screen
+    assert page.stack.isVisible() and ctx.settings_unlocked is True  # whoever set it is not locked out at once
+    assert section.save_button.text() == "שינוי הסיסמה"
+
+
+def test_the_password_section_refuses_bad_input(page, ctx, qtbot):
+    section = open_section(page, "סיסמה")
+    section.save_button.click()
+    assert section.error.text().startswith("יש להקליד סיסמה חדשה")
+    section.new.setText("סיסמה1")
+    section.again.setText("סיסמה2")
+    section.save_button.click()
+    assert section.error.text() == "שתי הסיסמאות החדשות אינן זהות"
+    section.new.setText("abc")
+    section.again.setText("abc")
+    section.save_button.click()
+    assert section.error.text() == "הסיסמה חייבת להכיל לפחות 4 תווים"
+    assert not ctx.repo.has_settings_password()
+
+
+def test_changing_and_removing_the_password_needs_the_current_one(ctx, qtbot):
+    page = locked_page(ctx, qtbot)
+    page.lock_screen.field.setText("סיסמה1")
+    page.lock_screen.open_button.click()
+    section = open_section(page, "סיסמה")
+    section.new.setText("חדשה123")
+    section.again.setText("חדשה123")
+    section.save_button.click()  # the current password was left empty
+    assert section.error.text() == "הסיסמה הנוכחית שגויה" and ctx.repo.settings_password_ok("סיסמה1")
+    section.current.setText("סיסמה1")
+    section.save_button.click()
+    assert ctx.repo.settings_password_ok("חדשה123") and not ctx.repo.settings_password_ok("סיסמה1")
+    section.remove_button.click()  # no current password typed
+    assert section.error.text() == "הסיסמה הנוכחית שגויה" and ctx.repo.has_settings_password()
+    section.current.setText("חדשה123")
+    section.remove_button.click()
+    assert not ctx.repo.has_settings_password() and section.status.text() == "אין סיסמה להגדרות"
+
+
+def test_the_lock_button_locks_the_settings_at_once(ctx, qtbot):
+    page = locked_page(ctx, qtbot)
+    page.lock_screen.field.setText("סיסמה1")
+    page.lock_screen.open_button.click()
+    assert page.stack.isVisible()
+    open_section(page, "סיסמה").lock_button.click()
+    assert ctx.settings_unlocked is False and page.gate.currentWidget() is page.lock_screen
+    assert not page.stack.isVisible()
+    page.lock_screen.field.setText("סיסמה1")
+    page.lock_screen.open_button.click()
+    assert page.stack.isVisible()
+
+
+def test_the_open_page_locks_itself_when_a_password_appears_that_was_not_typed_in(page, ctx):
+    ctx.repo.set_settings_password("", "סיסמה1")  # for example by another part of the program
+    ctx.settings_unlocked = False
+    ctx.refresh()  # the page redraws itself on data_changed
+    assert page.gate.currentWidget() is page.lock_screen

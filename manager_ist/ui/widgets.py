@@ -425,8 +425,11 @@ FOLDER_TIMEOUT_MS = 8000
 
 
 def _folder_status(path: str) -> str:
-    """'ok', 'missing' or 'denied'. May block for a long time on a dead network drive, so workers only."""
+    """'ok' (a folder), 'file' (a document), 'missing' or 'denied'.
+    May block for a long time on a dead network drive, so workers only."""
     try:
+        if os.path.isfile(path):
+            return "file"
         if not os.path.isdir(path):
             return "missing"
         with os.scandir(path) as entries:
@@ -440,8 +443,9 @@ def _folder_status(path: str) -> str:
 
 def open_folder_in_explorer(parent, path: str) -> None:
     """Opens a folder in Explorer after checking it in a worker thread, so a dead network drive can never freeze
-    the window. A missing or forbidden folder gets a Hebrew message; one that does not answer within 8 seconds
-    gets a "still working" message and is not opened later."""
+    the window. For a document (a task may link one) it opens the folder that holds it, never the file itself.
+    A missing or forbidden path gets a Hebrew message; one that does not answer within 8 seconds gets a
+    "still working" message and is not opened later."""
     timer = QTimer(parent)
     timer.setSingleShot(True)
     gave_up = False
@@ -457,14 +461,15 @@ def open_folder_in_explorer(parent, path: str) -> None:
         if gave_up:
             return
         if status == "missing":
-            error(parent, f"התיקייה לא נמצאה:\n{ltr(path)}\n\nייתכן שנמחקה, הועברה או שהכונן אינו מחובר.")
+            error(parent, f"התיקייה או המסמך לא נמצאו:\n{ltr(path)}\n\nייתכן שנמחקו, הועברו או שהכונן אינו מחובר.")
         elif status == "denied":
             error(parent, f"אין הרשאה לפתוח את התיקייה:\n{ltr(path)}\n\nהגישה נחסמה על ידי מערכת ההפעלה.")
         else:
+            folder = os.path.dirname(os.path.normpath(path)) if status == "file" else os.path.normpath(path)
             try:
-                os.startfile(os.path.normpath(path))  # noqa: S606 - a folder the user chose, just checked
+                os.startfile(folder)  # noqa: S606 - a folder the user chose (or the one holding their document)
             except OSError as exc:
-                error(parent, f"לא ניתן לפתוח את התיקייה:\n{ltr(path)}", details=str(exc))
+                error(parent, f"לא ניתן לפתוח את התיקייה:\n{ltr(folder)}", details=str(exc))
 
     def on_error(exc: Exception) -> None:
         timer.stop()

@@ -6,7 +6,10 @@ Everything the dashboard shows (cards, donut, urgent list, tables) is computed h
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import re
+import secrets
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 
@@ -202,6 +205,39 @@ class TaskRow:
 
 _NIQQUD = re.compile("[֑-ׇ]")
 _FINALS = str.maketrans("ךםןףץ", "כמנפצ")
+
+
+_FORBIDDEN_IN_NAMES = re.compile("[<>:\"/\\\\|?*\x00-\x1f\u202a-\u202e\u2066-\u2069]")
+_RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+
+
+PASSWORD_ROUNDS = 200_000
+MIN_PASSWORD_LENGTH = 4
+
+
+def hash_password(password: str) -> str:
+    """'rounds$salt$hash' (PBKDF2-HMAC-SHA256, a random salt each time): what is stored instead of the password."""
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt), PASSWORD_ROUNDS)
+    return f"{PASSWORD_ROUNDS}${salt}${digest.hex()}"
+
+
+def check_password(password: str, stored: str) -> bool:
+    """True when `password` is the one `stored` (made by hash_password) was made from; False for anything else,
+    including a stored value that is damaged."""
+    try:
+        rounds, salt, expected = stored.split("$")
+        digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt), int(rounds))
+        return hmac.compare_digest(digest, bytes.fromhex(expected))
+    except ValueError:
+        return False
+
+
+def safe_folder_name(title: str, limit: int = 80) -> str:
+    """A Windows folder name made from a task title: forbidden characters become spaces, no trailing dots or
+    spaces, no reserved device names, at most `limit` characters. Empty when nothing usable is left."""
+    name = " ".join(_FORBIDDEN_IN_NAMES.sub(" ", title or "").split())[:limit].rstrip(" .")
+    return f"_{name}" if name.split(".")[0].upper() in _RESERVED_NAMES else name
 
 
 def norm(text: str) -> str:

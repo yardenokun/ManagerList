@@ -22,6 +22,7 @@ class UserError(Exception):
 
 # Simple lists that share one table shape (id, name, sort, archived).
 LOOKUPS = ("subject", "task_type", "priority", "status", "project")
+SETTINGS_LOCK_KEY = "settings_lock"  # in the setting table: the hash of the settings password, never the password
 _EXTRAS = {"status": ("kind",), "project": ("folder",)}  # columns besides name/sort/archived
 
 # task column -> (table it points to, label for messages)
@@ -181,6 +182,28 @@ class Repo:
                 "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                 (key, value),
             )
+
+    def has_settings_password(self) -> bool:
+        return bool(self.get_setting(SETTINGS_LOCK_KEY))
+
+    def settings_password_ok(self, password: str) -> bool:
+        """True when `password` opens the settings. With no password set everything opens them."""
+        stored = self.get_setting(SETTINGS_LOCK_KEY)
+        return not stored or logic.check_password(password, stored)
+
+    def set_settings_password(self, current: str, new: str) -> None:
+        """Sets, changes or (`new` empty) removes the settings password. When one is set, `current` must match it.
+
+        This only guards the settings page of the program: the database file itself is not encrypted."""
+        if not self.settings_password_ok(current):
+            raise UserError("הסיסמה הנוכחית שגויה")
+        if new and len(new) < logic.MIN_PASSWORD_LENGTH:
+            raise UserError(f"הסיסמה חייבת להכיל לפחות {logic.MIN_PASSWORD_LENGTH} תווים")
+        if new:
+            self.set_setting(SETTINGS_LOCK_KEY, logic.hash_password(new))
+        else:
+            with self._write():
+                self.conn.execute("DELETE FROM setting WHERE key = ?", (SETTINGS_LOCK_KEY,))
 
     def _int_setting(self, key: str, default: int) -> int:
         try:

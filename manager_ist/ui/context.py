@@ -51,6 +51,7 @@ class AppContext(QObject):
         self.workspace = workspace
         self.repo = workspace.repo
         self.filters = FilterState(self)
+        self.settings_unlocked = False  # the settings password was typed in this session (see SettingsPage)
         self._today: date | None = None
         self._rows: list[logic.TaskRow] | None = None
         self._rows_day: date | None = None  # the day the cached rows were built for

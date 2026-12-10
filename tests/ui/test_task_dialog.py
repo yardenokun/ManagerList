@@ -120,6 +120,46 @@ def test_new_task_dialog_starts_with_the_defaults(ctx, org, qtbot):
     assert dlg.isModal()
 
 
+def test_a_new_task_starts_with_today_as_the_received_date(ctx, org, qtbot, dialogs):
+    dlg = new_dialog(ctx, qtbot)  # the test clock says 10.12.2026
+    assert dlg.dates["received_date"].date_iso() == "2026-12-10"
+    dlg.reject()  # the date is part of the starting form: closing it asks nothing
+    assert dialogs.calls == []
+    kept = new_dialog(ctx, qtbot)
+    kept.title.setText("התקבלה היום")
+    kept.save_button.click()
+    assert ctx.repo.get_task(kept.saved_ids[0])["received_date"] == "2026-12-10"
+
+
+def test_the_received_date_can_be_changed_or_cleared(ctx, org, qtbot):
+    changed = new_dialog(ctx, qtbot)
+    changed.title.setText("התקבלה קודם")
+    changed.dates["received_date"].set_date_iso("2026-12-01")
+    changed.save_button.click()
+    assert ctx.repo.get_task(changed.saved_ids[0])["received_date"] == "2026-12-01"
+    cleared = new_dialog(ctx, qtbot)
+    cleared.title.setText("בלי תאריך קבלה")
+    cleared.dates["received_date"].set_date_iso(None)
+    cleared.save_button.click()
+    assert ctx.repo.get_task(cleared.saved_ids[0])["received_date"] is None
+
+
+def test_editing_never_fills_in_a_received_date(ctx, org, qtbot):
+    old = ctx.repo.save_task({"title": "ישנה", "folder": "C:\\x"}, [], [])
+    edit = new_dialog(ctx, qtbot, old)
+    assert edit.dates["received_date"].date_iso() is None
+    edit.save_button.click()
+    assert ctx.repo.get_task(old)["received_date"] is None
+
+
+def test_the_next_task_of_a_series_starts_with_today_again(ctx, org, qtbot):
+    dlg = new_dialog(ctx, qtbot)
+    dlg.title.setText("הראשונה")
+    dlg.dates["received_date"].set_date_iso("2026-11-02")
+    dlg.save_more_button.click()
+    assert dlg.dates["received_date"].date_iso() == "2026-12-10"  # not the date typed for the previous one
+
+
 def test_default_status_skips_archived_and_follows_the_order(ctx, org, qtbot):
     statuses = ctx.repo.list_items("status")
     ctx.repo.add_item("status", "טרם התחיל", kind="not_started")
@@ -869,7 +909,8 @@ def test_save_and_add_another_keeps_the_context_and_clears_the_rest(ctx, org, qt
     # cleared
     assert dlg.title.text() == "" and dlg.description.toPlainText() == "" and dlg.notes.toPlainText() == ""
     assert dlg.folder.text() == ""
-    assert all(edit.date_iso() is None for edit in dlg.dates.values())
+    assert all(edit.date_iso() is None for field, edit in dlg.dates.items() if field != "received_date")
+    assert dlg.dates["received_date"].date_iso() == "2026-12-10"  # today, as for every new task
     assert dlg.combos["status_id"].currentText() == "טרם החל"
     assert people_items(dlg)["אלון נחום"].checkState() == Qt.CheckState.Checked  # people of the series stay
     # kept
@@ -1152,15 +1193,15 @@ def test_the_folder_sits_at_the_top_under_the_status(ctx, org, qtbot):
     status = dlg.combos["status_id"]
     status_bottom = status.mapTo(dlg, status.rect().bottomLeft()).y()
     tabs_top = dlg.tabs.mapTo(dlg, dlg.tabs.rect().topLeft()).y()
-    for widget in (dlg.folder, dlg.browse_button, dlg.open_button):
+    row = [dlg.folder, dlg.document_button, dlg.browse_button, dlg.create_folder_button, dlg.open_button]
+    for widget in row:
         assert widget.isVisible() and not dlg.tabs.isAncestorOf(widget)  # not inside a tab
         assert status_bottom < widget.mapTo(dlg, QPoint(0, 0)).y() < tabs_top
     caption = next(label for label in dlg.findChildren(QLabel) if label.buddy() is dlg.folder)
-    assert caption.text() == "תיקייה"
-    row = [dlg.folder, dlg.browse_button, dlg.open_button]  # right to left in this form
-    lefts = [widget.mapTo(dlg, QPoint(0, 0)).x() for widget in row]
-    assert lefts[0] > lefts[1] > lefts[2]
-    assert dlg.folder.width() > 200  # the path field takes the free width
+    assert caption.text() == "תיקייה או מסמך"
+    lefts = [widget.mapTo(dlg, QPoint(0, 0)).x() for widget in row]  # right to left in this form
+    assert lefts == sorted(lefts, reverse=True)
+    assert dlg.folder.width() > 150  # the path field takes the free width
     notes_tab = dlg.tabs.widget(dlg.tabs.count() - 1)
     assert notes_tab.isAncestorOf(dlg.notes) and not notes_tab.isAncestorOf(dlg.folder)
     dlg.hide()
@@ -1204,56 +1245,71 @@ def test_browse_puts_the_chosen_folder_in_the_field(ctx, org, qtbot, dialogs):
     assert starts == [None, "D:\\Data\\מחקר", "D:\\Data\\מחקר"]  # the dialog starts in the current folder
 
 
-def test_saving_without_a_folder_asks_and_can_save_without_one(ctx, org, qtbot, dialogs):
+def test_saving_without_a_folder_or_document_asks_and_can_save_without(ctx, org, qtbot, dialogs):
     dlg = new_dialog(ctx, qtbot)
-    dlg.title.setText("בלי תיקייה")
-    dialogs.expect("choose", 1)  # "שמירה בלי תיקייה"
+    dlg.title.setText("בלי מסמכים")
+    dialogs.expect("choose", 2)  # "אין מסמכים": not every task needs a folder
     dlg.save_button.click()
-    [(name, args, _)] = dialogs.calls
-    assert name == "choose" and args[0] == "לא נבחרה תיקייה למשימה.\nלבחור תיקייה עכשיו?"
-    assert args[1] == ["בחירת תיקייה...", "שמירה בלי תיקייה"]
+    [(name, args, kwargs)] = dialogs.calls
+    assert name == "choose" and args[0] == "למשימה אין תיקייה או מסמך.\nהאם יש מסמכים למשימה?"
+    assert args[1] == ["בחירת מסמך...", "יצירת תיקייה למשימה...", "אין מסמכים"]
+    assert kwargs == {"default": 2}  # Enter means "no documents", it never creates anything
     assert dlg.result() == dlg.DialogCode.Accepted
     assert ctx.repo.get_task(dlg.saved_ids[0])["folder"] == ""
 
 
-def test_the_folder_question_can_choose_a_folder_and_then_saves(ctx, org, qtbot, dialogs):
+def test_the_question_can_link_a_document_and_then_saves(ctx, org, qtbot, dialogs):
     dlg = new_dialog(ctx, qtbot)
-    dlg.title.setText("עם בחירה")
+    dlg.title.setText("עם מסמך")
+    document = "D:\\Data\\אלפא\\דוח סופי.docx"
     dialogs.expect("choose", 0)
-    dialogs.expect("pick_folder", "D:\\Data\\אלפא")
+    dialogs.expect("pick_open_file", document)
     dlg.save_button.click()
-    assert [name for name, _, _ in dialogs.calls] == ["choose", "pick_folder"]
-    assert dlg.folder.text() == "D:\\Data\\אלפא"
-    assert ctx.repo.get_task(dlg.saved_ids[0])["folder"] == "D:\\Data\\אלפא"
+    assert [name for name, _, _ in dialogs.calls] == ["choose", "pick_open_file"]
+    assert dialogs.calls[1][1][:2] == ("בחירת מסמך למשימה", "כל הקבצים (*.*)")
+    assert dlg.folder.text() == document
+    assert ctx.repo.get_task(dlg.saved_ids[0])["folder"] == document  # only the location is kept
 
 
-def test_a_cancelled_picker_or_escape_keeps_the_dialog_open(ctx, org, qtbot, dialogs):
+def test_the_question_can_make_a_folder_for_the_task_and_then_saves(ctx, org, qtbot, dialogs, tmp_path):
+    dlg = new_dialog(ctx, qtbot)
+    dlg.title.setText('בדיקה: "יציבות" / שלב 2?')
+    dialogs.expect("choose", 1)
+    dialogs.expect("pick_folder", str(tmp_path))
+    dlg.save_button.click()
+    made = tmp_path / "בדיקה יציבות שלב 2"  # the characters Windows forbids are gone
+    assert made.is_dir() and list(made.iterdir()) == []
+    assert dlg.folder.text() == str(made)
+    assert ctx.repo.get_task(dlg.saved_ids[0])["folder"] == str(made)
+
+
+def test_a_cancelled_picker_or_escape_keeps_the_dialog_open(ctx, org, qtbot, dialogs, tmp_path):
     dlg = new_dialog(ctx, qtbot)
     dlg.show()
     qtbot.waitExposed(dlg)
     dlg.title.setText("נשארים בחלון")
-    dialogs.expect("choose", 0, None)  # first "בחירת תיקייה..." then Esc
-    dialogs.expect("pick_folder", None)  # the picker is cancelled
-    dlg.save_button.click()
-    assert dlg.isVisible() and dlg.saved_ids == [] and ctx.tasks() == []
-    assert dlg.focusWidget() is dlg.folder  # back in the form, on the missing folder
-    dlg.save_button.click()  # Esc on the question
-    assert dlg.isVisible() and dlg.saved_ids == [] and ctx.tasks() == []
+    dialogs.expect("choose", 0, 1, None)  # a document, a folder, then Esc
+    dialogs.expect("pick_open_file", None)  # both pickers are cancelled
+    dialogs.expect("pick_folder", None)
+    for _ in range(3):
+        dlg.save_button.click()
+        assert dlg.isVisible() and dlg.saved_ids == [] and ctx.tasks() == []
+    assert not (tmp_path / "נשארים בחלון").exists()  # nothing was made
     dlg.hide()
 
 
-def test_there_is_no_folder_question_with_a_folder_or_without_a_title(ctx, org, qtbot, dialogs, folder_asked):
+def test_there_is_no_question_with_a_location_or_without_a_title(ctx, org, qtbot, dialogs, folder_asked):
     dlg = new_dialog(ctx, qtbot)
     dlg.title.setText("עם תיקייה")
     dlg.folder.setText("C:\\Work")
     dlg.save_button.click()
     assert dlg.saved_ids and dialogs.calls == [] and folder_asked == []
     empty = new_dialog(ctx, qtbot)
-    empty.save_button.click()  # no title: the title error comes first, the folder is not asked about
+    empty.save_button.click()  # no title: the title error comes first, nothing is asked
     assert empty.saved_ids == [] and folder_asked == [] and empty.message.text() == "שם המשימה הוא שדה חובה"
 
 
-def test_a_whitespace_folder_counts_as_no_folder(ctx, org, qtbot, folder_asked):
+def test_a_whitespace_location_counts_as_none(ctx, org, qtbot, folder_asked):
     dlg = new_dialog(ctx, qtbot)
     dlg.title.setText("רווחים")
     dlg.folder.setText("   ")
@@ -1262,7 +1318,7 @@ def test_a_whitespace_folder_counts_as_no_folder(ctx, org, qtbot, folder_asked):
     assert ctx.repo.get_task(dlg.saved_ids[0])["folder"] == ""
 
 
-def test_every_task_without_a_folder_is_asked_about(ctx, org, qtbot, folder_asked):
+def test_every_task_without_a_location_is_asked_about(ctx, org, qtbot, folder_asked):
     dlg = new_dialog(ctx, qtbot)
     dlg.title.setText("הראשונה")
     dlg.save_more_button.click()
@@ -1270,9 +1326,47 @@ def test_every_task_without_a_folder_is_asked_about(ctx, org, qtbot, folder_aske
     dlg.save_more_button.click()
     assert len(folder_asked) == 2 and len(dlg.saved_ids) == 2
     task_id = ctx.repo.save_task({"title": "ישנה"}, [], [])
-    edit = new_dialog(ctx, qtbot, task_id)  # editing a task that has no folder asks too
+    edit = new_dialog(ctx, qtbot, task_id)  # editing a task that has none asks too
     edit.save_button.click()
     assert len(folder_asked) == 3
+
+
+def test_the_document_button_puts_the_chosen_document_in_the_field(ctx, org, qtbot, dialogs):
+    dlg = new_dialog(ctx, qtbot)
+    dialogs.expect("pick_open_file", "E:\\Docs\\חוזה.pdf", None)
+    dlg.document_button.click()
+    assert dlg.folder.text() == "E:\\Docs\\חוזה.pdf"
+    dlg.document_button.click()  # cancelled: unchanged
+    assert dlg.folder.text() == "E:\\Docs\\חוזה.pdf"
+    assert dialogs.calls[1][1][2] == "E:\\Docs\\חוזה.pdf"  # the picker starts at the current location
+
+
+def test_the_new_folder_button_needs_a_title_and_reports_a_failure(ctx, org, qtbot, dialogs, tmp_path, monkeypatch):
+    dlg = new_dialog(ctx, qtbot)
+    dlg.create_folder_button.click()  # no title yet: nothing to name the folder after
+    assert dlg.message.text() == "יש לתת שם למשימה לפני יצירת תיקייה שלה" and dlg.folder.text() == ""
+    dlg.title.setText("???")  # only forbidden characters: still no name
+    dlg.create_folder_button.click()
+    assert dlg.folder.text() == "" and dialogs.calls == []
+    dlg.title.setText("משימה")
+    dialogs.expect("pick_folder", str(tmp_path / "אין כזו" / "בכלל"))  # a folder the system refuses to use
+    dialogs.expect("error")
+    monkeypatch.setattr(task_dialog.os, "makedirs", lambda *a, **k: (_ for _ in ()).throw(PermissionError("denied")))
+    dlg.create_folder_button.click()
+    assert dlg.folder.text() == ""
+    assert dialogs.texts("error")[0].startswith("לא ניתן ליצור את התיקייה")
+
+
+def test_an_existing_folder_of_that_name_is_linked_not_touched(ctx, org, qtbot, dialogs, tmp_path):
+    existing = tmp_path / "משימה"
+    existing.mkdir()
+    (existing / "קובץ.txt").write_text("x", encoding="utf-8")
+    dlg = new_dialog(ctx, qtbot)
+    dlg.title.setText("משימה")
+    dialogs.expect("pick_folder", str(tmp_path))
+    dlg.create_folder_button.click()
+    assert dlg.folder.text() == str(existing)
+    assert [f.name for f in existing.iterdir()] == ["קובץ.txt"]
 
 
 def test_open_folder_button_uses_the_explorer_helper(ctx, org, qtbot, monkeypatch):

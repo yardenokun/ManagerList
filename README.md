@@ -16,11 +16,19 @@ Requirements: [docs/PHASE1_SPEC.md](docs/PHASE1_SPEC.md) (the user's words). Des
   `workspace.json` (view settings), `backups\` (the newest 10, made when a workspace with changes is closed).
 - **Three pages:** dashboard (13 filters, 6 summary cards, interactive donut with 8 groupings (a click on a slice filters the page, a back button takes the last chart click back), urgent tasks with
   configurable ordering, compact task table), tasks (sortable, searchable, filterable, configurable columns, mark done,
-  archive, open the linked folder, export the filtered tasks) and settings (11 sections: people, projects, task types, default steps, subjects and subtopics, statuses, priority orders, urgency rules,
+  archive, open the linked folder, export the filtered tasks) and settings (12 sections, the last one is the password: people, projects, task types, default steps, subjects and subtopics, statuses, priority orders, urgency rules,
   alerts and deadlines, paths and folders (with "back up now"), display).
-- **Task dialog:** all listed fields, execution steps, save / save and add another / cancel. The folder sits at the top,
-  under the status; saving a task without a folder asks for one (it can be skipped). The responsible list ends with
-  "אחר..." and the issuer has a "+" button: both ask for the name of a new person.
+- **Task dialog:** all listed fields, execution steps, save / save and add another / cancel. A new task starts with
+  today as the date it was received (it can be changed or cleared). The folder or document sits at the top, under the
+  status: choose a document (only its location is kept), choose a folder, or make a new folder named after the task.
+  Saving a task with neither asks "האם יש מסמכים למשימה?" (choose a document / make a folder / no documents): not every
+  task needs one. The responsible list ends with "אחר..." and the issuer has a "+" button: both ask for the name of a
+  new person.
+- **Settings password:** optional, per workspace (section "סיסמה"). While one is set the settings page shows only a lock
+  screen until it is typed in; the choice is kept for the session. It guards the program, not the file: the database is
+  not encrypted, so anyone with the workspace folder can bypass it. A lost password cannot be recovered in the program
+  (delete the row `settings_lock` from the table `setting` of `workspace.db` with any SQLite tool). Adding a person from
+  the task dialog does not need it.
 - **Excel:** export all or filtered tasks, refresh the workspace workbook, import with preview, column mapping,
   duplicate handling and an approval step, a documented project template.
 - **Colours:** a button in the sidebar (and one on the launcher) switches the whole program between the light theme and a dark grey one; the choice is remembered in `%LOCALAPPDATA%\Manager-ist\app_settings.json`. The native Windows file and folder pickers are drawn by Windows; they were not looked at in the dark theme.
@@ -34,23 +42,23 @@ Screenshots (fictional demo data) are in [docs/screenshots](docs/screenshots).
 
 ## Verified status (what was actually run)
 
-All of this ran on one machine: Windows 11 Home x64, 16 GB, 10 December 2026.
+All of this ran on one machine: Windows 11 Home x64, 16 GB, 11 December 2026.
 
 | Check | Result |
 |---|---|
-| `uv run pytest -q` (offscreen Qt) | 1695 tests, all passed, 0 failed, 0 skipped |
+| `uv run pytest -q` (offscreen Qt) | 1728 tests, all passed, 0 failed, 0 skipped |
 | `uv run ruff check .` | clean |
-| `dist\Manager-ist.exe` | one file, 37.4 MB (37,415,036 bytes), SHA-256 in `dist\SHA256SUMS.txt` |
-| Bundle audit (`packaging\build_check.py`) | OK: Qt Windows plugin, SVG, SQLite, Excel library, Hebrew translation, icon set present; no test code, no database files, no ssl / tkinter |
+| `dist\Manager-ist.exe` | one file, 37.4 MB (37,431,228 bytes), SHA-256 in `dist\SHA256SUMS.txt` |
+| Bundle audit (`packaging\build_check.py`) | OK: Qt Windows plugin, SVG, SQLite, Excel library, Hebrew translation, icon set (47 icons) present; no test code, no database files, no ssl / tkinter |
 | `Manager-ist.exe --self-test` | passed (7 checks: SQLite, rules, Qt and icons, Excel round trip, backup and reopen, main window painting, no network modules loaded) |
 | Without administrator rights | the test session was not elevated (Medium integrity), so tests, build, exe self-test and start-up all ran without them; creating a workspace in `C:\Program Files` or `C:\Windows` gives a Hebrew message and leaves nothing behind; a read-only database opens and a save gives a Hebrew message |
-| Start-up to first window (the exe, three runs) | 2.30 / 2.20 / 2.22 s (this build, measured right after it was made; the previous build measured 1.4 s on the same PC, the cause was not investigated, nothing in this change runs at start-up) |
+| Start-up to first window (the exe, three runs) | 2.25 / 2.18 / 2.20 s (this build, measured right after it was made, in a temporary settings folder; an early build measured 1.4 s on the same PC, the cause of the difference was not investigated, nothing in these changes runs at start-up) |
 | Dark theme in the exe | the exe started in the remembered dark theme (dark window and title bar); the theme button of the launcher was clicked in the real exe through UI Automation: window and title bar switched to dark and back and the choice was saved (to a temporary settings folder). The main window of the exe is painted in both themes by `--self-test`. Looked at on this PC only (Windows 11) |
 | Name of the exe | Windows shows the Hebrew product name in the file properties and `Manager-ist.exe` as the original file name; the launcher window title is "מנהל-יסט"; a copy renamed to `מנהל-יסט.exe` also ran and passed its self-test (checked on the previous build; the file name does not matter to the program) |
 
 **Not verified:** Windows 10 on a clean machine, a managed computer's own rules (software allow-lists, a blocked or read-only `%TEMP%`, SmartScreen or antivirus on an unsigned exe), native file dialogs (tests replace them), opening the exported
 files in real Microsoft Excel, high-DPI scaling, a really unreachable network share, emoji rendering. The tests drive real Qt widgets without a display; a person has not yet clicked
-through the finished exe. The new people prompt ("אחר..." and the "+" button) and the folder question were tested with real widgets offscreen (the question boxes are replaced by test doubles, the text box itself is tested for real) but not clicked in the finished exe.
+through the finished exe. The new people prompt ("אחר..." and the "+" button), the documents question, the document and folder buttons and the settings password lock screen were tested with real widgets offscreen (the question boxes and the native pickers are replaced by test doubles, the text box itself is tested for real) but not clicked in the finished exe.
 
 ## Run, test, build (developer machine)
 
@@ -113,6 +121,7 @@ folder, copy the backup file into it, rename the copy to `workspace.db`, then op
   workbook is imported into a *new* workspace. Re-importing into the same workspace skips them as duplicates.
 - Importing never updates existing tasks (by design); duplicates are skipped unless the user chooses otherwise.
 - A workspace on a network drive or in OneDrive works but SQLite is not designed for it; the program warns and asks
-  for confirmation (default: cancel). Two people must not open the same workspace at the same time.
+  for confirmation (default: cancel). Two people must not open the same workspace at the same time: there is no
+  shared (simultaneous) editing, no lock and no refresh of other people's changes. It is a requested next stage.
 - Excel files are limited to 50,000 rows.
 - No code signing: Windows SmartScreen may show a warning on first start of a downloaded exe.

@@ -692,17 +692,26 @@ def test_open_folder_missing(qtbot, monkeypatch, tmp_path, dialogs):
     widgets.open_folder_in_explorer(None, missing)
     qtbot.waitUntil(lambda: bool(dialogs.calls), timeout=5000)
     text = dialogs.texts("error")[0]
-    assert "לא נמצאה" in text and ltr(missing) in text and opened == []
+    assert "לא נמצאו" in text and ltr(missing) in text and opened == []
 
 
-def test_open_folder_that_is_a_file_counts_as_missing(qtbot, monkeypatch, tmp_path, dialogs):
+def test_open_folder_given_a_document_opens_the_folder_that_holds_it(qtbot, monkeypatch, tmp_path, dialogs):
+    opened = fake_startfile(monkeypatch)
+    folder = tmp_path / "מסמכים של המשימה"
+    folder.mkdir()
+    document = folder / "דוח.docx"
+    document.write_text("x", encoding="utf-8")
+    widgets.open_folder_in_explorer(None, str(document))
+    qtbot.waitUntil(lambda: bool(opened), timeout=5000)
+    assert opened == [str(folder)] and dialogs.calls == []  # the document itself is never started
+
+
+def test_open_folder_of_a_path_that_is_gone_says_so(qtbot, monkeypatch, tmp_path, dialogs):
     opened = fake_startfile(monkeypatch)
     dialogs.expect("error")
-    a_file = tmp_path / "file.txt"
-    a_file.write_text("x", encoding="utf-8")
-    widgets.open_folder_in_explorer(None, str(a_file))
+    widgets.open_folder_in_explorer(None, str(tmp_path / "נמחק.docx"))
     qtbot.waitUntil(lambda: bool(dialogs.calls), timeout=5000)
-    assert "לא נמצאה" in dialogs.texts("error")[0] and opened == []
+    assert "לא נמצאו" in dialogs.texts("error")[0] and opened == []
 
 
 def test_open_folder_denied(qtbot, monkeypatch, tmp_path, dialogs):
@@ -732,7 +741,7 @@ def test_open_folder_on_a_disconnected_drive_is_missing(qtbot, monkeypatch, tmp_
     monkeypatch.setattr(widgets.os, "scandir", offline)
     widgets.open_folder_in_explorer(None, str(tmp_path))
     qtbot.waitUntil(lambda: bool(dialogs.calls), timeout=5000)
-    assert "לא נמצאה" in dialogs.texts("error")[0] and opened == []
+    assert "לא נמצאו" in dialogs.texts("error")[0] and opened == []
 
 
 def test_open_folder_that_does_not_answer_gives_a_still_working_message(qtbot, monkeypatch, tmp_path, dialogs):

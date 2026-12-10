@@ -1,15 +1,19 @@
-"""SettingsPage: one organised page for every setting, in eleven sections.
+"""SettingsPage: one organised page for every setting, in twelve sections.
 
 The section list is on the right, the editor of the chosen section next to it. There is no Save button: every
 edit is written at once (to the database, or to workspace.json for view preferences) and the page redraws itself
 whenever `ctx.data_changed` fires. The list editors live in settings_lists.py.
+
+A workspace may have a settings password (section "סיסמה"). While it is set and has not been typed in this
+session (`ctx.settings_unlocked`) the page shows only a lock screen. This guards the program, not the file: the
+database is not encrypted.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -47,7 +51,7 @@ from manager_ist.ui.task_table import COLUMNS
 URGENT_LIMITS = (3, 30)
 MAX_WARN_DAYS = 60
 
-# (title, icon, one-line explanation) of the eleven sections, in the order of the section list
+# (title, icon, one-line explanation) of the twelve sections, in the order of the section list
 SECTIONS = (
     ("אנשים", "users", "אנשים אינם צריכים חשבון באפליקציה."),
     (
@@ -78,6 +82,7 @@ SECTIONS = (
     ("התראות ומועדי יעד", "bell", "מתי משימה נחשבת קרובה למועד היעד, ומה משמעות הצבעים."),
     ("נתיבים ותיקיות", "folder", "מיקום הקבצים של סביבת העבודה, חוברת העבודה והגיבויים."),
     ("תצוגה", "eye", "העמודות המוצגות בטבלת המשימות והתצוגה ברירת המחדל של התרשים בלוח הבקרה."),
+    ("סיסמה", "lock", "סיסמה שנדרשת כדי לראות ולשנות את ההגדרות של סביבת העבודה הזאת."),
 )
 
 
@@ -466,6 +471,141 @@ class DisplaySection(QWidget):
 # ------------------------------------------------------------------------------------------------ the page
 
 
+# ------------------------------------------------------------------------------------------------ password
+
+
+def _password_field(placeholder: str) -> QLineEdit:
+    field = QLineEdit()
+    field.setEchoMode(QLineEdit.EchoMode.Password)
+    field.setPlaceholderText(placeholder)
+    field.setAccessibleName(placeholder)
+    return field
+
+
+class PasswordSection(QWidget):
+    """Sets, changes or removes the settings password, and locks the settings again at once."""
+
+    lock_requested = Signal()
+
+    def __init__(self, ctx, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.ctx = ctx
+        self.error = ErrorLine()
+        self.status = QLabel()
+        self.status.setObjectName("subheading")
+        self.status.setWordWrap(True)
+        self.current = _password_field("הסיסמה הנוכחית")
+        self.new = _password_field("סיסמה חדשה")
+        self.again = _password_field("הקלדה חוזרת של הסיסמה החדשה")
+        self.save_button = make_button("שמירת הסיסמה", "device-floppy", self._save, primary=True)
+        self.remove_button = make_button("הסרת הסיסמה", "trash", self._remove)
+        self.lock_button = make_button("נעילת ההגדרות עכשיו", "lock", self._lock)
+        form = QGridLayout()
+        form.setHorizontalSpacing(12)
+        form.setVerticalSpacing(8)
+        form.setColumnStretch(1, 1)
+        self.current_label = labelled("הסיסמה הנוכחית:", self.current)
+        for row, (text, field) in enumerate((("", self.current), ("סיסמה חדשה:", self.new), ("הקלדה חוזרת:", self.again))):
+            form.addWidget(self.current_label if field is self.current else labelled(text, field), row, 0)
+            form.addWidget(field, row, 1)
+        buttons = QHBoxLayout()
+        buttons.addWidget(self.save_button)
+        buttons.addWidget(self.remove_button)
+        buttons.addWidget(self.lock_button)
+        buttons.addStretch(1)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(12)
+        layout.addWidget(self.status)
+        layout.addWidget(caption(
+            "הסיסמה מונעת שינוי של ההגדרות דרך התוכנה בלבד. קובץ מסד הנתונים עצמו אינו מוצפן, ומי שיש לו גישה "
+            "לתיקיית סביבת העבודה יכול לעקוף אותה. אם הסיסמה אבדה, ההגדרות יישארו נעולות."
+        ))
+        layout.addLayout(form)
+        layout.addLayout(buttons)
+        layout.addWidget(self.error)
+        layout.addStretch(1)
+        self.reload()
+
+    def reload(self) -> None:
+        protected = self.ctx.repo.has_settings_password()
+        self.status.setText("ההגדרות מוגנות בסיסמה" if protected else "אין סיסמה להגדרות")
+        for widget in (self.current, self.current_label, self.remove_button, self.lock_button):
+            widget.setVisible(protected)
+        self.save_button.setText("שינוי הסיסמה" if protected else "הגדרת סיסמה")
+
+    def _changed(self) -> None:
+        for field in (self.current, self.new, self.again):
+            field.clear()
+        self.ctx.settings_unlocked = True  # whoever just set or removed it is plainly allowed in
+        self.reload()
+
+    def _save(self) -> None:
+        with self.error.guard():
+            if not self.new.text():
+                raise UserError("יש להקליד סיסמה חדשה. להסרת הסיסמה משתמשים בכפתור הסרה")
+            if self.new.text() != self.again.text():
+                raise UserError("שתי הסיסמאות החדשות אינן זהות")
+            self.ctx.repo.set_settings_password(self.current.text(), self.new.text())
+            self._changed()
+
+    def _remove(self) -> None:
+        with self.error.guard():
+            self.ctx.repo.set_settings_password(self.current.text(), "")
+            self._changed()
+
+    def _lock(self) -> None:
+        self.ctx.settings_unlocked = False
+        self.lock_requested.emit()
+
+
+class LockScreen(QWidget):
+    """What the settings page shows, instead of the settings, until the password has been typed in."""
+
+    unlocked = Signal()
+
+    def __init__(self, ctx, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.ctx = ctx
+        self.field = _password_field("סיסמה")
+        self.error = ErrorLine()
+        self.field.returnPressed.connect(self._try)
+        picture = QLabel()
+        picture.setPixmap(icon("lock").pixmap(48, 48))
+        picture.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        title = QLabel("ההגדרות מוגנות בסיסמה")
+        title.setObjectName("subheading")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hint = caption("הקלידו את הסיסמה כדי לראות ולשנות את ההגדרות.")
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.open_button = make_button("פתיחת ההגדרות", "lock", self._try, primary=True)
+        box = QWidget()
+        box.setMaximumWidth(360)
+        inside = QVBoxLayout(box)
+        inside.setSpacing(10)
+        for widget in (picture, title, hint, self.field, self.open_button, self.error):
+            inside.addWidget(widget)
+        layout = QVBoxLayout(self)
+        layout.addStretch(1)
+        layout.addWidget(box, 0, Qt.AlignmentFlag.AlignHCenter)
+        layout.addStretch(2)
+
+    def _try(self) -> None:
+        if self.ctx.repo.settings_password_ok(self.field.text()):
+            self.field.clear()
+            self.error.hide()
+            self.ctx.settings_unlocked = True
+            self.unlocked.emit()
+        else:
+            self.error.setText("הסיסמה שגויה")
+            self.error.show()
+            self.field.selectAll()
+            self.field.setFocus()
+
+
+# ------------------------------------------------------------------------------------------------ the page
+
+
 class SettingsPage(QWidget):
     """The settings: the section list on the right, the editor of the chosen section next to it."""
 
@@ -478,7 +618,8 @@ class SettingsPage(QWidget):
         self.editors["subject"], self.editors["subtopic"] = subjects.subjects, subjects.subtopics
         self.steps, self.urgency = StepsSection(ctx), UrgencySection(ctx)
         self.warnings, self.paths, self.display = WarningsSection(ctx), PathsSection(ctx), DisplaySection(ctx)
-        self._parts += [subjects, self.steps, self.urgency, self.warnings, self.paths, self.display]
+        self.password = PasswordSection(ctx)
+        self._parts += [subjects, self.steps, self.urgency, self.warnings, self.paths, self.display, self.password]
 
         people = self._list("person", "אנשים", "שם האדם החדש")
         projects = self._list("project", "פרויקטים", "שם הפרויקט החדש", Column("folder", "תיקייה"))
@@ -487,7 +628,7 @@ class SettingsPage(QWidget):
         priorities = self._list("priority", "סדרי עדיפויות", "שם העדיפות החדשה")
         widgets_in_order = (  # the same order as SECTIONS
             people, projects, types, self.steps, subjects, statuses, priorities,
-            self.urgency, self.warnings, self.paths, self.display,
+            self.urgency, self.warnings, self.paths, self.display, self.password,
         )  # fmt: skip
 
         self.sections = QListWidget()
@@ -515,11 +656,22 @@ class SettingsPage(QWidget):
         inside.addWidget(self.title_label)
         inside.addWidget(self.hint_label)
         inside.addWidget(self.stack, 1)
-        layout = QHBoxLayout(self)  # right-to-left: the section list is the rightmost widget
+        content = QWidget()
+        layout = QHBoxLayout(content)  # right-to-left: the section list is the rightmost widget
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(12)
         layout.addWidget(self.sections)
         layout.addWidget(card, 1)
+        self.lock_screen = LockScreen(ctx)
+        self.gate = QStackedWidget()  # the lock screen, or the settings themselves
+        self.gate.addWidget(self.lock_screen)
+        self.gate.addWidget(content)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(self.gate)
+        self.lock_screen.unlocked.connect(self._apply_gate)
+        self.password.lock_requested.connect(self._apply_gate)
+        self._apply_gate()
 
         self.sections.currentRowChanged.connect(self._show_section)
         self.sections.setCurrentRow(0)
@@ -531,6 +683,13 @@ class SettingsPage(QWidget):
         self._parts.append(editor)
         return editor
 
+    def _apply_gate(self) -> None:
+        """The settings when there is no password or it was typed in; otherwise the lock screen."""
+        is_open = not self.ctx.repo.has_settings_password() or self.ctx.settings_unlocked
+        self.gate.setCurrentIndex(1 if is_open else 0)
+        if not is_open:
+            self.lock_screen.field.setFocus()
+
     def _show_section(self, row: int) -> None:
         title, _icon_name, hint = SECTIONS[row]
         self.stack.setCurrentIndex(row)
@@ -541,3 +700,4 @@ class SettingsPage(QWidget):
         """Redraws every section from the repository (called when ctx.data_changed fires)."""
         for part in self._parts:
             part.reload()
+        self._apply_gate()

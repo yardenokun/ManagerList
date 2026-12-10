@@ -36,7 +36,7 @@ manager_ist/
   ui/dashboard.py             DashboardPage
   ui/tasks_page.py            TasksPage
   ui/task_dialog.py           TaskDialog (add / edit)
-  ui/settings_page.py         SettingsPage (11 sections)
+  ui/settings_page.py         SettingsPage (12 sections, behind an optional password lock screen)
   ui/settings_lists.py        the list editors the settings sections are made of
   ui/excel_ui.py              import wizard, export/refresh dialogs
   ui/main_window.py           MainWindow: right sidebar, header, page stack
@@ -71,7 +71,8 @@ folders), `synchronous=FULL`, `busy_timeout=5000`. Connections are used on the G
 All tables are `STRICT`. Lookups are archived, never deleted (restricting foreign keys).
 ```sql
 setting(key TEXT PRIMARY KEY, value TEXT NOT NULL)                 -- workspace_name, warn_days, urgency_rules (json list),
-                                                                   -- urgent_limit
+                                                                   -- urgent_limit, settings_lock (the PBKDF2 hash of the
+                                                                   -- settings password; absent = no password)
 -- one shape for every simple list: id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, sort INTEGER NOT NULL,
 -- archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)), CHECK(trim(name) <> '')
 subject, task_type, priority                                     -- (+ the extras below)
@@ -115,6 +116,7 @@ identifiers only from that tuple, values are always bound parameters.
 get_setting(key, default=None) -> str | None;  set_setting(key, value: str)
 warn_days() -> int;  set_warn_days(n);  urgency_rules() -> list[str];  set_urgency_rules(list);  urgent_limit() -> int;  set_urgent_limit(n)
 workspace_name() -> str;  set_workspace_name(name)
+has_settings_password() -> bool;  settings_password_ok(password) -> bool;  set_settings_password(current, new)  # new "" removes it
 # lookups (rows are dicts: id, name, sort, archived, + extras: status.kind, project.folder)
 list_items(table, include_archived=False) -> list[dict]
 add_item(table, name, **extras) -> int;  update_item(table, item_id, **fields);  set_archived(table, item_id, flag: bool)

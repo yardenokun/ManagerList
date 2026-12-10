@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QCloseEvent, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -244,6 +244,8 @@ class MainWindow(QMainWindow):
         self._closed = True
         self.hide()  # first: a field that loses focus must not touch the connection that is about to close
         self.ctx.repo.on_change = None
+        for timer in (*self.findChildren(QTimer), *self.ctx.findChildren(QTimer)):
+            timer.stop()  # a redraw or a typed search still waiting must not read the database that is closing
         try:
             self.ctx.workspace.close()
         except UserError as problem:

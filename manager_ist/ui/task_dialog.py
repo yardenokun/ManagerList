@@ -6,6 +6,7 @@ The dialog's own logic is convenience only: defaults, fields that fill themselve
 
 from __future__ import annotations
 
+import os
 from itertools import pairwise
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
@@ -256,11 +257,11 @@ class TaskDialog(QDialog):
         self.setModal(True)
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowMinMaxButtonsHint)
         self.setMinimumSize(780, 600)
-        self.resize(820, 640)
+        self.resize(900, 640)
         self._statuses = {s["id"]: s for s in self.repo.list_items("status", include_archived=True)}
         self._people = {p["id"]: p for p in self.repo.list_people(include_archived=True)}
         self._build()
-        self._load(self.repo.get_task(task_id) if task_id is not None else {"status_id": self._default_status()})
+        self._load(self.repo.get_task(task_id) if task_id is not None else self._new_task())
         self._initial = self._collect()
 
     def _build(self) -> None:
@@ -270,10 +271,15 @@ class TaskDialog(QDialog):
         self.description = _text_box(70)
         self.notes = _text_box(120)
         self.folder = LtrLineEdit()
-        self.folder.setPlaceholderText("לא נבחרה תיקייה")
-        self.browse_button = _button("בחירת תיקייה...", "folder")
+        self.folder.setPlaceholderText("לא נבחרה תיקייה או מסמך")
+        self.document_button = _button("בחירת מסמך", "file")
+        self.document_button.clicked.connect(self._browse_document)
+        self.browse_button = _button("בחירת תיקייה", "folder")
         self.browse_button.clicked.connect(self._browse)
-        self.open_button = _button("פתח תיקייה", "folder-open")
+        self.create_folder_button = _button("תיקייה חדשה", "folder-plus")
+        self.create_folder_button.clicked.connect(self._create_folder)
+        self.open_button = _button("פתיחה", "folder-open")
+        self.open_button.setToolTip("פותח את התיקייה, או את התיקייה שבה נמצא המסמך")
         self.open_button.clicked.connect(lambda: widgets.open_folder_in_explorer(self, self.folder.text().strip()))
         self.add_issuer_button = make_tool_button("plus", "הוספת אדם חדש", lambda: self._add_person("issuer_id"))
         self.participants = QListWidget()
@@ -348,7 +354,7 @@ class TaskDialog(QDialog):
         self._pair(grid, row, column, LABELS[field], self.combos.get(field) or self.dates[field])
 
     def _essentials(self) -> QGridLayout:
-        """What is always visible: title, type, responsible, current due date, priority, status, folder."""
+        """What is always visible: title, type, responsible, current due date, priority, status, folder or document."""
         grid = self._grid()
         self.title.setAccessibleName("שם המשימה")
         title_label = QLabel(f'שם המשימה <span style="color:{COLORS["danger"]}">*</span>')
@@ -362,12 +368,12 @@ class TaskDialog(QDialog):
         self._field(grid, 2, 2, "priority_id")
         self._field(grid, 3, 0, "status_id")
         grid.addWidget(self.due_note, 3, 2, 1, 2)
-        caption = QLabel("תיקייה")
+        caption = QLabel("תיקייה או מסמך")
         caption.setBuddy(self.folder)
         folder_row = QHBoxLayout()
         folder_row.addWidget(self.folder, 1)
-        folder_row.addWidget(self.browse_button)
-        folder_row.addWidget(self.open_button)
+        for button in (self.document_button, self.browse_button, self.create_folder_button, self.open_button):
+            folder_row.addWidget(button)
         grid.addWidget(caption, 4, 0)
         grid.addLayout(folder_row, 4, 1, 1, 3)
         return grid
@@ -436,7 +442,8 @@ class TaskDialog(QDialog):
         combos, dates, steps = self.combos, self.dates, self.steps
         order = [
             self.title, combos["type_id"], combos["responsible_id"], dates["current_due"], combos["priority_id"],
-            combos["status_id"], self.folder, self.browse_button, self.open_button, self.tabs,
+            combos["status_id"], self.folder, self.document_button, self.browse_button, self.create_folder_button,
+            self.open_button, self.tabs,
             self.description, combos["subject_id"], combos["subtopic_id"], combos["project_id"],
             combos["issuer_id"], self.add_issuer_button,
             self.participant_search, self.participants,
@@ -475,6 +482,10 @@ class TaskDialog(QDialog):
         self.dates["current_due"].changed.connect(self._due_changed)
         self.dates["original_due"].changed.connect(self._original_changed)
         self.copy_steps.toggled.connect(self._steps_source_changed)
+
+    def _new_task(self) -> dict:
+        """What a new task starts with: the first 'not started' status and today as the date it was received."""
+        return {"status_id": self._default_status(), "received_date": self.ctx.today().isoformat()}
 
     def _default_status(self) -> int | None:
         """The first active status of kind 'not started'."""
@@ -668,6 +679,31 @@ class TaskDialog(QDialog):
         if path:
             self.folder.setText(path)
 
+    def _browse_document(self) -> None:
+        """Links a document: only its location is kept, the file itself is never read, copied or moved."""
+        path = widgets.pick_open_file(self, "בחירת מסמך למשימה", "כל הקבצים (*.*)", self.folder.text().strip() or None)
+        if path:
+            self.folder.setText(path)
+
+    def _create_folder(self) -> bool:
+        """Makes a folder named after the task inside a folder the user picks, and links it. True when linked."""
+        name = logic.safe_folder_name(self.title.text())
+        if not name:
+            self._show("יש לתת שם למשימה לפני יצירת תיקייה שלה", "error")
+            self.title.setFocus()
+            return False
+        parent = widgets.pick_folder(self, "בחירת התיקייה שבתוכה תיווצר תיקיית המשימה", self.folder.text().strip() or None)
+        if not parent:
+            return False
+        path = os.path.join(parent, name)
+        try:
+            widgets.run_and_wait(self, os.makedirs, path, 0o777, True)  # a folder that exists already is just linked
+        except OSError as error:
+            widgets.error(self, f"לא ניתן ליצור את התיקייה:\n{ltr(path)}", details=str(error))
+            return False
+        self.folder.setText(path)
+        return True
+
     def _collect(self) -> tuple[dict, list[int], list[dict]]:
         """The form as repo.save_task wants it: (task columns, additional participants, steps)."""
         data = {field: combo.currentData() for field, combo in self.combos.items()}
@@ -687,19 +723,24 @@ class TaskDialog(QDialog):
         ]
         return data, people, self.steps.steps()
 
-    def _folder_chosen(self) -> bool:
-        """A task without a folder: asks for one. True = go on saving (a folder was picked, or none is wanted)."""
+    def _location_chosen(self) -> bool:
+        """A task with no folder or document: asks whether it has documents. Not every task needs one.
+        True = go on saving (a document or folder is linked now, or the task has none)."""
         answer = widgets.choose(
-            self, "לא נבחרה תיקייה למשימה.\nלבחור תיקייה עכשיו?", ["בחירת תיקייה...", "שמירה בלי תיקייה"]
-        )
+            self, "למשימה אין תיקייה או מסמך.\nהאם יש מסמכים למשימה?",
+            ["בחירת מסמך...", "יצירת תיקייה למשימה...", "אין מסמכים"], default=2,
+        )  # fmt: skip
         if answer == 0:
-            self._browse()
-            return bool(self.folder.text().strip())
-        return answer == 1
+            self._browse_document()
+        elif answer == 1:
+            self._create_folder()
+        else:
+            return answer == 2
+        return bool(self.folder.text().strip())
 
     def _save(self, add_another: bool) -> None:
         data, participants, steps = self._collect()
-        if data["title"].strip() and not data["folder"].strip() and not self._folder_chosen():
+        if data["title"].strip() and not data["folder"].strip() and not self._location_chosen():
             self.folder.setFocus()
             return
         data["folder"] = self.folder.text()  # the prompt may have set it
@@ -717,7 +758,7 @@ class TaskDialog(QDialog):
         self.cancel_button.setText("סגירה")
         # the next task starts with the context of the series (see KEPT) and nothing else
         self._load({**{field: data[field] for field in KEPT}, "participants": participants,
-                    "status_id": self._default_status()})  # fmt: skip
+                    **self._new_task()})  # fmt: skip
         self._initial = self._collect()
         self.tabs.setCurrentIndex(0)
         self.title.setFocus()

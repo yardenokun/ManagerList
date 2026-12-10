@@ -1500,3 +1500,55 @@ def test_people_usage_counts_use_an_index(repo):
         )
     )
     assert "SCAN task" not in plan, plan
+
+
+# ------------------------------------------------------------------------------------------ settings password
+
+
+def test_there_is_no_settings_password_at_first(repo):
+    assert repo.has_settings_password() is False
+    assert repo.settings_password_ok("") and repo.settings_password_ok("whatever")  # nothing to check
+
+
+def test_setting_changing_and_removing_the_settings_password(repo):
+    repo.set_settings_password("", "סיסמה1")
+    assert repo.has_settings_password()
+    assert repo.settings_password_ok("סיסמה1") and not repo.settings_password_ok("סיסמה2")
+    assert not repo.settings_password_ok("")
+    assert errors(repo.set_settings_password, "שגויה", "חדשה123") == "הסיסמה הנוכחית שגויה"
+    assert repo.settings_password_ok("סיסמה1")  # a refused change leaves it as it was
+    repo.set_settings_password("סיסמה1", "חדשה123")
+    assert repo.settings_password_ok("חדשה123") and not repo.settings_password_ok("סיסמה1")
+    assert errors(repo.set_settings_password, "", "") == "הסיסמה הנוכחית שגויה"  # removing needs the password too
+    repo.set_settings_password("חדשה123", "")
+    assert not repo.has_settings_password() and repo.settings_password_ok("")
+
+
+def test_a_short_settings_password_is_refused(repo):
+    assert errors(repo.set_settings_password, "", "abc") == "הסיסמה חייבת להכיל לפחות 4 תווים"
+    assert not repo.has_settings_password()
+    repo.set_settings_password("", "abcd")  # four is enough
+    assert repo.has_settings_password()
+
+
+def test_only_the_hash_of_the_settings_password_is_stored(repo):
+    repo.set_settings_password("", "סיסמה סודית")
+    stored = repo.get_setting("settings_lock")
+    assert stored and "סיסמה" not in stored and logic.check_password("סיסמה סודית", stored)
+    everything = " ".join(str(tuple(row)) for row in repo.conn.execute("SELECT * FROM setting"))
+    assert "סיסמה סודית" not in everything
+
+
+def test_the_settings_password_survives_closing_the_workspace(tmp_path):
+    from manager_ist.workspace import create_workspace, open_workspace
+
+    first = create_workspace(str(tmp_path), "עם סיסמה")
+    first.repo.set_settings_password("", "נשמרת1")
+    folder = first.folder
+    first.close()
+    again = open_workspace(str(folder))
+    try:
+        assert again.repo.has_settings_password() and again.repo.settings_password_ok("נשמרת1")
+        assert not again.repo.settings_password_ok("אחרת")
+    finally:
+        again.close()
