@@ -17,8 +17,8 @@ VSVersionInfo(
           '040D04B0',
           [StringStruct('FileDescription', 'מנהל-יסט - ניהול משימות ופרויקטים'),
            StringStruct('FileVersion', '0.1.0'),
-           StringStruct('InternalName', 'ResearchManager'),
-           StringStruct('OriginalFilename', 'ResearchManager.exe'),
+           StringStruct('InternalName', 'Manager-ist'),
+           StringStruct('OriginalFilename', 'Manager-ist.exe'),
            StringStruct('ProductName', 'מנהל-יסט'),
            StringStruct('ProductVersion', '0.1.0'),
            StringStruct('LegalCopyright', 'תוכנה מקומית. ללא גישה לאינטרנט וללא איסוף נתונים.')])

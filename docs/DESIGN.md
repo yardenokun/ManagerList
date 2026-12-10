@@ -1,4 +1,4 @@
-# מנהל-יסט (ResearchManager) — Phase 1 design (the contract every module is built against)
+# מנהל-יסט (Manager-ist) — Phase 1 design (the contract every module is built against)
 
 Requirements: `docs/PHASE1_SPEC.md` (the user's words; they win over this file). This file only decides
 *how*, keeps the code small, and fixes the interfaces so several people can work in parallel.
@@ -42,7 +42,7 @@ researchmanager/
   ui/main_window.py           MainWindow: right sidebar, header, page stack          (integration, last)
 tools/make_demo_workspace.py  dev tool: builds a clearly-marked FICTIONAL demo workspace (not shipped, not in the UI)
 tests/                        pytest + pytest-qt (offscreen), conftest.py with fixtures
-packaging/ResearchManager.spec, build.bat, run.bat     (integration, last)
+packaging/Manager-ist.spec, build.bat, run.bat     (integration, last)
 ```
 Pages are ordinary widgets: `DashboardPage(ctx, parent=None)`, `TasksPage(ctx, parent=None)`,
 `SettingsPage(ctx, parent=None)`. They refresh themselves when `ctx.data_changed` / `ctx.filters.changed` fire.

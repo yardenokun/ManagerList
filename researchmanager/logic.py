@@ -1,4 +1,4 @@
-"""Business rules of ResearchManager. Pure Python: no Qt, no sqlite, no file access.
+"""Business rules of מנהל-יסט. Pure Python: no Qt, no sqlite, no file access.
 
 Everything the dashboard shows (cards, donut, urgent list, tables) is computed here from one list of
 `TaskRow` objects, so every screen agrees by construction. The repository (repo.py) builds the rows.

@@ -1,4 +1,4 @@
-"""ResearchManager: shows the workspace launcher, then the main window of the workspace that was opened."""
+"""מנהל-יסט (Manager-ist): shows the workspace launcher, then the main window of the workspace that was opened."""
 
 import contextlib
 import sys

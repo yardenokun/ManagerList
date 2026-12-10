@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-EXE = ROOT / "dist" / "ResearchManager.exe"
+EXE = ROOT / "dist" / "Manager-ist.exe"
 MANIFEST = ROOT / "build" / "bundle_manifest.txt"
 
 # (label, glob matched case-insensitively against the path inside the exe, forward slashes)

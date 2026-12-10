@@ -1,9 +1,10 @@
-# מנהל-יסט (ResearchManager)
+# מנהל-יסט (Manager-ist)
 
 **מנהל-יסט** (manager + list) is a small, local, offline task and project manager for general use, not only for research.
 Hebrew-only, right-to-left, Windows desktop. Its data stays on this computer and it never connects to the internet.
-One program file (`ResearchManager.exe`, the technical name of the file), no installation, no Python, no database
-software. The package in the source is called `researchmanager`.
+One program file (`Manager-ist.exe`), no installation, no Python, no database software. (The package in the source is
+called `researchmanager` and the list of recent workspaces lives in `%LOCALAPPDATA%\ResearchManager`; these technical
+names were kept.)
 
 **Status: Phase 1 (clean restart) is implemented and waits for approval. Nothing beyond Phase 1 exists.**
 Requirements: [docs/PHASE1_SPEC.md](docs/PHASE1_SPEC.md) (the user's words). Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
@@ -33,13 +34,13 @@ All of this ran on one machine: Windows 11 Home x64, 16 GB, 10 December 2026.
 
 | Check | Result |
 |---|---|
-| `uv run pytest -q` (offscreen Qt) | 1617 tests, all passed, 0 failed, 0 skipped |
+| `uv run pytest -q` (offscreen Qt) | 1619 tests, all passed, 0 failed, 0 skipped |
 | `uv run ruff check .` | clean |
-| `dist\ResearchManager.exe` | one file, 37.4 MB (37,410,134 bytes), SHA-256 in `dist\SHA256SUMS.txt` |
+| `dist\Manager-ist.exe` | one file, 37.4 MB (37,409,687 bytes), SHA-256 in `dist\SHA256SUMS.txt` |
 | Bundle audit (`packaging\build_check.py`) | OK: Qt Windows plugin, SVG, SQLite, Excel library, Hebrew translation, icon set present; no test code, no database files, no ssl / tkinter |
-| `ResearchManager.exe --self-test` | passed (7 checks: SQLite, rules, Qt and icons, Excel round trip, backup and reopen, main window painting, no network modules loaded) |
-| Start-up to first window (the exe, three runs) | 2.51 / 2.24 / 2.34 s |
-| Name of the exe | Windows shows the Hebrew product name in the file properties; the launcher window title is "מנהל-יסט"; a copy renamed to `מנהל-יסט.exe` runs and passes its self-test (the file name does not matter to the program) |
+| `Manager-ist.exe --self-test` | passed (7 checks: SQLite, rules, Qt and icons, Excel round trip, backup and reopen, main window painting, no network modules loaded) |
+| Start-up to first window (the exe, three runs) | 2.38 / 2.47 / 2.33 s |
+| Name of the exe | Windows shows the Hebrew product name in the file properties and `Manager-ist.exe` as the original file name; the launcher window title is "מנהל-יסט"; a copy renamed to `מנהל-יסט.exe` also ran and passed its self-test (checked on the previous build; the file name does not matter to the program) |
 
 **Not verified:** Windows 10 on a clean machine, native file dialogs (tests replace them), opening the exported
 files in real Microsoft Excel, high-DPI scaling, a really unreachable network share, emoji rendering. The tests drive real Qt widgets without a display; a person has not yet clicked
@@ -53,9 +54,9 @@ Everything goes through [uv](https://docs.astral.sh/uv/). On this machine TLS on
 run.bat                          run from source
 uv run pytest -q                 the test suite (offscreen Qt)
 uv run ruff check .              lint (must stay clean)
-build.bat                        tests + one-file exe + bundle audit + exe self-test  ->  dist\ResearchManager.exe
+build.bat                        tests + one-file exe + bundle audit + exe self-test  ->  dist\Manager-ist.exe
 build.bat fast                   the same without the unit tests
-dist\ResearchManager.exe --self-test --self-test-out result.txt
+dist\Manager-ist.exe --self-test --self-test-out result.txt
 uv run python tools\make_demo_workspace.py <empty folder>     a FICTIONAL demo workspace (80 tasks)
 ```
 

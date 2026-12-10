@@ -1,7 +1,7 @@
-# מנהל-יסט (ResearchManager) — working conventions
+# מנהל-יסט (Manager-ist) — working conventions
 
 Small, local, offline, **Hebrew-only RTL** Windows desktop app for GENERAL task and project management (not only research),
-PySide6 + SQLite, shipped as one `ResearchManager.exe`. Its name for users is **מנהל-יסט** (`researchmanager.APP_NAME`).
+PySide6 + SQLite, shipped as one `Manager-ist.exe`. Its name for users is **מנהל-יסט** (`researchmanager.APP_NAME`).
 This is a **clean restart**: the first implementation is archived (git tag `legacy-v1`, reference copy in
 `..\TheTaskManager_legacy_v1`). Requirements: `docs/PHASE1_SPEC.md` (the user's words win). Design/contract:
 `docs/DESIGN.md`. **Implement Phase 1 only; stop and wait for the user's approval before anything else.**
@@ -9,7 +9,7 @@ This is a **clean restart**: the first implementation is archived (git tag `lega
 ## Commands (always through uv)
 - `set UV_SYSTEM_CERTS=1` (pip/uv TLS fails on this machine without it) and `set PYTHONUTF8=1`
 - `uv run pytest -q` (offscreen Qt; use a shell `timeout`) / `uv run ruff check .` must stay clean
-- `run.bat` runs from source; `build.bat` builds `dist\ResearchManager.exe` and self-tests it
+- `run.bat` runs from source; `build.bat` builds `dist\Manager-ist.exe` and self-tests it
 
 ## Rules
 1. Keep it small and readable: plain functions, few classes, no future-phase code, no empty modules, no dead code.

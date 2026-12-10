@@ -1,4 +1,4 @@
-"""Packaged-application self test: `ResearchManager.exe --self-test [--self-test-out FILE]`.
+"""Packaged-application self test: `Manager-ist.exe --self-test [--self-test-out FILE]`.
 
 Runs the parts that break in a frozen build (SQLite, Qt plugins, icons, Excel, backup, the main window) in a
 temporary folder and prints one OK/FAIL line per check. Exit code 0 only when every check passed. It needs a

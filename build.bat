@@ -1,5 +1,5 @@
 @echo off
-rem Builds the standalone Windows exe dist\ResearchManager.exe (no Python, no SQL software needed to run it).
+rem Builds the standalone Windows exe dist\Manager-ist.exe (no Python, no SQL software needed to run it).
 rem   build.bat          full: tests, build, bundle audit, EXE self-test
 rem   build.bat fast     skip the unit tests
 setlocal
@@ -21,19 +21,19 @@ if /i not "%~1"=="fast" (
   if errorlevel 1 (echo ERROR: tests failed - not building. & exit /b 1)
 )
 
-if exist dist\ResearchManager.exe del /q dist\ResearchManager.exe
-uv run pyinstaller packaging\ResearchManager.spec --noconfirm --clean --distpath dist --workpath build\pyinstaller
+if exist dist\Manager-ist.exe del /q dist\Manager-ist.exe
+uv run pyinstaller packaging\Manager-ist.spec --noconfirm --clean --distpath dist --workpath build\pyinstaller
 if errorlevel 1 (echo ERROR: PyInstaller failed. & exit /b 1)
 
 uv run python packaging\build_check.py
 if errorlevel 1 (echo ERROR: bundle audit failed. & exit /b 1)
 
 if exist dist\selftest.txt del dist\selftest.txt
-start /wait "" dist\ResearchManager.exe --self-test --self-test-out dist\selftest.txt
+start /wait "" dist\Manager-ist.exe --self-test --self-test-out dist\selftest.txt
 set RC=%ERRORLEVEL%
 if exist dist\selftest.txt type dist\selftest.txt
 if not "%RC%"=="0" (echo ERROR: EXE self-test failed with exit code %RC%. & exit /b %RC%)
 
 echo.
-echo OK: dist\ResearchManager.exe  ^(one file; copy it to another PC, no installation needed^)
+echo OK: dist\Manager-ist.exe  ^(one file; copy it to another PC, no installation needed^)
 exit /b 0

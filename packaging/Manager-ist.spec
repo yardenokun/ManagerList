@@ -1,6 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
-# PyInstaller spec: ONE self-contained ResearchManager.exe (windowed, no console, no UPX, no network stack).
-# Build with build.bat (or: uv run pyinstaller packaging/ResearchManager.spec --noconfirm --clean).
+# PyInstaller spec: ONE self-contained Manager-ist.exe (windowed, no console, no UPX, no network stack).
+# Build with build.bat (or: uv run pyinstaller packaging/Manager-ist.spec --noconfirm --clean).
 from pathlib import Path
 
 ROOT = Path(SPECPATH).resolve().parent
@@ -51,7 +51,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name="ResearchManager",
+    name="Manager-ist",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
