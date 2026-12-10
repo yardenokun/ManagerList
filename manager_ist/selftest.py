@@ -114,6 +114,7 @@ def _check_backup_and_reopen(ctx) -> str:
 def _check_main_window(ctx) -> str:
     from PySide6.QtCore import Qt
 
+    from manager_ist.ui.app import apply_theme
     from manager_ist.ui.context import AppContext
     from manager_ist.ui.main_window import MainWindow
 
@@ -125,17 +126,25 @@ def _check_main_window(ctx) -> str:
     app.processEvents()
     try:
         assert window.layoutDirection() == Qt.LayoutDirection.RightToLeft
-        image = window.grab().toImage()
-        colours = {image.pixel(x, y) for x in range(0, image.width(), 37) for y in range(0, image.height(), 29)}
-        assert len(colours) > 8, "the main window painted (almost) nothing"
-        for index in range(window.stack.count()):  # every page can be shown
-            window.stack.setCurrentIndex(index)
+        brightness = {}
+        for theme in ("light", "dark"):  # apply_theme, not the window's button: that would save the choice
+            apply_theme(app, theme)
+            window.build()
             app.processEvents()
-            assert not window.stack.currentWidget().grab().isNull()
+            image = window.grab().toImage()
+            points = [(x, y) for x in range(0, image.width(), 37) for y in range(0, image.height(), 29)]
+            assert len({image.pixel(x, y) for x, y in points}) > 8, f"the {theme} main window painted (almost) nothing"
+            brightness[theme] = sum(image.pixelColor(x, y).lightness() for x, y in points) / len(points)
+            for index in range(window.stack.count()):  # every page can be shown
+                window.stack.setCurrentIndex(index)
+                app.processEvents()
+                assert not window.stack.currentWidget().grab().isNull()
+        assert brightness["dark"] < brightness["light"] - 80, f"the dark theme is not dark: {brightness}"
     finally:
+        apply_theme(app, "light")
         window.close()
         app.processEvents()
-    return "main window painted, every page shown, closed"
+    return "main window painted in both themes, every page shown, closed"
 
 
 def _check_no_network_code(_ctx) -> str:

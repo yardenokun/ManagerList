@@ -301,7 +301,8 @@ def backup_now(ws: Workspace) -> Path:
 
 
 # --------------------------------------------------------------------------------------------------
-# Recent workspaces (inert strings) in %LOCALAPPDATA%\Manager-ist\app_settings.json
+# App-level settings in %LOCALAPPDATA%\Manager-ist\app_settings.json: the recent workspaces (inert strings) and
+# the colour theme
 # --------------------------------------------------------------------------------------------------
 
 
@@ -332,14 +333,18 @@ def load_recents() -> list[dict]:
     return recents[:MAX_RECENTS]
 
 
-def _store_recents(recents: list[dict]) -> None:
-    """Remembering recents is a convenience: if the settings file cannot be written, carry on without it."""
+def _store_setting(key: str, value) -> None:
+    """Remembering a setting is a convenience: if the file cannot be written, carry on without it."""
     path = _app_settings_path()
     settings = _read_json_object(path) or {}
-    settings["recents"] = recents[:MAX_RECENTS]
+    settings[key] = value
     with contextlib.suppress(OSError):
         path.parent.mkdir(parents=True, exist_ok=True)
         _atomic_write_json(path, settings)
+
+
+def _store_recents(recents: list[dict]) -> None:
+    _store_setting("recents", recents[:MAX_RECENTS])
 
 
 def add_recent(name: str, path: str) -> None:
@@ -354,6 +359,16 @@ def remove_recent(path: str) -> None:
 
 def clear_recents() -> None:
     _store_recents([])
+
+
+def load_theme() -> str:
+    """The remembered colour theme, 'light' or 'dark' (light when nothing valid is stored)."""
+    stored = (_read_json_object(_app_settings_path()) or {}).get("theme")
+    return stored if stored in ("light", "dark") else "light"
+
+
+def save_theme(name: str) -> None:
+    _store_setting("theme", name)
 
 
 # --------------------------------------------------------------------------------------------------

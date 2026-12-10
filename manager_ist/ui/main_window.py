@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QCloseEvent, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QApplication,
     QButtonGroup,
     QFrame,
     QHBoxLayout,
@@ -22,14 +23,16 @@ from PySide6.QtWidgets import (
 from manager_ist import APP_NAME, logic
 from manager_ist.repo import UserError
 from manager_ist.ui import excel_ui
-from manager_ist.ui.app import COLORS, icon, resource_path
+from manager_ist.ui.app import COLORS, icon, resource_path, theme_name, toggle_theme
 from manager_ist.ui.context import AppContext
 from manager_ist.ui.dashboard import DashboardPage
 from manager_ist.ui.settings_page import SettingsPage
 from manager_ist.ui.tasks_page import TasksPage
 from manager_ist.ui.widgets import SearchBox, error
 
-_NAV_STYLE = f"""
+def _nav_style() -> str:
+    """The stylesheet of the sidebar and header, in the colours of the current theme."""
+    return f"""
 QFrame#sidebar {{ background: {COLORS["surface"]}; border-left: 1px solid {COLORS["border"]}; }}
 QPushButton#nav {{ text-align: right; padding: 9px 14px; border: none; border-radius: 6px;
                    background: transparent; font-size: 11pt; }}
@@ -53,11 +56,20 @@ class MainWindow(QMainWindow):
         self.ctx = ctx
         self._closed = False
         self.setMinimumSize(1100, 680)
-        self.setStyleSheet(_NAV_STYLE)
+        self.build()
+        ctx.data_changed.connect(self._refresh_header)
+        ctx.filters.changed.connect(self._sync_search)
+        QShortcut(QKeySequence("Ctrl+N"), self, activated=lambda: ctx.edit_task(None, self))
+        QShortcut(QKeySequence("Ctrl+F"), self, activated=lambda: self.search.setFocus())
+        self.show_page(0)
 
-        self.dashboard = DashboardPage(ctx)
-        self.tasks_page = TasksPage(ctx)
-        self.settings_page = SettingsPage(ctx)
+    def build(self) -> None:
+        """Builds the sidebar, the header and the three pages, in the colours of the current theme. Switching the
+        theme builds them again (the old ones are deleted); what the user chose lives in the context."""
+        self.setStyleSheet(_nav_style())
+        self.dashboard = DashboardPage(self.ctx)
+        self.tasks_page = TasksPage(self.ctx)
+        self.settings_page = SettingsPage(self.ctx)
         self.stack = QStackedWidget()
         for page in (self.dashboard, self.tasks_page, self.settings_page):
             self.stack.addWidget(page)
@@ -75,13 +87,8 @@ class MainWindow(QMainWindow):
         body.addWidget(self.stack, 1)
         layout.addLayout(body, 1)
         self.setCentralWidget(root)
-
-        ctx.data_changed.connect(self._refresh_header)
-        ctx.filters.changed.connect(self._sync_search)
-        QShortcut(QKeySequence("Ctrl+N"), self, activated=lambda: ctx.edit_task(None, self))
-        QShortcut(QKeySequence("Ctrl+F"), self, activated=self.search.setFocus)
-        self.show_page(0)
         self._refresh_header()
+        self._sync_search()  # after a theme switch the filters are still set
 
     # ------------------------------------------------------------------------------------- layout
 
@@ -101,7 +108,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(logo)
         layout.addWidget(title)
         layout.addSpacing(12)
-        self._nav = QButtonGroup(self)
+        self._nav = QButtonGroup(bar)  # deleted together with the sidebar when the theme changes
         self._nav.setExclusive(True)
         for index, (text, icon_name) in enumerate(
             (("לוח בקרה", "layout-dashboard"), ("משימות", "list-details"), ("הגדרות", "settings"))
@@ -114,6 +121,13 @@ class MainWindow(QMainWindow):
             self._nav.addButton(button, index)
             layout.addWidget(button)
         layout.addStretch(1)
+        dark = theme_name() == "dark"
+        self.theme_button = QPushButton("מצב בהיר" if dark else "מצב כהה")
+        self.theme_button.setObjectName("flat")
+        self.theme_button.setIcon(icon("sun" if dark else "moon", COLORS["muted"]))
+        self.theme_button.setToolTip("מעבר בין צבעי התוכנה הבהירים לאפור כהה")
+        self.theme_button.clicked.connect(self._switch_theme)
+        layout.addWidget(self.theme_button)
         close = QPushButton("סגירת סביבת עבודה")
         close.setObjectName("flat")
         close.setIcon(icon("logout", COLORS["muted"]))
@@ -195,6 +209,15 @@ class MainWindow(QMainWindow):
     def show_page(self, index: int) -> None:
         self.stack.setCurrentIndex(index)
         self._nav.button(index).setChecked(True)
+
+    def _switch_theme(self) -> None:
+        """Light <-> dark grey: restyles the application, then builds this window's pages again on the same page."""
+        page = self.stack.currentIndex()
+        toggle_theme(QApplication.instance())
+        self.build()
+        self.centralWidget().show()  # the new pages appear now (a widget set later on a visible window waits a turn)
+        self.show_page(page)
+        self.theme_button.setFocus()  # the keyboard user is where they were: the same button, drawn again
 
     def _refresh_workbook(self) -> None:
         excel_ui.refresh_workbook_dialog(self.ctx, self)

@@ -41,11 +41,17 @@ from manager_ist.ui.widgets import LtrLabel, ltr
 
 EXCEL_FILTER = "קובצי Excel (*.xlsx)"
 ROW_STATUS_TEXT = {"ok": "תקין", "error": "שגיאה", "duplicate": "כפילות"}
-ROW_STATUS_COLOR = {
-    "ok": DEADLINE_COLORS[logic.DEADLINE_OK][2],
-    "duplicate": DEADLINE_COLORS[logic.DEADLINE_SOON][2],
-    "error": COLORS["danger_soft"],
-}
+
+
+def _row_color(status: str) -> str:
+    """Background of a preview row: green for fine, orange for a duplicate, red for a mistake."""
+    return {
+        "ok": DEADLINE_COLORS[logic.DEADLINE_OK][2],
+        "duplicate": DEADLINE_COLORS[logic.DEADLINE_SOON][2],
+        "error": COLORS["danger_soft"],
+    }[status]
+
+
 LOOKUP_PLURALS = {
     "person": "אנשים",
     "task_type": "סוגי משימות",
@@ -424,7 +430,7 @@ class ImportWizard(QDialog):
             texts = [str(result.row), ROW_STATUS_TEXT[result.status], result.values["title"], "; ".join(result.messages)]
             for column, text in enumerate(texts):
                 item = QTableWidgetItem(text)
-                item.setBackground(QBrush(QColor(ROW_STATUS_COLOR[result.status])))
+                item.setBackground(QBrush(QColor(_row_color(result.status))))
                 item.setToolTip(text)
                 if column < 2:
                     item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)

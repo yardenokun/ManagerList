@@ -6,6 +6,7 @@ import traceback
 
 from PySide6.QtWidgets import QApplication
 
+from manager_ist.workspace import load_theme
 from manager_ist.ui import widgets
 from manager_ist.ui.app import configure_application
 from manager_ist.ui.context import AppContext
@@ -57,7 +58,7 @@ def main() -> int:
         out = args.index("--self-test-out") + 1 if "--self-test-out" in args else len(args)
         return run(args[out] if out < len(args) else None)
     app = QApplication(sys.argv)
-    configure_application(app)
+    configure_application(app, load_theme())
     sys.excepthook = show_unexpected_error
     launcher = LauncherWindow()
     launcher.workspace_opened.connect(lambda workspace: open_main_window(launcher, workspace))

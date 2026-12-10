@@ -152,7 +152,9 @@ class FilterPanel(QFrame):
                 self._cells.append(_cell(TITLE_LABEL, self.title_edit, TITLE_TIP))
             self._cells.append(_cell(label, self._add_combo(field, label)))
         month = self._add_combo("month", "חודש")
+        self._busy = True  # filling the box must not write "all" into a filter that is already set
         _fill(month, [(name, number) for number, name in enumerate(MONTHS, 1)])
+        self._busy = False
         self._cells.append(_cell("חודש", month, DUE_DATE_TIP))
         self._cells.append(_cell("שנה", self._add_combo("year", "שנה"), DUE_DATE_TIP))
         self.date_from = self._add_date("date_from", "מתאריך")

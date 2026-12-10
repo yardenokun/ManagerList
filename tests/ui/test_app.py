@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from manager_ist import logic
+from manager_ist import logic, workspace
 from manager_ist.ui import app, widgets
 from manager_ist.ui.app import COLORS, DEADLINE_COLORS, configure_application, icon, resource_path, stylesheet
 
@@ -235,7 +235,7 @@ def fake_main_window(monkeypatch):
 
 
 def test_main_py_stays_small(main_module):
-    assert len((ROOT / "main.py").read_text(encoding="utf-8").splitlines()) < 70
+    assert len((ROOT / "main.py").read_text(encoding="utf-8").splitlines()) < 75
 
 
 def test_opening_a_workspace_swaps_the_launcher_for_the_main_window(qtbot, ws, main_module, fake_main_window):
@@ -325,11 +325,19 @@ class FakeLauncher:
 
 
 @pytest.fixture
-def gui_stubs(monkeypatch, main_module):
+def themes_asked_for():
+    """The theme that main() passed to configure_application, one entry per call."""
+    return []
+
+
+@pytest.fixture
+def gui_stubs(monkeypatch, main_module, themes_asked_for):
     """main() without a second QApplication: stand-ins for the application, its set-up and the launcher."""
     configured = []
     monkeypatch.setattr(main_module, "QApplication", FakeApplication)
-    monkeypatch.setattr(main_module, "configure_application", configured.append)
+    monkeypatch.setattr(
+        main_module, "configure_application", lambda app, theme: (configured.append(app), themes_asked_for.append(theme))
+    )
     monkeypatch.setattr(main_module, "LauncherWindow", FakeLauncher)
     monkeypatch.setattr(sys, "excepthook", sys.excepthook)  # main() replaces it: restore afterwards
     return configured
@@ -341,6 +349,15 @@ def test_main_shows_the_launcher_and_runs_the_event_loop(monkeypatch, main_modul
     assert gui_stubs and isinstance(gui_stubs[0], FakeApplication) and gui_stubs[0].argv == ["main.py"]
     assert FakeLauncher.instance.shown == 1 and len(FakeLauncher.instance.opened_callbacks) == 1
     assert sys.excepthook is main_module.show_unexpected_error
+
+
+def test_main_starts_in_the_remembered_theme(monkeypatch, main_module, gui_stubs, themes_asked_for):
+    monkeypatch.setattr(sys, "argv", ["main.py"])
+    main_module.main()
+    assert themes_asked_for == ["light"]  # nothing remembered yet
+    workspace.save_theme("dark")
+    main_module.main()
+    assert themes_asked_for == ["light", "dark"]
 
 
 def test_main_opens_the_main_window_when_the_launcher_reports_a_workspace(

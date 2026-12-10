@@ -1,6 +1,6 @@
-"""Qt setup: Fusion style, right-to-left layout, Hebrew Qt strings, the light theme (colours + one stylesheet)
-and the SVG icon loader. Every other UI module takes its colours from COLORS / DEADLINE_COLORS and its icons
-from icon(), so the look is changed in this file only."""
+"""Qt setup: Fusion style, right-to-left layout, Hebrew Qt strings, the two themes (light and dark grey: colours
+plus one stylesheet) and the SVG icon loader. Every other UI module takes its colours from COLORS /
+DEADLINE_COLORS and its icons from icon(), so the look is changed in this file only."""
 
 from __future__ import annotations
 
@@ -15,12 +15,12 @@ from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication
 
-from manager_ist import APP_NAME, logic
+from manager_ist import APP_NAME, logic, workspace
 
 HEBREW = QLocale(QLocale.Language.Hebrew, QLocale.Country.Israel)
 
-# Design tokens of the light theme. Spacing is 4/8/12/16 px, the corner radius is 6 px.
-COLORS = {
+# Design tokens. Spacing is 4/8/12/16 px, the corner radius is 6 px.
+LIGHT = {
     "bg": "#F5F6FA",  # window background
     "surface": "#FFFFFF",  # cards, inputs, tables
     "surface_alt": "#EEF0F6",  # table headers, hover
@@ -36,20 +36,92 @@ COLORS = {
     "danger": "#B42318",
     "danger_soft": "#FDE8E6",
     "danger_border": "#E8B4AE",
+    "row_alt": "#F8F9FC",  # every second table row
+    "grid": "#E7EAF2",
     "blue": "#2563EB",  # the total-tasks card
     "yellow": "#EAB308",  # the in-progress card
+}
+DARK = {
+    "bg": "#1E2025",
+    "surface": "#292C33",
+    "surface_alt": "#343842",
+    "border": "#474C59",
+    "text": "#E8EAF0",
+    "muted": "#A9AFBF",
+    "disabled": "#8F95A5",
+    "accent": "#8C93F5",
+    "accent_hover": "#A3A9F8",
+    "accent_soft": "#373B5E",
+    "accent_text": "#11132B",
+    "selection": "#3C4175",
+    "danger": "#FF8A80",
+    "danger_soft": "#4A2826",
+    "danger_border": "#85423D",
+    "row_alt": "#2E3139",
+    "grid": "#3B3F4A",
+    "blue": "#3B82F6",
+    "yellow": "#FACC15",
 }
 
 # Deadline state (logic.DEADLINE_*) -> (dot colour, text colour, soft background). A colour is always shown
 # together with its text label, never alone.
-_GREY = ("#98A2B3", "#475467", "#F0F2F6")
-DEADLINE_COLORS = {
+_LIGHT_GREY = ("#98A2B3", "#475467", "#F0F2F6")
+_DARK_GREY = ("#98A2B3", "#C3C9D6", "#30343D")
+LIGHT_DEADLINE = {
     logic.DEADLINE_OK: ("#22A06B", "#146C43", "#E3F4EC"),
     logic.DEADLINE_SOON: ("#F97316", "#9A3412", "#FFEDD5"),  # orange
     logic.DEADLINE_OVERDUE: ("#D92D20", "#B42318", "#FDE8E6"),
-    logic.DEADLINE_NONE: _GREY,
-    logic.DEADLINE_CLOSED: _GREY,
+    logic.DEADLINE_NONE: _LIGHT_GREY,
+    logic.DEADLINE_CLOSED: _LIGHT_GREY,
 }
+DARK_DEADLINE = {
+    logic.DEADLINE_OK: ("#34D399", "#6EE7B7", "#143D2E"),
+    logic.DEADLINE_SOON: ("#FB923C", "#FDBA74", "#4A2C14"),
+    logic.DEADLINE_OVERDUE: ("#F87171", "#FCA5A5", "#4D2020"),
+    logic.DEADLINE_NONE: _DARK_GREY,
+    logic.DEADLINE_CLOSED: _DARK_GREY,
+}
+THEMES = {"light": (LIGHT, LIGHT_DEADLINE), "dark": (DARK, DARK_DEADLINE)}
+
+# The tokens in use. set_theme() changes these two dictionaries in place, so a module that imported them sees the
+# new colours (but a colour copied into a variable or a stylesheet at import time would stay: build those late).
+COLORS = dict(LIGHT)
+DEADLINE_COLORS = dict(LIGHT_DEADLINE)
+_theme = "light"
+
+
+def theme_name() -> str:
+    """'light' or 'dark'."""
+    return _theme
+
+
+def set_theme(name: str) -> None:
+    """Switches the colour tokens. Icons drawn in the old colours are forgotten. Widgets built earlier keep the
+    old colours until they are built again; apply_theme() also restyles the application."""
+    global _theme
+    colors, deadline = THEMES[name]
+    COLORS.update(colors)
+    DEADLINE_COLORS.update(deadline)
+    _theme = name
+    icon.cache_clear()
+
+
+def apply_theme(app: QApplication, name: str) -> None:
+    """Palette, stylesheet and window-frame scheme of the whole application in the theme `name`."""
+    set_theme(name)
+    app.setPalette(_palette())
+    app.setStyleSheet(stylesheet())
+    # The title bars follow the scheme (Qt 6.8 on Windows 10/11), so a dark window has a dark frame as well.
+    app.styleHints().setColorScheme(Qt.ColorScheme.Dark if name == "dark" else Qt.ColorScheme.Light)
+
+
+def toggle_theme(app: QApplication) -> str:
+    """Switches between the light and the dark theme, remembers the choice and returns the new theme. Windows
+    that were built before must be built again by their owners to show it."""
+    name = "light" if _theme == "dark" else "dark"
+    apply_theme(app, name)
+    workspace.save_theme(name)
+    return name
 
 
 def resource_path(name: str) -> Path:
@@ -112,8 +184,8 @@ def _collect_garbage_on_gui_thread(app: QApplication) -> None:
         timer.start()
 
 
-def configure_application(app: QApplication) -> None:
-    """Fusion style, RTL layout, Hebrew locale and Qt strings, Segoe UI 10 pt and the light theme."""
+def configure_application(app: QApplication, theme: str = "light") -> None:
+    """Fusion style, RTL layout, Hebrew locale and Qt strings, Segoe UI 10 pt and the theme."""
     app.setApplicationName(APP_NAME)
     app.setStyle("Fusion")
     app.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
@@ -121,8 +193,7 @@ def configure_application(app: QApplication) -> None:
     _install_translators(app)
     app.setFont(QFont("Segoe UI", 10))
     app.setWindowIcon(QIcon(str(resource_path("app.ico"))))
-    app.setPalette(_palette())
-    app.setStyleSheet(stylesheet())
+    apply_theme(app, theme)
     _collect_garbage_on_gui_thread(app)
 
 
@@ -220,10 +291,27 @@ QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { image: url("$chevron_down"); 
 QCheckBox, QRadioButton { spacing: 8px; }
 QCheckBox:focus, QRadioButton:focus { background: $accent_soft; border-radius: 4px; }
 QCheckBox:disabled, QRadioButton:disabled { color: $disabled; }
+QCheckBox::indicator, QAbstractItemView::indicator, QRadioButton::indicator { width: 16px; height: 16px; }
+QCheckBox::indicator, QAbstractItemView::indicator {
+    border: 1px solid $muted; border-radius: 4px; background: $surface;
+}
+QCheckBox::indicator:hover, QRadioButton::indicator:hover { border-color: $accent; }
+QCheckBox::indicator:checked, QAbstractItemView::indicator:checked {
+    background: $accent; border-color: $accent; image: url("$check");
+}
+QRadioButton::indicator { border: 1px solid $muted; border-radius: 9px; background: $surface; }
+QRadioButton::indicator:checked {
+    border-color: $accent;
+    background: qradialgradient(cx: 0.5, cy: 0.5, radius: 0.5, fx: 0.5, fy: 0.5,
+                                stop: 0 $accent, stop: 0.4 $accent, stop: 0.5 $surface, stop: 1 $surface);
+}
+QCheckBox::indicator:disabled, QAbstractItemView::indicator:disabled, QRadioButton::indicator:disabled {
+    border-color: $border; background: $bg;
+}
 
 QTableView, QTableWidget, QListView, QListWidget, QTreeView {
-    background: $surface; alternate-background-color: #F8F9FC; border: 1px solid $border; border-radius: 6px;
-    gridline-color: #E7EAF2; outline: 0;
+    background: $surface; alternate-background-color: $row_alt; border: 1px solid $border; border-radius: 6px;
+    gridline-color: $grid; outline: 0;
     selection-background-color: $selection; selection-color: $text;
 }
 QTableView::item, QTableWidget::item { padding: 2px 8px; }
@@ -283,13 +371,20 @@ QPushButton#tile {
 
 
 def stylesheet() -> str:
-    """The one stylesheet of the application (light theme)."""
+    """The one stylesheet of the application, in the colours of the current theme. A stylesheet cannot recolour an
+    SVG, so the dark theme has its own copies of the arrows (resources/theme)."""
+    dark = _theme == "dark"
+
+    def chevron(name: str) -> str:
+        return f"theme/{name}-dark.svg" if dark else f"icons/{name}.svg"
+
     paths = {
-        "arrow": "theme/arrow-down-light.svg",  # drop-down arrow: Fusion's own bevel clashes with rounded borders
-        "chevron_up": "icons/chevron-up.svg",
-        "chevron_down": "icons/chevron-down.svg",
-        "chevron_left": "icons/chevron-left.svg",
-        "chevron_right": "icons/chevron-right.svg",
+        "arrow": f"theme/arrow-down-{'dark' if dark else 'light'}.svg",  # Fusion's own bevel clashes with rounded borders
+        "check": f"theme/check-{'dark' if dark else 'light'}.svg",
+        "chevron_up": chevron("chevron-up"),
+        "chevron_down": chevron("chevron-down"),
+        "chevron_left": chevron("chevron-left"),
+        "chevron_right": chevron("chevron-right"),
     }
     return _QSS.substitute(COLORS, **{key: resource_path(value).as_posix() for key, value in paths.items()})
 

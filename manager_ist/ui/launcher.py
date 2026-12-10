@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 from manager_ist import APP_NAME, excel, workspace
 from manager_ist.repo import UserError
 from manager_ist.ui import widgets
-from manager_ist.ui.app import COLORS, icon, resource_path
+from manager_ist.ui.app import COLORS, icon, resource_path, theme_name, toggle_theme
 from manager_ist.ui.widgets import LtrLabel, LtrLineEdit, ltr
 
 PATH_ROLE = Qt.ItemDataRole.UserRole
@@ -211,6 +211,11 @@ class LauncherWindow(QWidget):
         header.addWidget(logo)  # right-to-left: the icon is on the right, the name next to it
         header.addLayout(names)
         header.addStretch(1)
+        self.theme_button = QPushButton()
+        self.theme_button.setObjectName("flat")
+        self.theme_button.setToolTip("מעבר בין צבעי התוכנה הבהירים לאפור כהה")
+        self.theme_button.clicked.connect(self._switch_theme)
+        header.addWidget(self.theme_button, 0, Qt.AlignmentFlag.AlignTop)
         footer = QLabel("הנתונים נשמרים במחשב זה בלבד. התוכנה אינה מתחברת לאינטרנט.")
         footer.setObjectName("muted")
         footer.setAlignment(Qt.AlignmentFlag.AlignHCenter)
@@ -259,7 +264,7 @@ class LauncherWindow(QWidget):
         delete = QShortcut(QKeySequence(Qt.Key.Key_Delete), self.recent_list)
         delete.setContext(Qt.ShortcutContext.WidgetShortcut)
         delete.activated.connect(self._remove_selected)
-        self.reload_recents()
+        self.refresh_theme()
 
     # ------------------------------------------------------------------ building
 
@@ -285,6 +290,7 @@ class LauncherWindow(QWidget):
         tile = QPushButton(text)
         tile.setObjectName("tile")
         tile.setIcon(icon(icon_name, COLORS["accent"]))
+        tile.setProperty("icon_name", icon_name)  # to draw it again when the theme changes
         tile.clicked.connect(handler)
         return tile
 
@@ -316,7 +322,23 @@ class LauncherWindow(QWidget):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        if self._theme != theme_name():
+            self.refresh_theme()  # the theme was switched in the window of a workspace
         self.reload_recents()  # after a workspace was closed the list has changed
+
+    def _switch_theme(self) -> None:
+        toggle_theme(QApplication.instance())
+        self.refresh_theme()
+
+    def refresh_theme(self) -> None:
+        """Draws the icons again in the colours of the current theme (the stylesheet changes by itself)."""
+        self._theme = theme_name()
+        dark = self._theme == "dark"
+        self.theme_button.setText("מצב בהיר" if dark else "מצב כהה")
+        self.theme_button.setIcon(icon("sun" if dark else "moon", COLORS["muted"]))
+        for tile in (self.create_button, self.open_button):
+            tile.setIcon(icon(tile.property("icon_name"), COLORS["accent"]))
+        self.reload_recents()  # the remove buttons of the rows
 
     def reload_recents(self) -> None:
         """Redraws the remembered workspaces from the settings file, keeping the selected entry selected.

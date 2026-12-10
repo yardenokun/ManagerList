@@ -15,12 +15,17 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QToolTip, QVBoxLayout, QWidget
 
 from manager_ist.logic import Slice
-from manager_ist.ui.app import COLORS
+from manager_ist.ui.app import COLORS, theme_name
 from manager_ist.ui.widgets import ltr, one_line
 
 PALETTE = [
     "#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9",
     "#D55E00", "#B8A800", "#6A4C93", "#8D5A3B", "#264653",
+]  # fmt: skip
+# The same hues, lighter: the dark ones of PALETTE would melt into a dark card.
+PALETTE_DARK = [
+    "#4DA3E0", "#F2B33D", "#2EC4A0", "#E39BC4", "#7CC4F2",
+    "#F0814A", "#D4C93A", "#A98BD6", "#C4906A", "#6FA8BC",
 ]  # fmt: skip
 GREY = "#98A2B3"
 EMPTY_TEXT = "אין משימות התואמות את המסננים"
@@ -77,12 +82,13 @@ def clickable(piece: Slice) -> bool:
 
 def slice_colors(slices: list[Slice]) -> list[str]:
     """Palette colours in order of size; unassigned tasks and the merged tail are grey."""
+    palette = PALETTE_DARK if theme_name() == "dark" else PALETTE
     colors, used = [], 0
     for piece in slices:
         if piece.key is None or piece.key == "others":
             colors.append(GREY)
         else:
-            colors.append(PALETTE[used % len(PALETTE)])
+            colors.append(palette[used % len(palette)])
             used += 1
     return colors
 

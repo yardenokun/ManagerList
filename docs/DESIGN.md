@@ -59,7 +59,7 @@ Pages are ordinary widgets: `DashboardPage(ctx, parent=None)`, `TasksPage(ctx, p
 ```
 Domain settings that change computed results (warning days, urgency rules, urgent-list size) live in the DB table
 `setting` so they travel with the database and its backups; pure view preferences live in `workspace.json`.
-App-level data (recent workspaces) lives in `%LOCALAPPDATA%\Manager-ist\app_settings.json`. The EXE, that file,
+App-level data (recent workspaces, the colour theme) lives in `%LOCALAPPDATA%\Manager-ist\app_settings.json`. The EXE, that file,
 the workspace folders and the project folders are independent: replacing the EXE never touches data.
 No administrator rights are needed anywhere: the exe's manifest is `asInvoker` (audited by `build_check.py`), and the
 program writes only to the chosen workspace folder, `%LOCALAPPDATA%\Manager-ist` and `%TEMP%` (PyInstaller's unpacking).
@@ -195,9 +195,21 @@ Network/sync paths: warn with a confirmation (default = cancel); never silently 
 - Read workbooks with `read_only=True, data_only=True`; parse in a worker thread; commit on the GUI thread.
 
 ## 7. UI rules
-- Light theme only (spec: "initial default"), Fusion style + one QSS string in `ui/app.py`. Tokens: spacing 4/8/12/
-  16, radius 6, body font 10-11 pt (Segoe UI; it has Hebrew), indigo accent, deadline colours green/yellow/red/grey
-  always with a text label. Design for 1366x768 (minimum window 1100x680) and 1920x1080.
+- Two themes, light (the default, the spec's "initial default") and dark grey, chosen with the sidebar button
+  (the launcher has the same button) and remembered in `app_settings.json` (`"theme"`). Fusion style + one QSS
+  template in `ui/app.py`. Tokens: spacing 4/8/12/16, radius 6, body font 10-11 pt (Segoe UI; it has Hebrew), indigo
+  accent, deadline colours green/orange/red/grey always with a text label. Design for 1366x768 (minimum window
+  1100x680) and 1920x1080.
+  Colours live in `app.LIGHT` / `app.DARK` (+ the deadline triples); `set_theme` changes `COLORS` and
+  `DEADLINE_COLORS` IN PLACE and clears the icon cache, `apply_theme` also sets the palette, the stylesheet and the
+  window-frame scheme (Qt 6.8 dark title bars). A colour copied into a variable or stylesheet at IMPORT time would
+  stay old: build such things in a function (`dashboard.CARDS` holds colour functions, `_urgent_qss()`,
+  `main_window._nav_style()`, `excel_ui._row_color()`). A stylesheet cannot recolour an SVG, so the dark theme has its
+  own arrows, chevrons and check mark in `resources/theme`. `MainWindow.build()` builds the sidebar, header and pages;
+  a theme switch calls it again on the same window (page, filters and data live in the context and survive; sort
+  order, the collapsed filter panel and the chart's back history do not). The launcher only redraws its icons.
+  Tests must not leak a theme: `tests/ui/conftest.py` resets it after every test, and `configure_application`
+  takes the theme as an argument (only `main.py` reads the settings file) so the tests never read the real one.
 - RTL: `app.setLayoutDirection(Qt.RightToLeft)`, locale he_IL; sidebar on the right; forms right-aligned; table
   headers right-aligned; Hebrew text never reversed by hand. Paths, file names, ids and e-mail like values are shown
   left-to-right through `widgets.ltr()` / `LtrLabel` / `LtrLineEdit` (display only - never store isolate characters).

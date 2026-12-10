@@ -360,6 +360,18 @@ def test_a_change_from_elsewhere_inside_the_pause_does_not_erase_what_is_being_t
     assert ctx.filters.value == Filters(title="בדיקת", project_id=data.alpha)
 
 
+def test_a_panel_built_while_filters_are_set_leaves_them_alone(panel, ctx, data, qtbot):
+    ctx.filters.set(month=5, year=2026, project_id=data.alpha, title="משימה", date_from="2026-01-01")
+    state = ctx.filters.value
+    seen = []
+    ctx.filters.changed.connect(lambda: seen.append(1))
+    second = FilterPanel(ctx)  # the main window builds its pages again when the theme changes
+    qtbot.addWidget(second)
+    assert ctx.filters.value == state and seen == []
+    assert second.combos["month"].currentData() == 5 and second.title_edit.text() == "משימה"
+    assert second.date_from.date_iso() == "2026-01-01"
+
+
 def test_the_name_filter_survives_a_refresh_of_the_data(panel, ctx, data, qtbot):
     type_title(panel, qtbot, "בדיקת")
     ctx.repo.add_person("אבי כהן")

@@ -138,21 +138,22 @@ def _sorted(rows: list[TaskRow], key: str, descending: bool) -> list[TaskRow]:
 
 
 def _dot(state: str) -> QIcon:
-    """Small filled circle in the colour of a deadline state (drawn once per state)."""
-    if state not in _dots:
+    """Small filled circle in the colour of a deadline state (drawn once per colour)."""
+    color = DEADLINE_COLORS[state][0]
+    if color not in _dots:
         scale = 2  # crisp on high-DPI screens
         pixmap = QPixmap(_DOT * scale, _DOT * scale)
         pixmap.fill(Qt.GlobalColor.transparent)
         painter = QPainter(pixmap)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(DEADLINE_COLORS[state][0]))
+        painter.setBrush(QColor(color))
         painter.drawEllipse(scale, scale, (_DOT - 2) * scale, (_DOT - 2) * scale)
         painter.end()
         icon = QIcon(pixmap)
         icon.addPixmap(pixmap, QIcon.Mode.Selected)  # without this Qt tints the dot of a selected row pale
-        _dots[state] = icon
-    return _dots[state]
+        _dots[color] = icon
+    return _dots[color]
 
 
 class _Model(QAbstractTableModel):

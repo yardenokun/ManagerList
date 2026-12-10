@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (  # noqa: E402
 
 from manager_ist import APP_NAME  # noqa: E402
 from manager_ist.ui import widgets  # noqa: E402
-from manager_ist.ui.app import configure_application  # noqa: E402
+from manager_ist.ui.app import apply_theme, configure_application  # noqa: E402
 from manager_ist.ui.context import AppContext  # noqa: E402
 
 HELPERS = ("say", "ask", "error", "choose", "pick_folder", "pick_open_file", "pick_save_file")
@@ -83,6 +83,13 @@ def configured_app(qapp):
     """The real Hebrew RTL theme, as in the application."""
     configure_application(qapp)
     return qapp
+
+
+@pytest.fixture(autouse=True)
+def light_theme(configured_app):
+    """The colour tokens are module state: a test that switches the theme must not leak it into the next one."""
+    yield
+    apply_theme(configured_app, "light")
 
 
 @pytest.fixture

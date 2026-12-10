@@ -32,22 +32,22 @@ from manager_ist.ui.filters import FilterPanel
 from manager_ist.ui.task_table import EMPTY_TEXT, FIRST_USE_TEXT, TaskTable
 
 _BOTH = "סטטוס הביצוע ומצב מועד היעד נבדקים בנפרד: משימה בתהליך שעבר מועד היעד שלה נספרת גם ב״בתהליך״ וגם ב״באיחור״."
-# Summary field, Hebrew label, colour of the dot, tooltip.
+# Summary field, Hebrew label, the colour of the dot (a function: it depends on the theme), tooltip.
 CARDS = [
-    ("total", "סך המשימות", COLORS["blue"], "כל המשימות התואמות את המסננים, כולל משימות שהושלמו ושבוטלו."),
-    ("done", "הושלמו", DEADLINE_COLORS[logic.DEADLINE_OK][0], "משימות בסטטוס שמסמן השלמה."),
-    ("in_progress", "בתהליך", COLORS["yellow"], "משימות בתהליך, ממתינות או מעוכבות. " + _BOTH),
-    ("not_started", "טרם החלו", GREY, "משימות שטרם החלו."),
+    ("total", "סך המשימות", lambda: COLORS["blue"], "כל המשימות התואמות את המסננים, כולל משימות שהושלמו ושבוטלו."),
+    ("done", "הושלמו", lambda: DEADLINE_COLORS[logic.DEADLINE_OK][0], "משימות בסטטוס שמסמן השלמה."),
+    ("in_progress", "בתהליך", lambda: COLORS["yellow"], "משימות בתהליך, ממתינות או מעוכבות. " + _BOTH),
+    ("not_started", "טרם החלו", lambda: GREY, "משימות שטרם החלו."),
     (
         "soon",
         "מועד יעד קרוב",
-        DEADLINE_COLORS[logic.DEADLINE_SOON][0],
+        lambda: DEADLINE_COLORS[logic.DEADLINE_SOON][0],
         "משימות פתוחות שמועד היעד שלהן קרוב, לפי מספר הימים שהוגדר בהגדרות (כולל היום).",
     ),
     (
         "overdue",
         "באיחור",
-        DEADLINE_COLORS[logic.DEADLINE_OVERDUE][0],
+        lambda: DEADLINE_COLORS[logic.DEADLINE_OVERDUE][0],
         "משימות פתוחות שמועד היעד שלהן עבר. " + _BOTH,
     ),
 ]
@@ -60,17 +60,19 @@ _ITEM_SPACING = 2
 _VISIBLE_ITEMS = 8  # a longer urgent list scrolls inside its card instead of stretching the page
 _START = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter
 
-# Styles of the urgent list: hover and keyboard focus of an item, and the deadline chip in the colours of its state.
-_URGENT_QSS = (
-    "QFrame#urgentItem { border: 1px solid transparent; border-radius: 6px; }"
-    f"QFrame#urgentItem:hover {{ background: {COLORS['surface_alt']}; }}"
-    f"QFrame#urgentItem:focus {{ border: 1px solid {COLORS['accent']}; }}"
-    + "".join(
-        f'QFrame#chip[state="{state}"] {{ background: {soft}; border-radius: 10px; }}'
-        f'QLabel#chipText[state="{state}"] {{ color: {text}; }}'
-        for state, (_dot, text, soft) in DEADLINE_COLORS.items()
+def _urgent_qss() -> str:
+    """Styles of the urgent list: hover and keyboard focus of an item, and the deadline chip in the colours of its
+    state (in the current theme)."""
+    return (
+        "QFrame#urgentItem { border: 1px solid transparent; border-radius: 6px; }"
+        f"QFrame#urgentItem:hover {{ background: {COLORS['surface_alt']}; }}"
+        f"QFrame#urgentItem:focus {{ border: 1px solid {COLORS['accent']}; }}"
+        + "".join(
+            f'QFrame#chip[state="{state}"] {{ background: {soft}; border-radius: 10px; }}'
+            f'QLabel#chipText[state="{state}"] {{ color: {text}; }}'
+            for state, (_dot, text, soft) in DEADLINE_COLORS.items()
+        )
     )
-)
 
 
 def _titled_card(title: str) -> tuple[QFrame, QHBoxLayout, QVBoxLayout]:
@@ -150,7 +152,7 @@ def _details(row: logic.TaskRow) -> str:
 
 
 def _chip(row: logic.TaskRow) -> QFrame:
-    """The deadline state as a coloured dot plus its text ('באיחור של 3 ימים'); colours come from _URGENT_QSS."""
+    """The deadline state as a coloured dot plus its text ('באיחור של 3 ימים'); colours come from _urgent_qss()."""
     chip = QFrame()
     chip.setObjectName("chip")
     chip.setProperty("state", row.deadline)
@@ -232,7 +234,7 @@ class DashboardPage(QScrollArea):
         self._pending.timeout.connect(self.refresh)
 
         self.filter_panel = FilterPanel(ctx)
-        self.cards = {key: _SummaryCard(label, color, tip) for key, label, color, tip in CARDS}
+        self.cards = {key: _SummaryCard(label, color(), tip) for key, label, color, tip in CARDS}
         self.group_combo = self._group_combo()
         self.donut = DonutChart()
         self.back_button = QPushButton(BACK_TEXT)
@@ -314,7 +316,7 @@ class DashboardPage(QScrollArea):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(_ITEM_SPACING)
         layout.addStretch(1)
-        self._urgent_list.setStyleSheet(_URGENT_QSS)
+        self._urgent_list.setStyleSheet(_urgent_qss())
         self.urgent_scroll.setWidget(self._urgent_list)
         self.urgent_scroll.setWidgetResizable(True)
         self.urgent_scroll.setFrameShape(QFrame.Shape.NoFrame)
