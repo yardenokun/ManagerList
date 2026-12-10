@@ -32,12 +32,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from manager_ist import excel, logic, workspace
+from manager_ist import excel, logic
 from manager_ist.repo import Repo, UserError
 from manager_ist.ui import widgets
 from manager_ist.ui.app import COLORS, DEADLINE_COLORS
 from manager_ist.ui.context import AppContext
-from manager_ist.ui.launcher import CreateDialog
 from manager_ist.ui.widgets import LtrLabel, ltr
 
 EXCEL_FILTER = "קובצי Excel (*.xlsx)"
@@ -502,52 +501,3 @@ def import_project_dialog(ctx: AppContext, parent) -> None:
     path = widgets.pick_open_file(parent, "בחירת קובץ תבנית הפרויקט", EXCEL_FILTER)
     if path:
         ImportWizard(ctx.repo, parent, project=True, path=path).exec()
-
-
-# --------------------------------------------------------------------------------------------------
-# From the launcher: the destination workspace first
-# --------------------------------------------------------------------------------------------------
-
-
-def _existing_workspace(parent) -> workspace.Workspace | None:
-    folder = widgets.pick_folder(parent, "בחירת תיקיית סביבת עבודה")
-    if not folder:
-        return None
-    warnings = workspace.path_warnings(folder)
-    if warnings:
-        text = f"{ltr(folder)}\n\n" + "\n\n".join(warnings) + "\n\nלייבא לסביבת העבודה הזו בכל זאת?"
-        if not widgets.ask(parent, text, yes="המשך בכל זאת", no="ביטול"):
-            return None
-    try:
-        widgets.run_and_wait(parent, workspace.check_workspace, folder)
-        return workspace.open_workspace(folder)
-    except UserError as e:
-        widgets.error(parent, str(e))
-        return None
-
-
-def import_project_from_launcher(parent) -> workspace.Workspace | None:
-    """Ask for the destination (a new or an existing workspace), then run the project import wizard in it.
-
-    Returns the open workspace after an import, otherwise closes it and returns None.
-    """
-    choice = widgets.choose(
-        parent, "לאן לייבא את הפרויקט?", ["סביבת עבודה חדשה", "סביבת עבודה קיימת", "ביטול"], default=2
-    )
-    if choice not in (0, 1):
-        return None
-    if choice == 0:
-        dialog = CreateDialog(parent)
-        ws = dialog.created if dialog.exec() == QDialog.DialogCode.Accepted else None
-    else:
-        ws = _existing_workspace(parent)
-    if ws is None:
-        return None
-    path = widgets.pick_open_file(parent, "בחירת קובץ תבנית הפרויקט", EXCEL_FILTER)
-    ws.repo.on_change = ws.mark_workbook_stale  # no AppContext yet: keep the workbook flag right ourselves
-    if path and ImportWizard(ws.repo, parent, project=True, path=path).exec() == QDialog.DialogCode.Accepted:
-        return ws
-    ws.close()
-    if choice == 0:
-        widgets.say(parent, f"סביבת העבודה נוצרה בתיקייה:\n{ltr(ws.folder)}\n\nלא יובא אליה פרויקט.")
-    return None

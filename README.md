@@ -10,7 +10,7 @@ Requirements: [docs/PHASE1_SPEC.md](docs/PHASE1_SPEC.md) (the user's words). Des
 
 ## What Phase 1 contains
 
-- **Launcher:** "יצירת מנהל משימות חדש", "פתיחת מנהל משימות קיים", "ייבוא פרויקט" (from the spec) and the list
+- **Launcher:** "יצירת מנהל משימות חדש", "פתיחת מנהל משימות קיים" and the list
   "סביבות עבודה אחרונות" (kept as plain text; never opened or checked at start-up).
 - **Workspace folder:** `workspace.db` (SQLite, the source of truth), `מנהל-יסט.xlsx` (created empty with the workspace, refreshed on request),
   `workspace.json` (view settings), `backups\` (the newest 10, made when a workspace with changes is closed).
@@ -36,13 +36,13 @@ All of this ran on one machine: Windows 11 Home x64, 16 GB, 10 December 2026.
 
 | Check | Result |
 |---|---|
-| `uv run pytest -q` (offscreen Qt) | 1621 tests, all passed, 0 failed, 0 skipped |
+| `uv run pytest -q` (offscreen Qt) | 1609 tests, all passed, 0 failed, 0 skipped |
 | `uv run ruff check .` | clean |
-| `dist\Manager-ist.exe` | one file, 37.4 MB (37,410,201 bytes), SHA-256 in `dist\SHA256SUMS.txt` |
+| `dist\Manager-ist.exe` | one file, 37.4 MB (37,407,741 bytes), SHA-256 in `dist\SHA256SUMS.txt` |
 | Bundle audit (`packaging\build_check.py`) | OK: Qt Windows plugin, SVG, SQLite, Excel library, Hebrew translation, icon set present; no test code, no database files, no ssl / tkinter |
 | `Manager-ist.exe --self-test` | passed (7 checks: SQLite, rules, Qt and icons, Excel round trip, backup and reopen, main window painting, no network modules loaded) |
 | Without administrator rights | the test session was not elevated (Medium integrity), so tests, build, exe self-test and start-up all ran without them; creating a workspace in `C:\Program Files` or `C:\Windows` gives a Hebrew message and leaves nothing behind; a read-only database opens and a save gives a Hebrew message |
-| Start-up to first window (the exe, three runs) | 2.32 / 2.18 / 2.31 s |
+| Start-up to first window (the exe, three runs) | 2.26 / 2.18 / 2.14 s |
 | Name of the exe | Windows shows the Hebrew product name in the file properties and `Manager-ist.exe` as the original file name; the launcher window title is "מנהל-יסט"; a copy renamed to `מנהל-יסט.exe` also ran and passed its self-test (checked on the previous build; the file name does not matter to the program) |
 
 **Not verified:** Windows 10 on a clean machine, a managed computer's own rules (software allow-lists, a blocked or read-only `%TEMP%`, SmartScreen or antivirus on an unsigned exe), native file dialogs (tests replace them), opening the exported

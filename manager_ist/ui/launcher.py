@@ -180,7 +180,7 @@ def _recent_row(entry: dict, on_remove) -> QWidget:
 
 
 class LauncherWindow(QWidget):
-    """Create, open or import a workspace, or reopen a recent one. Emits `workspace_opened(Workspace)`."""
+    """Create or open a workspace, or reopen a recent one. Emits `workspace_opened(Workspace)`."""
 
     workspace_opened = Signal(object)
 
@@ -275,8 +275,7 @@ class LauncherWindow(QWidget):
         layout.addWidget(heading)
         self.create_button = self._tile("יצירת מנהל משימות חדש", "folder-plus", self.create_workspace)
         self.open_button = self._tile("פתיחת מנהל משימות קיים", "folder-open", self.open_existing)
-        self.import_button = self._tile("ייבוא פרויקט", "file-import", self.import_project)
-        for button in (self.create_button, self.open_button, self.import_button):
+        for button in (self.create_button, self.open_button):
             layout.addWidget(button)
         layout.addStretch(1)
         return card
@@ -368,13 +367,6 @@ class LauncherWindow(QWidget):
         if folder:
             self._open_folder(folder)
 
-    def import_project(self) -> None:
-        from manager_ist.ui import excel_ui  # written separately; loaded only when used
-
-        opened = excel_ui.import_project_from_launcher(self)
-        if opened is not None:
-            self._opened(opened)
-
     def _open_folder(self, path: str) -> None:
         """Checks the folder in a worker thread (busy bar, cancellable), then opens it on the GUI thread."""
         if not _confirm_warnings(self, path, "לפתוח את סביבת העבודה בכל זאת?"):
@@ -426,7 +418,7 @@ class LauncherWindow(QWidget):
         self.busy.setVisible(busy)
 
     def _opened(self, opened: workspace.Workspace) -> None:
-        """Remembers a workspace that was created, opened or imported and hands it over."""
+        """Remembers a workspace that was created or opened and hands it over."""
         try:
             name = opened.name  # the first read of the database: a damaged one fails here, after every check
         except Exception as e:

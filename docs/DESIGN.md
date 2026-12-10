@@ -190,8 +190,8 @@ Network/sync paths: warn with a confirmation (default = cancel); never silently 
   existing tasks.
 - Import project: a documented template (`ייצוא תבנית ייבוא פרויקט`): sheet **הוראות** (Hebrew instructions),
   **פרויקט** (name, folder, description) and **משימות**. The same preview/validate/approve flow; the project is
-  created (or matched by name) and its tasks attached. From the launcher ("ייבוא פרויקט") the destination is a new
-  or an existing workspace chosen by the user first.
+  created (or matched by name) and its tasks attached. It runs inside an open workspace (menu "ייבוא"). The launcher
+  has no import button: the owner dropped the spec's launcher item "ייבוא פרויקט" (2026-12-10).
 - Read workbooks with `read_only=True, data_only=True`; parse in a worker thread; commit on the GUI thread.
 
 ## 7. UI rules

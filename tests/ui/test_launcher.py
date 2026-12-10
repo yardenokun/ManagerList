@@ -6,9 +6,7 @@ import ast
 import builtins
 import os
 import sqlite3
-import sys
 import threading
-import types
 from pathlib import Path
 
 import pytest
@@ -172,8 +170,9 @@ def test_construction_show_and_clear_never_touch_a_remembered_path(qtbot, monkey
 def test_launcher_shows_the_actions_the_owner_asked_for_in_hebrew(launcher, latin_leftovers):
     assert launcher.windowTitle() == "מנהל-יסט"
     texts = {b.text() for b in launcher.findChildren(QPushButton)}
-    # the two main actions in the owner's words, the import of the spec, and clearing the recents
-    assert {"יצירת מנהל משימות חדש", "פתיחת מנהל משימות קיים", "ייבוא פרויקט", "ניקוי הרשימה"} <= texts
+    # the two actions in the owner's words, and clearing the recents; no import button (the owner: not needed here)
+    assert {"יצירת מנהל משימות חדש", "פתיחת מנהל משימות קיים", "ניקוי הרשימה"} <= texts
+    assert not any("ייבוא" in text for text in texts) and not hasattr(launcher, "import_button")
     labels = {w.text() for w in launcher.findChildren(QLabel)}
     assert {"מנהל-יסט", "סביבות עבודה אחרונות"} <= labels
     assert latin_leftovers(launcher) == []
@@ -215,7 +214,7 @@ def test_nothing_is_clipped_or_outside_the_window(qtbot, size):
     window.show()
     qtbot.wait(30)
     inside = window.rect()
-    for button_ in (window.create_button, window.open_button, window.import_button, window.clear_button):
+    for button_ in (window.create_button, window.open_button, window.clear_button):
         top_left = button_.mapTo(window, QPoint(0, 0))
         assert inside.contains(top_left) and inside.contains(top_left + QPoint(button_.width(), button_.height()))
         need = button_.fontMetrics().horizontalAdvance(button_.text()) + button_.iconSize().width()
@@ -875,43 +874,3 @@ def test_network_path_warning_comes_before_any_check(qtbot, launcher, dialogs, m
     open_via_button(qtbot, launcher, dialogs, r"\\server\share\ws")
     qtbot.wait(50)
     assert check.paths == [] and "שיתוף רשת" in dialogs.texts("ask")[0]
-
-
-# ------------------------------------------------------------------------------------------ import
-
-
-@pytest.fixture
-def fake_excel_ui(monkeypatch):
-    """The import wizard belongs to another module: `fake_excel_ui(result)` makes it return `result`."""
-
-    def install(result):
-        calls = []
-        module = types.ModuleType("manager_ist.ui.excel_ui")
-        module.import_project_from_launcher = lambda parent: (calls.append(parent), result)[1]
-        monkeypatch.setitem(sys.modules, "manager_ist.ui.excel_ui", module)
-        import manager_ist.ui as ui_package
-
-        monkeypatch.setattr(ui_package, "excel_ui", module, raising=False)
-        return calls
-
-    return install
-
-
-def test_import_project_opens_the_workspace_the_wizard_returns(qtbot, launcher, tmp_path, fake_excel_ui):
-    imported = workspace.create_workspace(str(tmp_path), "אחרי ייבוא")
-    calls = fake_excel_ui(imported)
-    try:
-        with open_signal(qtbot, launcher) as opened:
-            qtbot.mouseClick(launcher.import_button, Qt.MouseButton.LeftButton)
-        assert opened.args == [imported] and calls == [launcher]
-        assert workspace.load_recents()[0]["path"] == str(imported.folder)
-    finally:
-        imported.close()
-
-
-def test_import_project_cancelled_opens_nothing(qtbot, launcher, fake_excel_ui, dialogs):
-    calls = fake_excel_ui(None)
-    with qtbot.assertNotEmitted(launcher.workspace_opened):
-        qtbot.mouseClick(launcher.import_button, Qt.MouseButton.LeftButton)
-    assert calls == [launcher] and workspace.load_recents() == [] and dialogs.calls == []
-    assert launcher.content.isEnabled()
