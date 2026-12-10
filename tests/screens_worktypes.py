@@ -20,7 +20,7 @@ from researchmanager.ui.editors.worktype_dialog import TypeNameDialog, WorkTypeD
 from researchmanager.ui.pages.worktypes import WorkTypesPage
 from researchmanager.ui.widgets.fields_table import FieldsEditor
 from researchmanager.ui.widgets.metadata_form import MetadataForm, load_form_specs, people_provider
-from researchmanager.ui.widgets.metadata_inputs import BoolInput, ChoiceItem, MultiChoiceInput, NumberInput
+from researchmanager.ui.widgets.metadata_inputs import BoolInput, ChoiceItem, DateInput, MultiChoiceInput, NumberInput
 from screen_env import ScreenEnv, open_session  # noqa: F401
 
 
@@ -135,7 +135,8 @@ def metadata_form_empty(env):
 
 
 def inputs(env):
-    """The three typed inputs side by side (they have no text of their own beyond their labels)."""
+    """The typed inputs side by side (they have no text of their own beyond their labels): an empty date and one
+    outside the picker's range (kept, shown with its hint)."""
     host = QWidget()
     layout = QVBoxLayout(host)
     number = NumberInput(unit="מ״ל")
@@ -145,7 +146,9 @@ def inputs(env):
     options = MultiChoiceInput()
     options.set_choices([ChoiceItem(1, "אפשרות א", False, "#175cd3"), ChoiceItem(2, "אפשרות ישנה", True)])
     options.set_values([2])
-    for widget in (number, boolean, options):
+    empty_date, kept_date = DateInput(), DateInput()
+    kept_date.set_date_iso("1850-03-04")
+    for widget in (number, empty_date, kept_date, boolean, options):
         layout.addWidget(widget)
     return host
 
@@ -159,6 +162,7 @@ SCREENS: dict[str, list] = {
     "FieldsEditor": [fields_editor, fields_editor_empty, fields_editor_no_type, fields_editor_read_only],
     "MetadataForm": [metadata_form, metadata_form_invalid, metadata_form_read_only, metadata_form_empty],
     "NumberInput": [inputs],
+    "DateInput": [inputs],
     "BoolInput": [inputs],
     "MultiChoiceInput": [inputs],
 }

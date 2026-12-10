@@ -281,6 +281,7 @@ class SubjectDialog(FormDialog):
         super().__init__(t(f"clsui.subject.{title_key}"), parent=parent, read_only=read_only, min_width=480)
         self.name_edit = self.add_row(t("common.name"), _name_edit(row), required=True)
         self.parent_label = StartLabel()
+        self.parent_label.setTextFormat(Qt.TextFormat.PlainText)  # a subject's name may look like markup
         self.parent_label.setWordWrap(True)
         self.choose_button = QPushButton(t("common.browse"))
         self.choose_button.setToolTip(t("clsui.subject.choose_parent_title"))
@@ -309,12 +310,13 @@ class SubjectDialog(FormDialog):
         chooser = ParentChooserDialog(
             self.session, subject_id=self.subject_id, current_parent_id=self.parent_id, commit=False, parent=self,
         )
-        if chooser.exec():
-            chosen = chooser.chosen_parent_id()
-            if chosen != self.parent_id:
-                self.parent_id = chosen
-                self._show_parent()
-                self._mark_dirty()
+        accepted = bool(chooser.exec())
+        chosen = chooser.chosen_parent_id()
+        chooser.deleteLater()
+        if accepted and chosen != self.parent_id:
+            self.parent_id = chosen
+            self._show_parent()
+            self._mark_dirty()
 
     def perform_save(self) -> None:
         name = self.name_edit.text()
@@ -355,12 +357,16 @@ class StatusLabelDialog(FormDialog):
         super().__init__(t(f"clsui.status.{title_key}"), parent=parent, read_only=read_only, min_width=500)
         self.name_edit = self.add_row(t("common.name"), _name_edit(self.row), required=True)
         self.state_combo = ChoiceCombo()
+        self.state_combo.setAccessibleName(t("clsui.status.col_state"))  # the row's hint hides the combo from its label
         self.state_combo.set_items([(t(f"classification.state.{state}"), state) for state in STATES])
         self.add_row(t("clsui.status.col_state"), self.state_combo, hint=t("clsui.status.state_locked_hint"))
         self.color_picker = ColorSwatchPicker()
         self.add_row(t("clsui.col.color"), self.color_picker)
         self.default_box = QCheckBox(t("clsui.status.make_default"))
+        self.default_box.setMinimumHeight(CONTROL_HEIGHT)
+        self.default_box.setStyleSheet(checkbox_css(theme.current()))
         self.default_hint = QLabel()
+        self.default_hint.setTextFormat(Qt.TextFormat.PlainText)  # it names another label, which may look like markup
         self.default_hint.setObjectName("muted")
         self.default_hint.setWordWrap(True)
         self._wants_default = False

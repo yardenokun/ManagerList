@@ -47,7 +47,7 @@ from researchmanager.ui.widgets.metadata_inputs import (
     option_label,
     parse_number,
 )
-from researchmanager.ui.widgets.pickers import ChoiceCombo, NullableDateEdit
+from researchmanager.ui.widgets.pickers import ChoiceCombo
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -164,7 +164,7 @@ def test_chip_icon_is_a_colour_chip_or_blank_of_the_same_size(rtl_app):
 
 def test_one_widget_per_data_type(env):
     expected = {
-        "txt": QLineEdit, "long": QPlainTextEdit, "num": NumberInput, "dt": NullableDateEdit, "flag": BoolInput,
+        "txt": QLineEdit, "long": QPlainTextEdit, "num": NumberInput, "dt": DateInput, "flag": BoolInput,
         "who": ChoiceCombo, "res": QLineEdit, env.one_key: ChoiceCombo, env.many_key: MultiChoiceInput,
     }  # fmt: skip
     assert env.keys == list(expected)  # one editor per field, in field order
@@ -921,7 +921,7 @@ def test_the_form_keeps_stored_dates_outside_the_range_and_a_user_can_clear_them
     stored = wt.get_values(session.conn, "task", task)
     assert (stored[early], stored[late], stored[note]) == ("1850-03-04", "2300-12-31", "עודכן")
     form.editor_widget("early").clear_button.click()  # the user clears one of them on purpose
-    assert form.changed_values() == {"early": None, "note": "עודכן"} or form.changed_values() == {"early": None}
+    assert form.changed_values() == {"early": None, "note": "עודכן"}
     wt.set_values(session, "task", task, form.values())
     stored = wt.get_values(session.conn, "task", task)
     assert early not in stored and stored[late] == "2300-12-31"
@@ -974,12 +974,14 @@ def _host(qtbot, middle):
     host.show()
     host.activateWindow()
     qtbot.waitUntil(host.isActiveWindow, timeout=3000)
-    return before, after
+    host.before, host.after = before, after  # type: ignore[attr-defined]
+    return host
 
 
 def test_tab_leaves_an_empty_date_at_once_and_still_walks_the_sections_of_a_set_one(rtl_app, qtbot):
     box = DateInput()
-    before, after = _host(qtbot, box)
+    host = _host(qtbot, box)
+    before, after = host.before, host.after
     box.edit.setFocus()
     QApplication.processEvents()
     assert _press_tab() is box.clear_button  # empty: straight to the next stop (the clear button takes Tab)
@@ -991,7 +993,8 @@ def test_tab_leaves_an_empty_date_at_once_and_still_walks_the_sections_of_a_set_
 
 def test_shift_tab_and_modified_tabs_are_left_to_qt(rtl_app, qtbot):
     box = DateInput()
-    before, _after = _host(qtbot, box)
+    host = _host(qtbot, box)
+    before = host.before
     box.edit.setFocus()
     assert _press_tab(shift=True) is before  # backwards already worked
     box.edit.setFocus()
@@ -1000,7 +1003,8 @@ def test_shift_tab_and_modified_tabs_are_left_to_qt(rtl_app, qtbot):
 
 def test_tab_skips_a_disabled_or_hidden_next_control(rtl_app, qtbot):
     box = DateInput()
-    before, after = _host(qtbot, box)
+    host = _host(qtbot, box)
+    before, after = host.before, host.after
     box.clear_button.setEnabled(False)
     box.edit.setFocus()
     assert _press_tab() is after
@@ -1010,7 +1014,8 @@ def test_a_form_with_every_kind_of_field_is_walked_by_tab_in_field_order_and_lef
     type_id, people = ensure_demo_type(session)
     form = MetadataForm(people=people_provider(session.conn))
     form.set_fields(load_form_specs(session.conn, type_id))
-    before, after = _host(qtbot, form)
+    host = _host(qtbot, form)
+    after = host.after
     visited = []
     for _ in range(60):
         now = _press_tab()
@@ -1019,7 +1024,9 @@ def test_a_form_with_every_kind_of_field_is_walked_by_tab_in_field_order_and_lef
             break
     assert visited[-1] is after, "Tab never leaves the form"
     inside = [w for w in visited[:-1]]
-    assert inside == [w for w in form.focus_order() if w.isEnabled()]  # exactly the form's stops, in order, once each
+    no_button = form.editor_widget("calibrated").no_button  # yes / no are one stop: the arrow keys switch inside
+    expected = [w for w in form.focus_order() if w.isEnabled() and w is not no_button]
+    assert inside == expected  # exactly the form's stops, in field order, once each
 
 
 def test_the_option_list_scroll_area_and_the_form_scroll_area_are_not_tab_stops(session, qtbot, rtl_app):
@@ -1155,15 +1162,16 @@ def test_disabled_inputs_are_tinted_and_the_look_follows_the_theme(session, qtbo
 def test_apply_defaults_skips_archived_or_unknown_choices_and_people_like_the_service(session, qtbot, rtl_app):
     type_id = make_type(session)
     one, one_ids = make_choice_field(session, type_id, ("אלף", "בית"), label="אחת", key="one")
-    many, many_ids = make_choice_field(session, type_id, ("רגיל", "מהיר", "ישן"), multi=True, label="רבות", key="many")
+    many, many_ids = make_choice_field(
+        session, type_id, ("רגיל", "מהיר", "ישן"), multi=True, label="רבות", key="many"
+    )
     gone, other = make_person(session, "עזב"), make_person(session, "נשאר")
-    who = wt.create_field(session, type_id, "אחראי", "person", key="who", default=other)
-    staying = wt.create_field(session, type_id, "ממלא מקום", "person", key="deputy", default=gone)
+    make_field(session, type_id, "person", "אחראי", key="who", default=other)
+    make_field(session, type_id, "person", "ממלא מקום", key="deputy", default=gone)
     wt.update_field(session, one, default=wt.get_field(session.conn, one).choice(one_ids[0]).key)
     keys = [wt.get_field(session.conn, many).choice(i).key for i in many_ids]
     wt.update_field(session, many, default=keys[:2])
     people_service.archive_person(session, gone)
-    del who, staying
 
     def filled(specs):
         form = MetadataForm(people=people_provider(session.conn))
@@ -1172,30 +1180,29 @@ def test_apply_defaults_skips_archived_or_unknown_choices_and_people_like_the_se
         form.apply_defaults()
         return form
 
-    form = filled(load_form_specs(session.conn, type_id))
+    specs = load_form_specs(session.conn, type_id)
+    form = filled(specs)  # the archived person is skipped, the live defaults are preselected
     assert form.values() == {"one": one_ids[0], "many": tuple(many_ids[:2]), "who": other, "deputy": None}
-    # the service archives an option out of the defaults itself; a spec that still lists one (a direct write) is skipped
-    specs = [
-        dataclasses.replace(
-            spec,
-            default=(keys[0], "zzz_unknown") if spec.key == "many" else spec.default,
-        )
-        for spec in load_form_specs(session.conn, type_id)
+    assert form.changed_values() == {}
+
+    def archived(spec, ids):  # a spec that still lists an archived option as the default (a direct database write)
+        choices = tuple(dataclasses.replace(c, archived=c.id in ids) for c in spec.choices)
+        return dataclasses.replace(spec, choices=choices)
+
+    stale = [
+        archived(spec, {one_ids[0]}) if spec.key == "one" else archived(spec, {many_ids[0]}) if spec.key == "many" else spec
+        for spec in specs
     ]
-    specs = [
-        dataclasses.replace(
-            spec,
-            choices=tuple(dataclasses.replace(c, archived=True) if c.id == many_ids[0] else c for c in spec.choices),
-        )
-        if spec.key == "many"
+    assert filled(stale).values()["one"] is None  # the archived single choice is not preselected
+    assert filled(stale).values()["many"] == (many_ids[1],)  # a multiple choice keeps the part that is still live
+    unknown = [
+        dataclasses.replace(spec, default=("zzz_unknown",) if spec.key == "many" else "zzz_unknown")
+        if spec.key in ("one", "many")
         else spec
         for spec in specs
     ]
-    assert filled(specs).values()["many"] is None  # one archived, one unknown: nothing left to preselect
-    expected = wt.default_values(session.conn, type_id)  # what the service itself would preselect
-    assert {k: v for k, v in filled(load_form_specs(session.conn, type_id)).values().items() if v is not None} == {
-        spec.key: expected[spec.id] for spec in load_form_specs(session.conn, type_id) if spec.id in expected
-    }
+    values = filled(unknown).values()
+    assert values["one"] is None and values["many"] is None  # a key that names nothing is skipped, not shown as unknown
 
 
 def test_defaults_become_the_baseline_so_a_new_item_must_save_values_not_changed_values(session, qtbot, rtl_app):
@@ -1224,7 +1231,6 @@ def test_validate_refuses_an_archived_or_unknown_reference_that_the_user_has_jus
     wt.archive_choice(session, ids[1])
     wt.archive_choice(session, many_ids[1])
     gone = make_person(session, "עזב", archived=True)
-    wt.create_field(session, type_id, "אחראי", "person", key="who", label=None) if False else None
     make_field(session, type_id, "person", "אחראי", key="who")
     form = MetadataForm(people=people_provider(session.conn))
     qtbot.addWidget(form)
@@ -1293,6 +1299,7 @@ def test_every_catalog_key_used_by_the_form_exists_and_is_hebrew():
         text = (ROOT / "researchmanager" / name).read_text(encoding="utf-8")
         keys |= set(re.findall(r'\bt\(\s*"([a-z_]+\.[a-z_0-9.]+)"', text))
     assert {"metaform.empty", "metaform.err_required", "metaform.archived_label"} <= keys
+    assert {"metaform.err_reference", "metaform.date_kept_hint", "common.no_date"} <= keys
     for key in sorted(keys):
         assert has_key(key), key
         if key == "form.required_label":  # "{label} *": the shared template has nothing but the placeholder and the star

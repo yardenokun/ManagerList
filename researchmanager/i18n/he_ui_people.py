@@ -44,6 +44,8 @@ PART: dict[str, str] = {
     "people.detail.updated": "עודכן",
     "people.detail.not_set": "לא הוזן",
     "people.detail.none_enabled": "אין",
+    "people.detail.uid": "מזהה",
+    "people.detail.copy": "העתקה",
     # ------------------------------------------------------------------ editor
     "people.editor.title_new": "אדם חדש",
     "people.editor.title_edit": "עריכת אדם",
@@ -62,4 +64,6 @@ PART: dict[str, str] = {
     "people.editor.notify_title": "העדפות התראות",
     "people.editor.notify_channels": "ערוצי התראה",
     "people.editor.notify_events": "אירועים להתראה",
+    "people.editor.notify_open": "פתוח",
+    "people.editor.notify_closed": "סגור",
 }

@@ -26,6 +26,7 @@ from researchmanager.ui.widgets.classification_common import (
     style_archived,
     usage_text,
 )
+from researchmanager.ui.widgets.classification_style import literal_html
 from researchmanager.ui.widgets.page_scaffold import PageScaffold
 
 COLUMNS = 3
@@ -101,6 +102,7 @@ class SubjectsTab(TreeTab):
         item.setData(0, ID_ROLE, node.id)
         item.setData(0, ARCHIVED_ROLE, node.archived)
         item.setData(0, KEY_ROLE, classification.name_key(node.name))
+        item.setToolTip(0, literal_html(node.name))  # a long name is cut off in the column: hovering shows it whole
         style_archived(item, node.archived, COLUMNS)
         self._total += 1
         for child in node.children:
@@ -121,8 +123,9 @@ class SubjectsTab(TreeTab):
             visible = sum(self._visit(self.tree.topLevelItem(i), words) for i in range(self.tree.topLevelItemCount()))
         finally:
             self._busy = False
+        self.drop_hidden_selection()
         self.update_placeholder(self._total, visible)
-        self.after_change()
+        self.on_selection_changed()
 
     def _visit(self, item: QTreeWidgetItem, words: list[str]) -> int:
         """Set the visibility / expansion of *item*'s subtree; returns how many of its items are visible."""

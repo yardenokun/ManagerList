@@ -17,7 +17,7 @@ import sqlite3
 from collections.abc import Callable, Sequence
 from functools import lru_cache
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRectF, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QKeyEvent, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -37,6 +37,13 @@ from researchmanager.core import classification
 from researchmanager.errors import RMError
 from researchmanager.i18n import ltr, t
 from researchmanager.ui import dialogs, icons, theme
+from researchmanager.ui.widgets.classification_style import (
+    CONTROL_HEIGHT,
+    arrow_button_css,
+    button_css,
+    checkbox_css,
+    literal_html,
+)
 from researchmanager.ui.widgets.empty_state import EmptyState
 from researchmanager.ui.widgets.entity_table import popup_menu
 from researchmanager.ui.widgets.page_scaffold import PageScaffold
@@ -44,6 +51,9 @@ from researchmanager.ui.widgets.search_box import SearchBox
 from researchmanager.ui.widgets.swatches import PALETTE
 
 CHIP_SIZE = 16
+ARROW_ICON = 18
+DISABLED_ARROW_OPACITY = 0.35
+CONTENT_MARGIN = 8  # air between a tab's content and the frame of the tab pane
 ID_ROLE = Qt.ItemDataRole.UserRole
 ARCHIVED_ROLE = Qt.ItemDataRole.UserRole + 1
 KIND_ROLE = Qt.ItemDataRole.UserRole + 2
@@ -109,6 +119,26 @@ def usage_text(conn: sqlite3.Connection, table: str, row_id: int) -> str:
     counts = classification.usage_counts(conn, table, row_id)
     parts = [t(_USAGE_KEYS[key], n=count) for key, count in counts.items() if key in _USAGE_KEYS and count]
     return USAGE_SEPARATOR.join(parts) if parts else t("clsui.usage.none")
+
+
+def arrow_icon(name: str) -> QIcon:
+    """An up/down arrow in the text colour, and a faded one for the disabled state (the shared icon helper paints
+    both in the muted colour, which made an unavailable arrow look exactly like an available one)."""
+    base = icons.icon(name, size=ARROW_ICON, color=theme.current().text)
+    size, scale = QSize(ARROW_ICON, ARROW_ICON), 2.0
+    normal = base.pixmap(size, scale, QIcon.Mode.Normal)
+    faded = QPixmap(normal.size())
+    faded.setDevicePixelRatio(scale)
+    faded.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(faded)
+    painter.setOpacity(DISABLED_ARROW_OPACITY)
+    painter.drawPixmap(0, 0, normal)
+    painter.end()
+    icon = QIcon()
+    icon.addPixmap(normal, QIcon.Mode.Normal)
+    icon.addPixmap(normal, QIcon.Mode.Active)
+    icon.addPixmap(faded, QIcon.Mode.Disabled)
+    return icon
 
 
 def lead_header(header: QHeaderView) -> None:
@@ -179,14 +209,14 @@ class ClassificationTab(QWidget):
         self.page = page
         self.session = page.session
         root = QVBoxLayout(self)
-        root.setContentsMargins(0, 12, 0, 0)
-        root.setSpacing(10)
+        root.setContentsMargins(CONTENT_MARGIN, CONTENT_MARGIN, CONTENT_MARGIN, CONTENT_MARGIN)
+        root.setSpacing(8)
         self.intro_label = QLabel(intro)
         self.intro_label.setObjectName("muted")
         self.intro_label.setWordWrap(True)
         root.addWidget(self.intro_label)
         self.actions = QHBoxLayout()
-        self.actions.setSpacing(8)
+        self.actions.setSpacing(6)
         root.addLayout(self.actions)
         self.filters = QHBoxLayout()
         self.filters.setSpacing(12)
@@ -197,13 +227,17 @@ class ClassificationTab(QWidget):
         self.search = SearchBox()
         self.search.setMaximumWidth(340)
         self.show_archived = QCheckBox(t("clsui.show_archived"))
+        self.show_archived.setMinimumHeight(CONTROL_HEIGHT)
+        self.show_archived.setStyleSheet(checkbox_css(theme.current()))
         self.filters.addWidget(self.search, 1)
         self.filters.addStretch(1)
         self.filters.addWidget(self.show_archived)
         self.show_archived.toggled.connect(lambda _checked: self.refresh())
+        self._toolbar_buttons: list[tuple[QPushButton, str, bool]] = []
         self.move_strip: QWidget | None = None
         self.move_up_button: QToolButton | None = None
         self.move_down_button: QToolButton | None = None
+        self._arrows: list[tuple[QToolButton, str]] = []
 
     # ------------------------------------------------------------------ to implement
     def refresh(self) -> None:
@@ -211,6 +245,10 @@ class ClassificationTab(QWidget):
 
     def selected_id(self) -> int | None:
         raise NotImplementedError
+
+    def empty_states(self) -> list[EmptyState]:
+        """The tab's placeholders (their icons are recoloured with the theme)."""
+        return []
 
     # ------------------------------------------------------------------ building
     @property
@@ -229,15 +267,22 @@ class ClassificationTab(QWidget):
     ) -> QPushButton:
         """A guarded toolbar button (disabled in a read-only session, with the standard tooltip)."""
         button = QPushButton(text)
-        button.setIcon(icons.icon(icon, size=18, color=theme.current().accent_text if primary else None))
         if primary:
             button.setObjectName("primary")
         if tooltip:
             button.setToolTip(tooltip)
         button.clicked.connect(lambda _checked=False: callback())
         self.actions.addWidget(button)
+        self._toolbar_buttons.append((button, icon, primary))
+        self._style_toolbar_button(button, icon, primary)
         self.page.guard(button, condition)
         return button
+
+    @staticmethod
+    def _style_toolbar_button(button: QPushButton, icon: str, primary: bool) -> None:
+        th = theme.current()
+        button.setIcon(icons.icon(icon, size=18, color=th.accent_text if primary else None))
+        button.setStyleSheet(button_css(th, primary=primary))
 
     def add_move_strip(self, on_move: Callable[[str], None], can_move: Callable[[str], bool]) -> None:
         """Up/down buttons beside the list (they call the service reorder functions through *on_move*)."""
@@ -250,7 +295,6 @@ class ClassificationTab(QWidget):
             ("arrow-down", classification.DOWN, t("clsui.move_down"), "move_down_button"),
         ):
             button = QToolButton()
-            button.setIcon(icons.icon(name, size=18, color=None))
             button.setFixedSize(34, 34)
             button.setToolTip(tip)
             button.setAccessibleName(tip)
@@ -258,8 +302,45 @@ class ClassificationTab(QWidget):
             strip.addWidget(button)
             self.page.guard(button, lambda d=direction: can_move(d))
             setattr(self, attr, button)
+            self._arrows.append((button, name))
         strip.addStretch(1)
         self.content.addWidget(self.move_strip)
+        self._style_arrows()
+
+    def _style_arrows(self) -> None:
+        th = theme.current()
+        for button, name in self._arrows:
+            button.setIcon(arrow_icon(name))
+            button.setStyleSheet(arrow_button_css(th))
+
+    def focus_content(self) -> tuple[QWidget, ...]:
+        """The list widget and the button of its placeholder, in Tab order (the list is what arrow keys move in)."""
+        raise NotImplementedError
+
+    def arrange_focus(self) -> None:
+        """Tab order = reading order of the page: the action buttons (top row), the search box, "show archived",
+        the list (or its placeholder button) and the move arrows beside it.
+
+        Call it once the tab sits in its page: the focus chain of a parentless widget tree is spliced into the
+        window's chain on re-parenting, which scrambles an order set earlier.
+        """
+        buttons = [item.widget() for item in map(self.actions.itemAt, range(self.actions.count())) if item.widget()]
+        arrows = [button for button, _name in self._arrows]
+        chain = [*buttons, self.search, self.show_archived, *self.focus_content(), *arrows]
+        for before, after in zip(chain, chain[1:], strict=False):
+            QWidget.setTabOrder(before, after)
+
+    def retheme(self) -> None:
+        """A different theme is active: recolour icons and local styles, then reload (chips, muted rows ...)."""
+        th = theme.current()
+        for button, icon, primary in self._toolbar_buttons:
+            self._style_toolbar_button(button, icon, primary)
+        self.show_archived.setStyleSheet(checkbox_css(th))
+        self._style_arrows()
+        self.search.refresh_icons()
+        for empty in self.empty_states():
+            empty.refresh_icon()
+        self.refresh()
 
     # ------------------------------------------------------------------ running things
     def mutate(self, action: Callable[[], object]) -> bool:
@@ -274,17 +355,25 @@ class ClassificationTab(QWidget):
         return True
 
     def run_dialog(self, factory: Callable[[], object]):
-        """Build and run an editor; returns it when it was saved, else ``None`` (a vanished row is reported)."""
+        """Build and run an editor; returns it when it was saved, else ``None`` (a vanished row is reported).
+
+        The finished editor is scheduled for deletion (it is a child of the tab and would otherwise live as long
+        as the tab does); the caller may still read its plain attributes (``saved_id`` ...) straight away.
+        """
         try:
             dialog = factory()
         except RMError as error:
             dialogs.show_error(self, error)
             self.refresh()
             return None
-        return dialog if dialog.exec() else None
+        try:
+            return dialog if dialog.exec() else None
+        finally:
+            dialog.deleteLater()
 
     def confirm_archive(self, text: str) -> bool:
-        return dialogs.confirm(self, text, title=t("clsui.archive_title"), yes=t("common.archive"))
+        """Ask before archiving. *text* carries the item's name, so it is shown literally (never as markup)."""
+        return dialogs.confirm(self, literal_html(text), title=t("clsui.archive_title"), yes=t("common.archive"))
 
     def show_menu(self, entries: Sequence, pos: QPoint) -> None:
         popup_menu(self, pos, entries)
@@ -371,6 +460,23 @@ class TreeTab(ClassificationTab):
         if item is None or item.data(0, KIND_ROLE) == "group" or value is None:
             return None
         return int(value)
+
+    def drop_hidden_selection(self) -> None:
+        """A search that hides the current item also deselects it: Edit, Archive and the Delete key must never act
+        on a row that is not on screen."""
+        item = self.tree.currentItem()
+        node = item
+        while node is not None and not node.isHidden():
+            node = node.parent()
+        if item is not None and node is not None:
+            self.tree.clearSelection()
+            self.tree.setCurrentItem(None)
+
+    def empty_states(self) -> list[EmptyState]:
+        return [self.empty]
+
+    def focus_content(self) -> tuple[QWidget, ...]:
+        return (self.tree, self.empty.action_button)
 
     def find_item(self, row_id: int) -> QTreeWidgetItem | None:
         stack = [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]

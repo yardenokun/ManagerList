@@ -31,6 +31,7 @@ from researchmanager.ui.widgets.classification_common import (
     style_archived,
     usage_text,
 )
+from researchmanager.ui.widgets.classification_style import literal_html
 from researchmanager.ui.widgets.page_scaffold import PageScaffold
 
 COLUMNS = 5
@@ -135,6 +136,7 @@ class StatusLabelsTab(TreeTab):
         item.setData(0, DEFAULT_ROLE, is_default)
         item.setData(0, KEY_ROLE, classification.name_key(row["name"]))
         item.setIcon(0, chip_icon(row["color"]))
+        item.setToolTip(0, literal_html(row["name"]))  # a long name is cut off in the column: hovering shows it whole
         if is_default:
             item.setIcon(1, icons.icon("circle-check", size=16, color=theme.current().success))
         style_archived(item, archived, COLUMNS)
@@ -144,8 +146,9 @@ class StatusLabelsTab(TreeTab):
         """Show the labels matching every word of the search; groups without a match disappear."""
         words = classification.name_key(self.search.text()).split()
         visible = sum(self._visit_group(self.tree.topLevelItem(i), words) for i in range(self.tree.topLevelItemCount()))
+        self.drop_hidden_selection()
         self.update_placeholder(self._total, visible)
-        self.after_change()
+        self.on_selection_changed()
 
     def _visit_group(self, group: QTreeWidgetItem, words: list[str]) -> int:
         shown = 0

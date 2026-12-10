@@ -4,6 +4,8 @@
   Alt+Down) call ``move_category`` / ``move_priority``. Priorities show their rank (1 = most urgent).
 * Tags are alphabetical (the service orders them); their columns can be sorted by clicking a header.
 * Archived rows are listed last (only with "show archived"), muted and in italics, with the state in words.
+* The search looks at the names only and folds them like the service does (``classification.name_key``: niqqud,
+  final letters, direction marks, typographic quotes and dashes); it never leaves a hidden row selected.
 """
 
 from __future__ import annotations
@@ -13,9 +15,9 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from PySide6.QtCore import QPoint
+from PySide6.QtCore import QPoint, Signal
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QTableWidgetItem
+from PySide6.QtWidgets import QStackedLayout, QTableWidgetItem, QWidget
 
 from researchmanager.core import classification
 from researchmanager.i18n import t
@@ -30,7 +32,9 @@ from researchmanager.ui.widgets.classification_common import (
     lead_header,
     usage_text,
 )
-from researchmanager.ui.widgets.entity_table import Column, EntityView
+from researchmanager.ui.widgets.classification_style import literal_html
+from researchmanager.ui.widgets.empty_state import EmptyState
+from researchmanager.ui.widgets.entity_table import Column, EntityTable
 from researchmanager.ui.widgets.page_scaffold import PageScaffold
 
 
@@ -75,9 +79,127 @@ def _style(row: Mapping[str, Any], item: QTableWidgetItem) -> None:
 
 
 def _style_name(row: Mapping[str, Any], item: QTableWidgetItem) -> None:
-    """Name cell: the colour chip next to the name (the colour's own name has its column)."""
+    """Name cell: the colour chip next to the name (the colour's own name has its column) and the whole name as a
+    tooltip (the column cuts a long name off)."""
     item.setIcon(chip_icon(row["color"]))
+    item.setToolTip(literal_html(row["name"]))
     _style(row, item)
+
+
+class NameTable(EntityTable):
+    """``EntityTable`` whose search looks at the *name* column only, folded like the service folds names
+    (``classification.name_key``), and that never keeps a selection the search has hidden.
+
+    The stock table matches every displayed cell, so searching "פעיל" listed every active row and "שימוש" every
+    unused one, and it folded with ``store.norm`` only (a pasted direction mark found nothing).
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._name_keys: dict[int, str] = {}
+
+    def set_rows(self, rows, *, id_key: str = "id") -> None:  # noqa: ANN001 - same signature as the base class
+        data = list(rows)
+        self._name_keys = {int(row[id_key]): classification.name_key(row["name"]) for row in data}
+        super().set_rows(data, id_key=id_key)
+
+    def apply_filter(self, text: str, *, raw: bool = False) -> int:
+        """Hide the rows whose name lacks a word of *text*; returns how many rows stay visible."""
+        needle = text if raw else classification.name_key(text)
+        self._filter_needle = needle
+        words = needle.split()
+        shown = 0
+        for r in range(self.rowCount()):
+            haystack = self._name_keys.get(self.row_id_at(r), "")
+            visible = all(word in haystack for word in words)
+            self.setRowHidden(r, not visible)
+            shown += visible
+        if any(self.isRowHidden(index.row()) for index in self.selectionModel().selectedRows()):
+            self.selectionModel().clear()
+        return shown
+
+
+class NamedItemsView(QWidget):
+    """A ``NameTable`` plus the right placeholder: "nothing yet" (with the add action) or "no matches".
+
+    The same surface as ``entity_table.EntityView`` (which always builds the stock, all-columns table).
+    """
+
+    row_activated = Signal(int)
+    current_id_changed = Signal(object)
+    context_requested = Signal(object, QPoint)
+    empty_action_clicked = Signal()
+
+    def __init__(
+        self,
+        columns: list[Column],
+        *,
+        empty_title: str,
+        empty_hint: str,
+        empty_action: str,
+        accessible_name: str,
+        empty_icon: str,
+    ) -> None:
+        super().__init__()
+        self._empty_texts = (empty_title, empty_hint, empty_action)
+        self._empty_icon = empty_icon
+        self.table = NameTable(columns, accessible_name=accessible_name)
+        self.empty = EmptyState(*self._empty_texts, icon_name=empty_icon)
+        self._stack = QStackedLayout(self)
+        self._stack.setContentsMargins(0, 0, 0, 0)
+        self._stack.addWidget(self.table)
+        self._stack.addWidget(self.empty)
+        self.table.row_activated.connect(self.row_activated)
+        self.table.current_id_changed.connect(self.current_id_changed)
+        self.table.context_requested.connect(self.context_requested)
+        self.empty.action_clicked.connect(self._on_empty_action)
+        self._showing_no_results = False
+        self._update_view()
+
+    def set_rows(self, rows) -> None:  # noqa: ANN001 - any iterable of row mappings
+        self.table.set_rows(rows)
+        self._update_view()
+
+    def apply_filter(self, text: str) -> int:
+        shown = self.table.apply_filter(text)
+        self._update_view()
+        return shown
+
+    def set_empty_action_enabled(self, enabled: bool) -> None:
+        self.empty.set_action_enabled(enabled)
+
+    def current_id(self) -> int | None:
+        return self.table.current_id()
+
+    def select_id(self, row_id: int) -> bool:
+        return self.table.select_id(row_id)
+
+    def showing_placeholder(self) -> bool:
+        return self._stack.currentWidget() is self.empty
+
+    def showing_no_results(self) -> bool:
+        return self.showing_placeholder() and self._showing_no_results
+
+    def _update_view(self) -> None:
+        total = self.table.total_count()
+        if total == 0:
+            self._showing_no_results = False
+            self.empty.set_texts(*self._empty_texts)
+            self.empty.set_icon_name(self._empty_icon)
+            self._stack.setCurrentWidget(self.empty)
+        elif self.table.visible_count() == 0:
+            self._showing_no_results = True
+            self.empty.set_texts(t("widgets.no_results"), t("widgets.no_results_hint"), t("widgets.clear_search"))
+            self.empty.set_icon_name("search")
+            self._stack.setCurrentWidget(self.empty)
+        else:
+            self._showing_no_results = False
+            self._stack.setCurrentWidget(self.table)
+
+    def _on_empty_action(self) -> None:
+        if self._showing_no_results:
+            self.apply_filter("")
+        self.empty_action_clicked.emit()  # the page also clears its search box when a search found nothing
 
 
 class NamedItemsTab(ClassificationTab):
@@ -95,7 +217,7 @@ class NamedItemsTab(ClassificationTab):
             Column("usage", t("clsui.col.usage"), decorate=_style),
             Column("state", t("common.status"), decorate=_style),
         ]
-        self.view = EntityView(
+        self.view = NamedItemsView(
             columns,
             empty_title=t(f"clsui.{kind}.empty_title"),
             empty_hint=t(f"clsui.{kind}.empty_hint"),
@@ -156,6 +278,12 @@ class NamedItemsTab(ClassificationTab):
 
     def selected_id(self) -> int | None:
         return self.view.current_id()
+
+    def empty_states(self) -> list[EmptyState]:
+        return [self.view.empty]
+
+    def focus_content(self) -> tuple[QWidget, ...]:
+        return (self.view.table, self.view.empty.action_button)
 
     def select_id(self, row_id: int) -> bool:
         return self.view.select_id(row_id)
