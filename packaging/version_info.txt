@@ -15,13 +15,13 @@ VSVersionInfo(
       [
         StringTable(
           '040D04B0',
-          [StringStruct('FileDescription', 'ResearchManager - ניהול משימות ופרויקטים'),
+          [StringStruct('FileDescription', 'מנהל-יסט - ניהול משימות ופרויקטים'),
            StringStruct('FileVersion', '0.1.0'),
            StringStruct('InternalName', 'ResearchManager'),
            StringStruct('OriginalFilename', 'ResearchManager.exe'),
-           StringStruct('ProductName', 'ResearchManager'),
+           StringStruct('ProductName', 'מנהל-יסט'),
            StringStruct('ProductVersion', '0.1.0'),
-           StringStruct('LegalCopyright', 'Local desktop application. No network access, no telemetry.')])
+           StringStruct('LegalCopyright', 'תוכנה מקומית. ללא גישה לאינטרנט וללא איסוף נתונים.')])
       ]),
     VarFileInfo([VarStruct('Translation', [0x040D, 1200])])
   ]

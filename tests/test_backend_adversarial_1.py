@@ -577,7 +577,7 @@ def test_a_new_workspace_writes_readable_default_preferences(tmp_path):
     raw = (folder / "workspace.json").read_text(encoding="utf-8")
     assert json.loads(raw) == DEFAULT_PREFS
     assert not (folder / "workspace.json.partial").exists()
-    assert (folder / "backups").is_dir() and not (folder / "ResearchManager.xlsx").exists()
+    assert (folder / "backups").is_dir() and not (folder / "מנהל-יסט.xlsx").exists()
 
 
 def test_check_workspace_leaves_no_side_files_next_to_a_good_database(tmp_path):

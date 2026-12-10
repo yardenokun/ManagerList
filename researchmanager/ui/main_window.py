@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from researchmanager import logic
+from researchmanager import APP_NAME, logic
 from researchmanager.repo import UserError
 from researchmanager.ui import excel_ui
 from researchmanager.ui.app import COLORS, icon, resource_path
@@ -95,7 +95,7 @@ class MainWindow(QMainWindow):
         logo = QLabel()
         logo.setPixmap(QIcon(str(resource_path("app.ico"))).pixmap(56, 56))
         logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        title = QLabel("ResearchManager")
+        title = QLabel(APP_NAME)
         title.setObjectName("subheading")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(logo)
@@ -204,7 +204,7 @@ class MainWindow(QMainWindow):
         today = self.ctx.today()
         self.name_label.setText(self.ctx.repo.workspace_name())
         self.date_label.setText(f"יום {logic.weekday_name(today)}, {logic.fmt_date(today)}")
-        self.setWindowTitle(f"ResearchManager - {self.ctx.repo.workspace_name()}")
+        self.setWindowTitle(f"{APP_NAME} - {self.ctx.repo.workspace_name()}")
         workbook = self.ctx.workspace.prefs["workbook"]
         self.stale_button.setVisible(bool(workbook.get("stale") and workbook.get("refreshed_at")))
 

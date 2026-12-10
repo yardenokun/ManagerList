@@ -321,7 +321,7 @@ def test_say_is_plain_text_rtl_and_returns_none(modal):
     modal(inspect)
     assert real_say(None, "<b>שלום</b> & C:\\x") is None
     assert seen["text"] == "<b>שלום</b> & C:\\x" and seen["format"] == Qt.TextFormat.PlainText
-    assert seen["title"] == "ResearchManager" and seen["buttons"] == ["אישור"]
+    assert seen["title"] == "מנהל-יסט" and seen["buttons"] == ["אישור"]
     assert seen["direction"] == Qt.LayoutDirection.RightToLeft
 
 

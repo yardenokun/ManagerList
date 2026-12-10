@@ -169,19 +169,29 @@ def test_construction_show_and_clear_never_touch_a_remembered_path(qtbot, monkey
 # ------------------------------------------------------------------------------------------ look
 
 
-def test_launcher_shows_the_four_actions_in_hebrew(launcher, latin_leftovers):
-    assert launcher.windowTitle() == "ResearchManager"
+def test_launcher_shows_the_actions_the_owner_asked_for_in_hebrew(launcher, latin_leftovers):
+    assert launcher.windowTitle() == "מנהל-יסט"
     texts = {b.text() for b in launcher.findChildren(QPushButton)}
-    assert {"יצירת סביבת עבודה חדשה", "פתיחת סביבת עבודה קיימת", "ייבוא פרויקט", "ניקוי הרשימה"} <= texts
+    # the two main actions in the owner's words, the import of the spec, and clearing the recents
+    assert {"יצירת מנהל משימות חדש", "פתיחת מנהל משימות קיים", "ייבוא פרויקט", "ניקוי הרשימה"} <= texts
     labels = {w.text() for w in launcher.findChildren(QLabel)}
-    assert {"ResearchManager", "סביבות עבודה אחרונות"} <= labels
+    assert {"מנהל-יסט", "סביבות עבודה אחרונות"} <= labels
     assert latin_leftovers(launcher) == []
     assert launcher.layoutDirection() == Qt.LayoutDirection.RightToLeft
 
 
+def test_launcher_says_it_is_general_task_management_that_stays_on_this_computer(launcher):
+    labels = {w.text() for w in launcher.findChildren(QLabel)}
+    assert "ניהול משימות ופרויקטים" in labels
+    assert "הנתונים נשמרים במחשב זה בלבד. התוכנה אינה מתחברת לאינטרנט." in labels
+    shown = " ".join(labels | {b.text() for b in launcher.findChildren(QPushButton)})
+    assert "מחקר" not in shown and "ResearchManager" not in shown  # not only research, and no Latin product name
+    assert launcher.recent_list.parentWidget().findChild(QLabel, "subheading").text() == "סביבות עבודה אחרונות"
+
+
 def test_the_app_icon_is_shown_big_next_to_the_product_name(launcher):
     logo = next(w for w in launcher.findChildren(QLabel) if not w.pixmap().isNull())
-    name = next(w for w in launcher.findChildren(QLabel) if w.text() == "ResearchManager")
+    name = next(w for w in launcher.findChildren(QLabel) if w.text() == "מנהל-יסט")
     assert logo.pixmap().width() >= 128 and logo.pixmap().height() >= 128
     logo_box, name_box = (QRect(w.mapTo(launcher, QPoint(0, 0)), w.size()) for w in (logo, name))
     assert logo_box.center().x() > name_box.center().x()  # right-to-left: the icon is on the right of the name
@@ -330,7 +340,7 @@ def test_create_dialog_defaults(qtbot):
     dialog = CreateDialog()
     qtbot.addWidget(dialog)
     dialog.show()
-    assert dialog.windowTitle() == "יצירת סביבת עבודה חדשה"
+    assert dialog.windowTitle() == "יצירת מנהל משימות חדש"
     assert dialog.folder.text() == str(Path.home()) and dialog.name.text() == ""
     assert dialog.problem.isHidden() and dialog.target.text() == ""
     assert dialog.folder.layoutDirection() == Qt.LayoutDirection.LeftToRight
@@ -386,9 +396,9 @@ def test_a_new_workspace_gets_its_empty_workbook_at_once(create_dialog, tmp_path
     create_dialog.name.setText("עם חוברת")
     create_dialog.accept()
     created = create_dialog.created
-    book = tmp_path / "עם חוברת" / "ResearchManager.xlsx"
+    book = tmp_path / "עם חוברת" / "מנהל-יסט.xlsx"
     assert book.is_file() and created.workbook_path == book
-    assert not (tmp_path / "עם חוברת" / "ResearchManager.xlsx.partial").exists()
+    assert not (tmp_path / "עם חוברת" / "מנהל-יסט.xlsx.partial").exists()
     assert created.prefs["workbook"]["stale"] is False  # it matches the (empty) database
     sheets = excel.read_workbook(book)
     assert set(sheets) == {excel.TASKS_SHEET, excel.SUMMARY_SHEET}
@@ -438,7 +448,7 @@ def test_a_workbook_that_cannot_be_written_is_reported_and_the_workspace_still_o
     created = create_dialog.created
     assert created is not None and create_dialog.result() == QDialog.DialogCode.Accepted
     assert (tmp_path / "בלי חוברת" / "workspace.db").is_file()
-    assert not (tmp_path / "בלי חוברת" / "ResearchManager.xlsx").exists()
+    assert not (tmp_path / "בלי חוברת" / "מנהל-יסט.xlsx").exists()
     [message] = dialogs.texts("error")
     assert "הקובץ חסום לכתיבה" in message and "רענון חוברת העבודה" in message
     assert created.prefs["workbook"]["stale"] is True  # so the stale button of the main window offers a refresh

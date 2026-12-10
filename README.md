@@ -1,16 +1,18 @@
-# ResearchManager
+# מנהל-יסט (ResearchManager)
 
-A small, local, offline task manager for a research group. Hebrew-only, right-to-left, Windows desktop.
-One program file (`ResearchManager.exe`), no installation, no Python, no database software, no internet.
+**מנהל-יסט** (manager + list) is a small, local, offline task and project manager for general use, not only for research.
+Hebrew-only, right-to-left, Windows desktop. Its data stays on this computer and it never connects to the internet.
+One program file (`ResearchManager.exe`, the technical name of the file), no installation, no Python, no database
+software. The package in the source is called `researchmanager`.
 
 **Status: Phase 1 (clean restart) is implemented and waits for approval. Nothing beyond Phase 1 exists.**
 Requirements: [docs/PHASE1_SPEC.md](docs/PHASE1_SPEC.md) (the user's words). Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
 
 ## What Phase 1 contains
 
-- **Launcher:** create a workspace, open one, import a project from the Excel template, recent workspaces
-  (kept as plain text; never opened or checked at start-up).
-- **Workspace folder:** `workspace.db` (SQLite, the source of truth), `ResearchManager.xlsx` (created empty with the workspace, refreshed on request),
+- **Launcher:** "יצירת מנהל משימות חדש", "פתיחת מנהל משימות קיים", "ייבוא פרויקט" (from the spec) and the list
+  "סביבות עבודה אחרונות" (kept as plain text; never opened or checked at start-up).
+- **Workspace folder:** `workspace.db` (SQLite, the source of truth), `מנהל-יסט.xlsx` (created empty with the workspace, refreshed on request),
   `workspace.json` (view settings), `backups\` (the newest 10, made when a workspace with changes is closed).
 - **Three pages:** dashboard (13 filters, 7 summary cards, interactive donut with 11 groupings (a click on a slice filters the page, a back button takes the last chart click back), urgent tasks with
   configurable ordering, compact task table), tasks (sortable, searchable, filterable, configurable columns, mark done,
@@ -31,12 +33,13 @@ All of this ran on one machine: Windows 11 Home x64, 16 GB, 10 December 2026.
 
 | Check | Result |
 |---|---|
-| `uv run pytest -q` (offscreen Qt) | 1616 tests, all passed, 0 failed, 0 skipped |
+| `uv run pytest -q` (offscreen Qt) | 1617 tests, all passed, 0 failed, 0 skipped |
 | `uv run ruff check .` | clean |
-| `dist\ResearchManager.exe` | one file, 37.4 MB (37,409,683 bytes), SHA-256 in `dist\SHA256SUMS.txt` |
+| `dist\ResearchManager.exe` | one file, 37.4 MB (37,410,134 bytes), SHA-256 in `dist\SHA256SUMS.txt` |
 | Bundle audit (`packaging\build_check.py`) | OK: Qt Windows plugin, SVG, SQLite, Excel library, Hebrew translation, icon set present; no test code, no database files, no ssl / tkinter |
 | `ResearchManager.exe --self-test` | passed (7 checks: SQLite, rules, Qt and icons, Excel round trip, backup and reopen, main window painting, no network modules loaded) |
-| Start-up to first window (the exe, three runs) | 2.32 / 2.24 / 2.36 s |
+| Start-up to first window (the exe, three runs) | 2.51 / 2.24 / 2.34 s |
+| Name of the exe | Windows shows the Hebrew product name in the file properties; the launcher window title is "מנהל-יסט"; a copy renamed to `מנהל-יסט.exe` runs and passes its self-test (the file name does not matter to the program) |
 
 **Not verified:** Windows 10 on a clean machine, native file dialogs (tests replace them), opening the exported
 files in real Microsoft Excel, high-DPI scaling, a really unreachable network share, emoji rendering. The tests drive real Qt widgets without a display; a person has not yet clicked

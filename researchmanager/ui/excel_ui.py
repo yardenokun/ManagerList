@@ -123,7 +123,7 @@ def export_tasks_dialog(ctx: AppContext, parent, filtered: bool) -> None:
 
 
 def refresh_workbook_dialog(ctx: AppContext, parent) -> None:
-    """Rewrite ResearchManager.xlsx from the database. Never overwrites a workbook changed outside silently."""
+    """Rewrite the workspace workbook from the database. Never overwrites a workbook changed outside silently."""
     _refresh(ctx, parent, excel.export_rows(ctx.repo, ctx.tasks()), overwrite=False)
 
 

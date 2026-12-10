@@ -56,12 +56,12 @@ class CreateDialog(QDialog):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowMinMaxButtonsHint)
-        self.setWindowTitle("יצירת סביבת עבודה חדשה")
+        self.setWindowTitle("יצירת מנהל משימות חדש")
         self.setMinimumWidth(580)
         self.created: workspace.Workspace | None = None  # set when the workspace was created
         self.folder = LtrLineEdit(workspace.safe_start_dir(None))
         self.name = QLineEdit()
-        self.name.setPlaceholderText("למשל: מעבדת כהן")
+        self.name.setPlaceholderText("למשל: משימות הצוות")
         self.target = LtrLabel()
         self.problem = QLabel()
         self.problem.setObjectName("error")
@@ -195,9 +195,9 @@ class LauncherWindow(QWidget):
         logo.setPixmap(QIcon(str(resource_path("app.ico"))).pixmap(128, 128))
         title = QLabel(APP_NAME)
         title.setObjectName("title")
-        subtitle = QLabel("ניהול משימות לעבודת מחקר")
+        subtitle = QLabel("ניהול משימות ופרויקטים")
         subtitle.setObjectName("muted")
-        right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute  # Latin text must not jump to the left
+        right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute  # always the right edge, as in Hebrew
         title.setAlignment(right)
         subtitle.setAlignment(right)
         names = QVBoxLayout()
@@ -273,8 +273,8 @@ class LauncherWindow(QWidget):
         heading = QLabel("התחלה")
         heading.setObjectName("subheading")
         layout.addWidget(heading)
-        self.create_button = self._tile("יצירת סביבת עבודה חדשה", "folder-plus", self.create_workspace)
-        self.open_button = self._tile("פתיחת סביבת עבודה קיימת", "folder-open", self.open_existing)
+        self.create_button = self._tile("יצירת מנהל משימות חדש", "folder-plus", self.create_workspace)
+        self.open_button = self._tile("פתיחת מנהל משימות קיים", "folder-open", self.open_existing)
         self.import_button = self._tile("ייבוא פרויקט", "file-import", self.import_project)
         for button in (self.create_button, self.open_button, self.import_button):
             layout.addWidget(button)

@@ -258,7 +258,7 @@ def write_project_template(
     notes.sheet_view.rightToLeft = True
     notes.column_dimensions["A"].width = 120
     lines = [  # a line that ends with ':' is a heading
-        f"תבנית לייבוא פרויקט ל־{APP_NAME}",
+        f"תבנית לייבוא פרויקט ל{APP_NAME}",
         "",
         "איך ממלאים:",
         f'1. בגיליון "{PROJECT_SHEET}" כתבו את שם הפרויקט (חובה) ואת התיקייה המשויכת לו (למשל D:\\Projects\\Alpha).',

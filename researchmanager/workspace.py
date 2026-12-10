@@ -19,12 +19,12 @@ import sys
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
 
-from researchmanager import db
+from researchmanager import APP_NAME, db
 from researchmanager.repo import Repo, UserError
 
 DB_NAME = "workspace.db"
 PREFS_NAME = "workspace.json"
-WORKBOOK_NAME = "ResearchManager.xlsx"
+WORKBOOK_NAME = f"{APP_NAME}.xlsx"
 BACKUP_DIR = "backups"
 KEEP_BACKUPS = 10
 MAX_RECENTS = 10
@@ -33,7 +33,7 @@ MAX_FOLDER_PATH = 200  # Windows stops at 260 characters in total; backups add a
 DEFAULT_PREFS = {
     "task_columns": [],  # keys of the visible task-table columns; empty = the table's own default columns
     "group_by": "department",  # the dashboard's "התפלגות לפי" selection
-    "workbook": {"signature": "", "refreshed_at": "", "stale": True},  # state of ResearchManager.xlsx
+    "workbook": {"signature": "", "refreshed_at": "", "stale": True},  # state of the workbook (WORKBOOK_NAME)
 }
 _BACKUP_NAME = re.compile(r"^workspace-\d{8}-\d{6}\.db$")
 _INVALID_NAME_CHARS = set('<>:"/\\|?*') | {chr(c) for c in range(32)}
@@ -228,7 +228,7 @@ def check_workspace(folder: str) -> None:
         if not folder_path.is_dir():
             raise UserError("התיקייה לא נמצאה. ייתכן שהכונן אינו מחובר או שהתיקייה הועברה")
         if not db_path.is_file():
-            raise UserError("התיקייה שנבחרה אינה סביבת עבודה של ResearchManager (לא נמצא בה מסד נתונים)")
+            raise UserError(f"התיקייה שנבחרה אינה סביבת עבודה של {APP_NAME} (לא נמצא בה מסד נתונים)")
         header = db.read_header(db_path)
     except PermissionError as e:
         raise UserError("אין הרשאה לגשת לתיקייה או לקובץ מסד הנתונים") from e
@@ -238,7 +238,7 @@ def check_workspace(folder: str) -> None:
         raise UserError("קובץ מסד הנתונים אינו תקין (אינו מסד נתונים של SQLite)")
     application_id, user_version = header
     if application_id != db.APPLICATION_ID or user_version < 1:
-        raise UserError("קובץ מסד הנתונים שייך לתוכנה אחרת ולא ל־ResearchManager")
+        raise UserError(f"קובץ מסד הנתונים שייך לתוכנה אחרת ולא ל{APP_NAME}")
     if user_version > db.USER_VERSION:
         raise UserError("סביבת העבודה נוצרה בגרסה חדשה יותר של התוכנה. יש להשתמש בגרסה עדכנית")
     try:

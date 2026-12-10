@@ -61,7 +61,7 @@ def test_create_workspace_makes_the_folder_structure(tmp_path):
     try:
         assert ws.folder == tmp_path / "המעבדה שלי"
         assert ws.db_path == ws.folder / "workspace.db"
-        assert ws.workbook_path == ws.folder / "ResearchManager.xlsx"
+        assert ws.workbook_path == ws.folder / "מנהל-יסט.xlsx"
         assert ws.backup_dir == ws.folder / "backups"
         assert sorted(p.name for p in ws.folder.iterdir()) == ["backups", "workspace.db", "workspace.json"]
         assert ws.name == "המעבדה שלי"

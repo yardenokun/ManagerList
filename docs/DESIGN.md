@@ -1,4 +1,4 @@
-# ResearchManager — Phase 1 design (the contract every module is built against)
+# מנהל-יסט (ResearchManager) — Phase 1 design (the contract every module is built against)
 
 Requirements: `docs/PHASE1_SPEC.md` (the user's words; they win over this file). This file only decides
 *how*, keeps the code small, and fixes the interfaces so several people can work in parallel.
@@ -54,7 +54,7 @@ Pages are ordinary widgets: `DashboardPage(ctx, parent=None)`, `TasksPage(ctx, p
   workspace.json        workspace-specific UI preferences + workbook sync state (NOT authoritative; recreated
                         with defaults if missing or corrupt): {"task_columns": [...], "group_by": "department",
                         "workbook": {"signature": "...", "refreshed_at": "...", "stale": true}}
-  ResearchManager.xlsx  the management workbook (created empty with the workspace, then by explicit refreshes)
+  מנהל-יסט.xlsx          the management workbook (created empty with the workspace, then by explicit refreshes)
   backups/              workspace-YYYYMMDD-HHMMSS.db (sqlite backup API, newest 10 kept)
 ```
 Domain settings that change computed results (warning days, urgency rules, urgent-list size) live in the DB table
