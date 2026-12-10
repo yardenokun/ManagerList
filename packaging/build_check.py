@@ -73,7 +73,14 @@ def main() -> int:
     icons = [n for n in low if n.startswith("manager_ist/resources/icons/")]
     print(f"  {len(icons)} icons bundled")
 
-    digest = hashlib.sha256(EXE.read_bytes()).hexdigest()
+    exe_bytes = EXE.read_bytes()
+    if b'requestedExecutionLevel level="asInvoker"' in exe_bytes:  # the manifest inside the exe
+        print("  ok      runs without administrator rights (asInvoker)")
+    else:
+        print("  NOT asInvoker: the exe would ask Windows for administrator rights")
+        problems.append("the exe does not run as the invoking user")
+
+    digest = hashlib.sha256(exe_bytes).hexdigest()
     (EXE.parent / "SHA256SUMS.txt").write_text(f"{digest} *{EXE.name}\n", encoding="ascii")
     print(f"  SHA-256 {digest}")
     if problems:

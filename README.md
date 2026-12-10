@@ -3,8 +3,7 @@
 **מנהל-יסט** (manager + list) is a small, local, offline task and project manager for general use, not only for research.
 Hebrew-only, right-to-left, Windows desktop. Its data stays on this computer and it never connects to the internet.
 One program file (`Manager-ist.exe`), no installation, no Python, no database software. (The Python package in the source is
-`manager_ist`. Only the list of recent workspaces still lives in `%LOCALAPPDATA%\ResearchManager`; that technical
-name was kept so that existing recent lists are not lost.)
+`manager_ist`; the list of recent workspaces is kept in `%LOCALAPPDATA%\Manager-ist`.)
 
 **Status: Phase 1 (clean restart) is implemented and waits for approval. Nothing beyond Phase 1 exists.**
 Requirements: [docs/PHASE1_SPEC.md](docs/PHASE1_SPEC.md) (the user's words). Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
@@ -25,6 +24,9 @@ Requirements: [docs/PHASE1_SPEC.md](docs/PHASE1_SPEC.md) (the user's words). Des
   duplicate handling and an approval step, a documented project template.
 - **Windows:** every window and dialog has minimize / maximize / close and can be resized freely. The close button of
   the main window ends the program; "close workspace" in the sidebar returns to the launcher.
+- **No administrator rights needed:** the exe asks Windows for none (manifest `asInvoker`, checked by every build), uses no
+  registry, `Program Files` or services, and writes only to the workspace folder you choose, to `%LOCALAPPDATA%\Manager-ist`
+  (the recent list) and to `%TEMP%` (the one-file exe unpacks itself there when it starts).
 
 Screenshots (fictional demo data) are in [docs/screenshots](docs/screenshots).
 
@@ -34,15 +36,16 @@ All of this ran on one machine: Windows 11 Home x64, 16 GB, 10 December 2026.
 
 | Check | Result |
 |---|---|
-| `uv run pytest -q` (offscreen Qt) | 1619 tests, all passed, 0 failed, 0 skipped |
+| `uv run pytest -q` (offscreen Qt) | 1621 tests, all passed, 0 failed, 0 skipped |
 | `uv run ruff check .` | clean |
-| `dist\Manager-ist.exe` | one file, 37.4 MB (37,409,916 bytes), SHA-256 in `dist\SHA256SUMS.txt` |
+| `dist\Manager-ist.exe` | one file, 37.4 MB (37,410,201 bytes), SHA-256 in `dist\SHA256SUMS.txt` |
 | Bundle audit (`packaging\build_check.py`) | OK: Qt Windows plugin, SVG, SQLite, Excel library, Hebrew translation, icon set present; no test code, no database files, no ssl / tkinter |
 | `Manager-ist.exe --self-test` | passed (7 checks: SQLite, rules, Qt and icons, Excel round trip, backup and reopen, main window painting, no network modules loaded) |
-| Start-up to first window (the exe, three runs) | 2.20 / 2.12 / 2.18 s |
+| Without administrator rights | the test session was not elevated (Medium integrity), so tests, build, exe self-test and start-up all ran without them; creating a workspace in `C:\Program Files` or `C:\Windows` gives a Hebrew message and leaves nothing behind; a read-only database opens and a save gives a Hebrew message |
+| Start-up to first window (the exe, three runs) | 2.32 / 2.18 / 2.31 s |
 | Name of the exe | Windows shows the Hebrew product name in the file properties and `Manager-ist.exe` as the original file name; the launcher window title is "מנהל-יסט"; a copy renamed to `מנהל-יסט.exe` also ran and passed its self-test (checked on the previous build; the file name does not matter to the program) |
 
-**Not verified:** Windows 10 on a clean machine, native file dialogs (tests replace them), opening the exported
+**Not verified:** Windows 10 on a clean machine, a managed computer's own rules (software allow-lists, a blocked or read-only `%TEMP%`, SmartScreen or antivirus on an unsigned exe), native file dialogs (tests replace them), opening the exported
 files in real Microsoft Excel, high-DPI scaling, a really unreachable network share, emoji rendering. The tests drive real Qt widgets without a display; a person has not yet clicked
 through the finished exe.
 

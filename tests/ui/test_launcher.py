@@ -238,7 +238,7 @@ def test_launcher_starts_neutral_with_nothing_selected_to_open(launcher, dialogs
 def test_recents_show_name_path_and_the_fixed_status(qtbot, launcher):
     entries = [
         ("מחקר ראשי", r"D:\Research\מחקר ראשי"),
-        ("Lab מעבדה 2026", r"C:\Users\yarde\ResearchManager\Lab"),
+        ("Lab מעבדה 2026", r"C:\Users\yarde\Manager-ist\Lab"),
         ("שם עם סימנים # % & ; = +", r"E:\a # b\c%d&e;f=g+h"),
     ]
     for name, path in entries:

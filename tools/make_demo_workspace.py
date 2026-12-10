@@ -18,7 +18,7 @@ from manager_ist.workspace import Workspace, create_workspace  # noqa: E402
 
 DEMO_NAME = "סביבת עבודה לדוגמה (נתונים מדומים)"
 SEED = 20260101
-DEMO_FOLDERS = "C:\\ResearchManagerDemo"  # does not exist: shows the "folder not found" message when opened
+DEMO_FOLDERS = "C:\\Manager-ist-Demo"  # does not exist: shows the "folder not found" message when opened
 
 BRANCHES = ("ענף חומרים מתקדמים", "ענף מערכות חישוב", "ענף ניסויים ומעבדות")
 DEPARTMENTS = ("מחלקת אלקטרו־אופטיקה", "מחלקת מכניקה", "מחלקת תוכנה", "מחלקת כימיה", "מחלקת רכש ולוגיסטיקה")

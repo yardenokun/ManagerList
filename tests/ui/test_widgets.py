@@ -38,7 +38,7 @@ def test_ltr_wraps_in_isolates():
 
 
 def test_ltr_label_keeps_the_value_unchanged(qtbot):
-    path = r"C:\Users\yarde\ResearchManager\מחקר # % & ; = +"
+    path = r"C:\Users\yarde\Manager-ist\מחקר # % & ; = +"
     label = LtrLabel(path)
     qtbot.addWidget(label)
     assert label.text() == path and not any(c in label.text() for c in ISOLATES)
@@ -50,7 +50,7 @@ def test_ltr_label_keeps_the_value_unchanged(qtbot):
 
 
 def test_ltr_label_shortens_in_the_middle_and_never_widens_its_layout(qtbot):
-    path = r"C:\Users\yarde\ResearchManager\a very long workspace folder name\workspace.db"
+    path = r"C:\Users\yarde\Manager-ist\a very long workspace folder name\workspace.db"
     label = LtrLabel(path)
     qtbot.addWidget(label)
     label.resize(200, 24)

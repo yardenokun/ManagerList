@@ -804,8 +804,8 @@ def test_unwritable_settings_location_does_not_break_anything(tmp_path, monkeypa
 
 def test_recents_live_in_the_app_data_folder_not_in_any_workspace(tmp_path, app_data):
     add_recent("a", str(tmp_path / "ws"))
-    assert (app_data / "ResearchManager" / "app_settings.json").is_file()
-    assert wsmod.app_data_dir() == app_data / "ResearchManager"
+    assert (app_data / "Manager-ist" / "app_settings.json").is_file()
+    assert wsmod.app_data_dir() == app_data / "Manager-ist"
 
 
 def record_filesystem_calls(monkeypatch) -> list:

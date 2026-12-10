@@ -301,13 +301,13 @@ def backup_now(ws: Workspace) -> Path:
 
 
 # --------------------------------------------------------------------------------------------------
-# Recent workspaces (inert strings) in %LOCALAPPDATA%\ResearchManager\app_settings.json
+# Recent workspaces (inert strings) in %LOCALAPPDATA%\Manager-ist\app_settings.json
 # --------------------------------------------------------------------------------------------------
 
 
 def app_data_dir() -> Path:
     """Folder for application-level data (not part of any workspace). Tests redirect it with LOCALAPPDATA."""
-    return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "ResearchManager"
+    return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "Manager-ist"
 
 
 def _app_settings_path() -> Path:

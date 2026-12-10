@@ -38,7 +38,7 @@ def test_network_is_blocked_during_tests():
 def test_app_data_is_redirected_away_from_the_real_profile(app_data):
     from manager_ist.workspace import app_data_dir
 
-    assert app_data_dir() == app_data / "ResearchManager"
+    assert app_data_dir() == app_data / "Manager-ist"
 
 
 # ------------------------------------------------------------------------------------------ creating

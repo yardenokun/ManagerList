@@ -59,8 +59,10 @@ Pages are ordinary widgets: `DashboardPage(ctx, parent=None)`, `TasksPage(ctx, p
 ```
 Domain settings that change computed results (warning days, urgency rules, urgent-list size) live in the DB table
 `setting` so they travel with the database and its backups; pure view preferences live in `workspace.json`.
-App-level data (recent workspaces) lives in `%LOCALAPPDATA%\ResearchManager\app_settings.json`. The EXE, that file,
+App-level data (recent workspaces) lives in `%LOCALAPPDATA%\Manager-ist\app_settings.json`. The EXE, that file,
 the workspace folders and the project folders are independent: replacing the EXE never touches data.
+No administrator rights are needed anywhere: the exe's manifest is `asInvoker` (audited by `build_check.py`), and the
+program writes only to the chosen workspace folder, `%LOCALAPPDATA%\Manager-ist` and `%TEMP%` (PyInstaller's unpacking).
 
 ## 3. Database (`db.py`, user_version = 1, application_id = 0x52444D31)
 Pragmas on every connection: `foreign_keys=ON`, `journal_mode=DELETE` (no -wal files: friendlier to cloud/network
