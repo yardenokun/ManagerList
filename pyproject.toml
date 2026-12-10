@@ -28,7 +28,7 @@ qt_api = "pyside6"
 [tool.ruff]
 line-length = 110
 target-version = "py312"
-extend-exclude = ["packaging/*.spec"]
+extend-exclude = ["packaging/*.spec", "docs/handoff"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "B", "S", "UP"]

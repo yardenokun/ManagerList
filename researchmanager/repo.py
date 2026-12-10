@@ -1,0 +1,597 @@
+"""All SQL of the application, behind one class. Every validation rule for saved data lives here.
+
+Problems the user can fix (empty or duplicate names, bad dates, archived choices, ...) raise `UserError` with a
+Hebrew message; callers show it as is. Identifiers in SQL come only from the fixed tuples and dicts in this module,
+values are always bound parameters.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from datetime import date, datetime
+
+from researchmanager import logic
+
+
+class UserError(Exception):
+    """A problem the user can fix. The message is natural Hebrew, ready to be shown."""
+
+
+# Simple lists that share one table shape (id, name, sort, archived). `grp` is the table of "קבוצה".
+LOOKUPS = ("branch", "department", "grp", "subject", "task_type", "priority", "status", "project")
+_EXTRAS = {"status": ("kind",), "project": ("folder",)}  # columns besides name/sort/archived
+
+# task column -> (table it points to, label for messages)
+_TASK_REFS = {
+    "type_id": ("task_type", "סוג משימה"),
+    "subject_id": ("subject", "נושא"),
+    "subtopic_id": ("subtopic", "תת־נושא"),
+    "project_id": ("project", "פרויקט"),
+    "issuer_id": ("person", "נותן המשימה"),
+    "responsible_id": ("person", "אחראי משימה"),
+    "branch_id": ("branch", "ענף"),
+    "department_id": ("department", "מחלקה"),
+    "group_id": ("grp", "קבוצה"),
+    "priority_id": ("priority", "עדיפות"),
+    "status_id": ("status", "סטטוס"),
+}
+_TASK_DATES = {
+    "received_date": "תאריך קבלת המשימה",
+    "start_date": "תאריך התחלה",
+    "original_due": "מועד יעד מקורי",
+    "current_due": "מועד יעד נוכחי",
+    "completed_date": "תאריך השלמה",
+}
+_TASK_TEXTS = ("description", "notes", "folder")
+_USAGE_COLUMN = {table: col for col, (table, _) in _TASK_REFS.items() if table != "person"}
+# SQLite errors that mean "cannot write right now" (as opposed to a bug in a query)
+_CANNOT_WRITE = (
+    "SQLITE_BUSY",
+    "SQLITE_LOCKED",
+    "SQLITE_READONLY",
+    "SQLITE_FULL",
+    "SQLITE_IOERR",
+    "SQLITE_CANTOPEN",
+)
+
+_TASK_QUERY = """
+SELECT t.id, t.title, t.description, t.notes, t.folder,
+       t.type_id, COALESCE(ty.name, '') AS type_name,
+       t.subject_id, COALESCE(su.name, '') AS subject_name,
+       t.subtopic_id, COALESCE(sb.name, '') AS subtopic_name,
+       t.project_id, COALESCE(pr.name, '') AS project_name,
+       t.issuer_id, COALESCE(iss.name, '') AS issuer_name,
+       t.responsible_id, COALESCE(res.name, '') AS responsible_name,
+       t.branch_id, COALESCE(br.name, '') AS branch_name,
+       t.department_id, COALESCE(de.name, '') AS department_name,
+       t.group_id, COALESCE(gr.name, '') AS group_name,
+       t.priority_id, COALESCE(pi.name, '') AS priority_name, COALESCE(pi.sort, 9999) AS priority_rank,
+       t.status_id, st.name AS status_name, st.kind AS status_kind, st.sort AS status_rank,
+       t.received_date, t.start_date, t.original_due, t.current_due, t.completed_date,
+       t.created_at, t.archived_at IS NOT NULL AS archived,
+       COALESCE(s.done, 0) AS steps_done, COALESCE(s.total, 0) AS steps_total
+FROM task t
+JOIN status st ON st.id = t.status_id
+LEFT JOIN task_type ty ON ty.id = t.type_id
+LEFT JOIN subject su ON su.id = t.subject_id
+LEFT JOIN subtopic sb ON sb.id = t.subtopic_id
+LEFT JOIN project pr ON pr.id = t.project_id
+LEFT JOIN person iss ON iss.id = t.issuer_id
+LEFT JOIN person res ON res.id = t.responsible_id
+LEFT JOIN branch br ON br.id = t.branch_id
+LEFT JOIN department de ON de.id = t.department_id
+LEFT JOIN grp gr ON gr.id = t.group_id
+LEFT JOIN priority pi ON pi.id = t.priority_id
+LEFT JOIN (SELECT task_id, SUM(done) AS done, COUNT(*) AS total FROM task_step GROUP BY task_id) s
+       ON s.task_id = t.id
+ORDER BY t.id
+"""
+
+
+def _now() -> str:
+    return datetime.now().replace(microsecond=0).isoformat()
+
+
+def _clean_name(name: str | None) -> str:
+    name = (name or "").strip()
+    if not name:
+        raise UserError("השם הוא שדה חובה")
+    return name
+
+
+def _lookup_table(table: str) -> str:
+    if table not in LOOKUPS:
+        raise ValueError(f"not a lookup table: {table}")
+    return table
+
+
+@contextmanager
+def _duplicate_name_is_user_error() -> Iterator[None]:
+    try:
+        yield
+    except sqlite3.IntegrityError as e:
+        if e.sqlite_errorname == "SQLITE_CONSTRAINT_UNIQUE":
+            raise UserError("שם זה כבר קיים") from e
+        raise
+
+
+def _extras(table: str, fields: dict) -> dict:
+    """Validated extra columns of a lookup table (status kind, project folder)."""
+    unknown = set(fields) - set(_EXTRAS.get(table, ()))
+    if unknown:
+        raise ValueError(f"unknown field for {table}: {sorted(unknown)}")
+    values = dict(fields)
+    if "kind" in values and values["kind"] not in logic.STATUS_KINDS:
+        raise UserError("סוג הסטטוס אינו תקין")
+    if "folder" in values:
+        values["folder"] = str(values["folder"] or "").strip()
+    return values
+
+
+class Repo:
+    """Reads and writes one workspace database. Use on the GUI thread only (the connection is not shared).
+
+    `on_change` (assignable) is called after every committed write; `dirty` is True once anything was written.
+    """
+
+    def __init__(self, conn: sqlite3.Connection, on_change: Callable[[], None] | None = None):
+        self.conn = conn
+        self.on_change = on_change
+        self.dirty = False
+
+    # ----------------------------------------------------------------------------------------- writing
+
+    @contextmanager
+    def _write(self) -> Iterator[None]:
+        """Run the block as one transaction: commit when it ends, roll everything back when it fails."""
+        if self.conn.in_transaction:  # inside transaction(): the outer block commits
+            yield
+            return
+        before = self.conn.total_changes
+        try:
+            with self.conn:
+                yield
+        except sqlite3.OperationalError as e:
+            if not e.sqlite_errorname.startswith(_CANNOT_WRITE):
+                raise
+            raise UserError(
+                "לא ניתן לשמור את השינויים: מסד הנתונים נעול, מוגן מפני כתיבה או שאין מקום בדיסק"
+            ) from e
+        if self.conn.total_changes != before:
+            self.dirty = True
+            if self.on_change:
+                self.on_change()
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """Group several repository calls into one all-or-nothing change (used by the Excel import)."""
+        with self._write():
+            self.conn.execute("BEGIN")
+            yield
+
+    def _require(self, table: str, item_id: int | None, message: str = "הפריט לא נמצא") -> None:
+        if self.conn.execute(f"SELECT 1 FROM {table} WHERE id = ?", (item_id,)).fetchone() is None:
+            raise UserError(message)
+
+    # ----------------------------------------------------------------------------------------- settings
+
+    def get_setting(self, key: str, default: str | None = None) -> str | None:
+        row = self.conn.execute("SELECT value FROM setting WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else default
+
+    def set_setting(self, key: str, value: str) -> None:
+        with self._write():
+            self.conn.execute(
+                "INSERT INTO setting (key, value) VALUES (?, ?) "
+                "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                (key, value),
+            )
+
+    def _int_setting(self, key: str, default: int) -> int:
+        try:
+            return int(self.get_setting(key, str(default)))
+        except ValueError:
+            return default
+
+    def warn_days(self) -> int:
+        return self._int_setting("warn_days", logic.DEFAULT_WARN_DAYS)
+
+    def set_warn_days(self, n: int) -> None:
+        if not isinstance(n, int) or not 0 <= n <= 365:
+            raise UserError("מספר הימים חייב להיות בין 0 ל־365")
+        self.set_setting("warn_days", str(n))
+
+    def urgency_rules(self) -> list[str]:
+        raw = self.get_setting("urgency_rules")
+        try:
+            rules = json.loads(raw) if raw is not None else None
+        except ValueError:
+            rules = None
+        if not isinstance(rules, list):
+            return list(logic.DEFAULT_URGENCY)
+        return [r for r in rules if r in logic.URGENCY_CRITERIA]
+
+    def set_urgency_rules(self, rules: list[str]) -> None:
+        if any(r not in logic.URGENCY_CRITERIA for r in rules) or len(set(rules)) != len(rules):
+            raise UserError("כללי הדחיפות אינם תקינים: כל כלל יכול להופיע פעם אחת בלבד")
+        self.set_setting("urgency_rules", json.dumps(list(rules)))
+
+    def urgent_limit(self) -> int:
+        return self._int_setting("urgent_limit", logic.DEFAULT_URGENT_LIMIT)
+
+    def set_urgent_limit(self, n: int) -> None:
+        if not isinstance(n, int) or not 1 <= n <= 100:
+            raise UserError("מספר המשימות הדחופות חייב להיות בין 1 ל־100")
+        self.set_setting("urgent_limit", str(n))
+
+    def workspace_name(self) -> str:
+        return self.get_setting("workspace_name", "") or ""
+
+    def set_workspace_name(self, name: str) -> None:
+        self.set_setting("workspace_name", _clean_name(name))
+
+    # ----------------------------------------------------------------------------------------- lookups
+
+    def list_items(self, table: str, include_archived: bool = False) -> list[dict]:
+        """Items in their sort order: id, name, sort, archived (+ kind for status, folder for project)."""
+        where = "" if include_archived else "WHERE archived = 0"
+        sql = f"SELECT * FROM {_lookup_table(table)} {where} ORDER BY sort, id"
+        return [dict(r) for r in self.conn.execute(sql)]
+
+    def add_item(self, table: str, name: str, **extras) -> int:
+        """Append an item to the end of the list. A status needs `kind=`; a project may have `folder=`."""
+        values = {"name": _clean_name(name), **_extras(_lookup_table(table), extras)}
+        if table == "status" and "kind" not in values:
+            raise UserError("יש לבחור את סוג הסטטוס")
+        columns = ", ".join(values)
+        marks = ", ".join("?" for _ in values)
+        sql = (
+            f"INSERT INTO {table} ({columns}, sort) VALUES ({marks}, "
+            f"(SELECT COALESCE(MAX(sort), 0) + 1 FROM {table}))"
+        )
+        with self._write(), _duplicate_name_is_user_error():
+            return self.conn.execute(sql, list(values.values())).lastrowid
+
+    def update_item(self, table: str, item_id: int, **fields) -> None:
+        """Change name and/or the extra columns (status kind, project folder)."""
+        values = _extras(_lookup_table(table), {k: v for k, v in fields.items() if k != "name"})
+        if "name" in fields:
+            values["name"] = _clean_name(fields["name"])
+        self._update(table, item_id, values)
+
+    def set_archived(self, table: str, item_id: int, flag: bool) -> None:
+        self._update(_lookup_table(table), item_id, {"archived": int(flag)})
+
+    def move_item(self, table: str, item_id: int, delta: int) -> None:
+        """Move one step up (-1) or down (+1) among the items with the same archived state."""
+        self._move(_lookup_table(table), item_id, delta)
+
+    def usage_count(self, table: str, item_id: int) -> int:
+        """How many tasks (archived ones included) use this item. Works for lookups, subtopics and people."""
+        if table == "person":
+            sql = (
+                "SELECT COUNT(*) FROM task WHERE responsible_id = :id OR issuer_id = :id "
+                "OR id IN (SELECT task_id FROM task_person WHERE person_id = :id)"
+            )
+            return self.conn.execute(sql, {"id": item_id}).fetchone()[0]
+        if table not in _USAGE_COLUMN:
+            raise ValueError(f"no tasks refer to table: {table}")
+        column = _USAGE_COLUMN[table]
+        return self.conn.execute(f"SELECT COUNT(*) FROM task WHERE {column} = ?", (item_id,)).fetchone()[0]
+
+    def _update(self, table: str, item_id: int, values: dict) -> None:
+        self._require(table, item_id)
+        if not values:
+            return
+        assignments = ", ".join(f"{column} = ?" for column in values)
+        with self._write(), _duplicate_name_is_user_error():
+            self.conn.execute(f"UPDATE {table} SET {assignments} WHERE id = ?", [*values.values(), item_id])
+
+    def _move(self, table: str, item_id: int, delta: int, scope: str = "1 = 1", args: tuple = ()) -> None:
+        """Swap an item with its neighbour and renumber `sort` 1..n (robust against gaps and ties)."""
+        self._require(table, item_id)
+        rows = self.conn.execute(
+            f"SELECT id, archived FROM {table} WHERE {scope} ORDER BY sort, id", args
+        ).fetchall()
+        ids = [r["id"] for r in rows]
+        archived = {r["id"]: r["archived"] for r in rows}
+        peers = [i for i in ids if archived[i] == archived[item_id]]
+        target = peers.index(item_id) + delta
+        if not 0 <= target < len(peers):
+            return
+        a, b = ids.index(item_id), ids.index(peers[target])
+        ids[a], ids[b] = ids[b], ids[a]
+        with self._write():
+            self.conn.executemany(f"UPDATE {table} SET sort = ? WHERE id = ?", list(enumerate(ids, 1)))
+
+    # ----------------------------------------------------------------------------------------- subtopics
+
+    def list_subtopics(self, subject_id: int | None = None, include_archived: bool = False) -> list[dict]:
+        """Subtopics (id, subject_id, name, sort, archived), all subjects or only one."""
+        conditions, args = [], []
+        if subject_id is not None:
+            conditions.append("subject_id = ?")
+            args.append(subject_id)
+        if not include_archived:
+            conditions.append("archived = 0")
+        where = "WHERE " + " AND ".join(conditions) if conditions else ""
+        sql = f"SELECT * FROM subtopic {where} ORDER BY subject_id, sort, id"
+        return [dict(r) for r in self.conn.execute(sql, args)]
+
+    def add_subtopic(self, subject_id: int, name: str) -> int:
+        name = _clean_name(name)
+        self._require("subject", subject_id, "הנושא לא נמצא")
+        sql = (
+            "INSERT INTO subtopic (subject_id, name, sort) "
+            "VALUES (?, ?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM subtopic WHERE subject_id = ?))"
+        )
+        with self._write(), _duplicate_name_is_user_error():
+            return self.conn.execute(sql, (subject_id, name, subject_id)).lastrowid
+
+    def update_subtopic(self, item_id: int, name: str) -> None:
+        self._update("subtopic", item_id, {"name": _clean_name(name)})
+
+    def set_subtopic_archived(self, item_id: int, flag: bool) -> None:
+        self._update("subtopic", item_id, {"archived": int(flag)})
+
+    def move_subtopic(self, item_id: int, delta: int) -> None:
+        """Move within its subject, among the subtopics with the same archived state."""
+        self._require("subtopic", item_id)
+        row = self.conn.execute("SELECT subject_id FROM subtopic WHERE id = ?", (item_id,)).fetchone()
+        self._move("subtopic", item_id, delta, "subject_id = ?", (row["subject_id"],))
+
+    # ----------------------------------------------------------------------------------------- people
+
+    def list_people(self, include_archived: bool = False) -> list[dict]:
+        """People alphabetically (Hebrew final letters folded): id, name, branch_id, department_id, group_id, archived."""
+        where = "" if include_archived else "WHERE archived = 0"
+        people = [dict(r) for r in self.conn.execute(f"SELECT * FROM person {where}")]
+        return sorted(people, key=lambda p: (logic.norm(p["name"]), p["id"]))
+
+    def add_person(
+        self,
+        name: str,
+        branch_id: int | None = None,
+        department_id: int | None = None,
+        group_id: int | None = None,
+    ) -> int:
+        values = self._person_values(
+            {"name": name, "branch_id": branch_id, "department_id": department_id, "group_id": group_id}
+        )
+        columns = ", ".join(values)
+        marks = ", ".join("?" for _ in values)
+        with self._write(), _duplicate_name_is_user_error():
+            return self.conn.execute(
+                f"INSERT INTO person ({columns}) VALUES ({marks})", list(values.values())
+            ).lastrowid
+
+    def update_person(self, item_id: int, **fields) -> None:
+        """Change name, branch_id, department_id and/or group_id (None = no unit)."""
+        self._update("person", item_id, self._person_values(fields))
+
+    def set_person_archived(self, item_id: int, flag: bool) -> None:
+        self._update("person", item_id, {"archived": int(flag)})
+
+    def _person_values(self, fields: dict) -> dict:
+        unknown = set(fields) - {"name", "branch_id", "department_id", "group_id"}
+        if unknown:
+            raise ValueError(f"unknown field for person: {sorted(unknown)}")
+        values = dict(fields)
+        if "name" in values:
+            values["name"] = _clean_name(values["name"])
+        for column, table in (("branch_id", "branch"), ("department_id", "department"), ("group_id", "grp")):
+            if values.get(column) is not None:
+                self._require(table, values[column], "היחידה הארגונית שנבחרה אינה קיימת")
+        return values
+
+    # ----------------------------------------------------------------------------------------- default steps
+
+    def type_steps(self, type_id: int) -> list[str]:
+        """The default execution steps of a task type, in order."""
+        rows = self.conn.execute(
+            "SELECT title FROM task_type_step WHERE type_id = ? ORDER BY position, id", (type_id,)
+        )
+        return [r["title"] for r in rows]
+
+    def set_type_steps(self, type_id: int, titles: list[str]) -> None:
+        """Replace the default steps of a task type (blank titles are dropped). Existing tasks keep their steps."""
+        self._require("task_type", type_id)
+        steps = [t.strip() for t in titles if t and t.strip()]
+        with self._write():
+            self.conn.execute("DELETE FROM task_type_step WHERE type_id = ?", (type_id,))
+            self.conn.executemany(
+                "INSERT INTO task_type_step (type_id, position, title) VALUES (?, ?, ?)",
+                [(type_id, i, title) for i, title in enumerate(steps, 1)],
+            )
+
+    # ----------------------------------------------------------------------------------------- reading tasks
+
+    def all_tasks(self, today: date, warn_days: int | None = None) -> list[logic.TaskRow]:
+        """Every task (archived included) as a TaskRow with its derived fields set, from one query."""
+        if warn_days is None:
+            warn_days = self.warn_days()
+        rows = []
+        for r in self.conn.execute(_TASK_QUERY):
+            fields = dict(r)
+            fields["archived"] = bool(fields["archived"])
+            rows.append(logic.TaskRow(**fields).derive(today, warn_days))
+        return rows
+
+    def get_task(self, task_id: int) -> dict:
+        """The task's columns plus "participants" (person ids) and "steps" ([{id, title, done}])."""
+        row = self.conn.execute("SELECT * FROM task WHERE id = ?", (task_id,)).fetchone()
+        if row is None:
+            raise UserError("המשימה לא נמצאה")
+        task = dict(row)
+        people = self.conn.execute(
+            "SELECT person_id FROM task_person WHERE task_id = ? ORDER BY person_id", (task_id,)
+        )
+        task["participants"] = [r["person_id"] for r in people]
+        steps = self.conn.execute(
+            "SELECT id, title, done FROM task_step WHERE task_id = ? ORDER BY position, id", (task_id,)
+        )
+        task["steps"] = [{"id": s["id"], "title": s["title"], "done": bool(s["done"])} for s in steps]
+        return task
+
+    def find_task_ids(self, title: str, responsible_id: int | None, current_due: str | None) -> list[int]:
+        """Tasks with the same normalised title, responsible person and current due date (duplicate detection)."""
+        rows = self.conn.execute(
+            "SELECT id, title FROM task WHERE responsible_id IS ? AND current_due IS ?",
+            (responsible_id, logic.iso(current_due)),
+        )
+        wanted = logic.norm(title)
+        return [r["id"] for r in rows if logic.norm(r["title"]) == wanted]
+
+    # ----------------------------------------------------------------------------------------- writing tasks
+
+    def save_task(self, data: dict, participants: list[int], steps: list[dict]) -> int:
+        """Insert a task (no "id" in data) or replace an existing one; returns its id.
+
+        `data` holds the task columns, `participants` the additional people, `steps` [{"title", "done"}] in
+        display order (they replace the task's steps; blank titles are dropped).
+        """
+        old = self.get_task(data["id"]) if data.get("id") is not None else None
+        row = self._validated_task_row(data, old)
+        people = self._validated_participants(participants, row["responsible_id"], old)
+        kept = [s for s in steps if (s.get("title") or "").strip()]
+        step_rows = [(i, s["title"].strip(), int(bool(s.get("done")))) for i, s in enumerate(kept, 1)]
+        now = _now()
+        with self._write():
+            if old is None:
+                columns = ", ".join([*row, "created_at", "updated_at"])
+                marks = ", ".join("?" for _ in range(len(row) + 2))
+                cursor = self.conn.execute(
+                    f"INSERT INTO task ({columns}) VALUES ({marks})", [*row.values(), now, now]
+                )
+                task_id = cursor.lastrowid
+            else:
+                task_id = old["id"]
+                assignments = ", ".join(f"{column} = ?" for column in row)
+                self.conn.execute(
+                    f"UPDATE task SET {assignments}, updated_at = ? WHERE id = ?",
+                    [*row.values(), now, task_id],
+                )
+            self.conn.execute("DELETE FROM task_person WHERE task_id = ?", (task_id,))
+            self.conn.executemany(
+                "INSERT INTO task_person (task_id, person_id) VALUES (?, ?)", [(task_id, p) for p in people]
+            )
+            self.conn.execute("DELETE FROM task_step WHERE task_id = ?", (task_id,))
+            self.conn.executemany(
+                "INSERT INTO task_step (task_id, position, title, done) VALUES (?, ?, ?, ?)",
+                [(task_id, *s) for s in step_rows],
+            )
+        return task_id
+
+    def _validated_task_row(self, data: dict, old: dict | None) -> dict:
+        """The column values to store, after every rule of save_task has been applied."""
+        title = (data.get("title") or "").strip()
+        if not title:
+            raise UserError("שם המשימה הוא שדה חובה")
+        row = {"title": title}
+        for column in _TASK_TEXTS:
+            row[column] = str(data.get(column) or "")
+        row["folder"] = row["folder"].strip()
+        for column, label in _TASK_DATES.items():
+            value = data.get(column)
+            if isinstance(value, str):
+                value = value.strip()
+            row[column] = logic.iso(value) if value not in (None, "") else None
+            if value not in (None, "") and row[column] is None:
+                raise UserError(f"{label}: התאריך אינו תקין")
+        for column, (table, _label) in _TASK_REFS.items():
+            row[column] = data.get(column)
+            if row[column] is not None:
+                self._check_choice(
+                    table, row[column], already_on_task=old is not None and old[column] == row[column]
+                )
+        if row["status_id"] is None:
+            first = self.conn.execute(
+                "SELECT id FROM status WHERE archived = 0 ORDER BY sort, id LIMIT 1"
+            ).fetchone()
+            if first is None:
+                raise UserError("לא הוגדרו סטטוסים פעילים. יש להגדיר סטטוס בהגדרות")
+            row["status_id"] = first["id"]
+        self._check_subtopic(row)
+        # The original deadline is set once (from the first current deadline) and never follows later revisions.
+        row["original_due"] = row["original_due"] or (old or {}).get("original_due") or row["current_due"]
+        kind = self.conn.execute("SELECT kind FROM status WHERE id = ?", (row["status_id"],)).fetchone()[
+            "kind"
+        ]
+        row["completed_date"] = (
+            (row["completed_date"] or date.today().isoformat()) if kind == "done" else None
+        )
+        return row
+
+    def _check_choice(self, table: str, item_id: int, already_on_task: bool) -> None:
+        """The item must exist; an archived item may stay on a task but cannot be newly chosen."""
+        found = self.conn.execute(f"SELECT archived FROM {table} WHERE id = ?", (item_id,)).fetchone()
+        if found is None:
+            raise UserError("הפריט שנבחר אינו קיים")
+        if found["archived"] and not already_on_task:
+            raise UserError("לא ניתן לבחור פריט שהועבר לארכיון")
+
+    def _check_subtopic(self, row: dict) -> None:
+        """A subtopic belongs to one subject: fill in the subject when missing, refuse a mismatch."""
+        if row["subtopic_id"] is None:
+            return
+        owner = self.conn.execute(
+            "SELECT subject_id FROM subtopic WHERE id = ?", (row["subtopic_id"],)
+        ).fetchone()[0]
+        if row["subject_id"] is None:
+            row["subject_id"] = owner
+        elif row["subject_id"] != owner:
+            raise UserError("תת־הנושא אינו שייך לנושא שנבחר")
+
+    def _validated_participants(
+        self, participants: list[int], responsible_id: int | None, old: dict | None
+    ) -> list[int]:
+        people: list[int] = []
+        for person_id in participants:
+            if person_id == responsible_id or person_id in people:
+                continue  # the responsible person is not an "additional" participant
+            self._check_choice(
+                "person", person_id, already_on_task=old is not None and person_id in old["participants"]
+            )
+            people.append(person_id)
+        return people
+
+    def set_task_done(self, task_id: int) -> None:
+        """Mark a task completed: the first active status of kind 'done', and today's completion date if empty."""
+        task = self.get_task(task_id)
+        kind = self.conn.execute("SELECT kind FROM status WHERE id = ?", (task["status_id"],)).fetchone()[
+            "kind"
+        ]
+        if kind == "done":
+            return
+        done = self.conn.execute(
+            "SELECT id FROM status WHERE kind = 'done' AND archived = 0 ORDER BY sort, id LIMIT 1"
+        ).fetchone()
+        if done is None:
+            raise UserError("אין סטטוס פעיל מסוג הושלם. יש להגדיר סטטוס כזה בהגדרות")
+        with self._write():
+            self.conn.execute(
+                "UPDATE task SET status_id = ?, completed_date = COALESCE(completed_date, ?), updated_at = ? "
+                "WHERE id = ?",
+                (done["id"], date.today().isoformat(), _now(), task_id),
+            )
+
+    def set_step_done(self, step_id: int, done: bool) -> None:
+        self._require("task_step", step_id, "השלב לא נמצא")
+        with self._write():
+            self.conn.execute("UPDATE task_step SET done = ? WHERE id = ?", (int(done), step_id))
+            self.conn.execute(
+                "UPDATE task SET updated_at = ? WHERE id = (SELECT task_id FROM task_step WHERE id = ?)",
+                (_now(), step_id),
+            )
+
+    def set_task_archived(self, task_id: int, flag: bool) -> None:
+        self._require("task", task_id, "המשימה לא נמצאה")
+        now = _now()
+        with self._write():
+            self.conn.execute(
+                "UPDATE task SET archived_at = ?, updated_at = ? WHERE id = ?",
+                (now if flag else None, now, task_id),
+            )

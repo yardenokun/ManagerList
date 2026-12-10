@@ -145,8 +145,11 @@ class Workspace:  folder, db_path, workbook_path, backup_dir, conn, repo, prefs 
     save_prefs(); mark_workbook_stale(); close()   # close(): backup if data changed in this session, close conn
 create_workspace(parent_dir: str, name: str) -> Workspace    # creates <parent_dir>/<name>; refuses an existing non-empty
                                                              # folder; invalid Windows file-name characters -> UserError
-open_workspace(folder: str) -> Workspace                     # validates (folder, workspace.db, SQLite header,
-                                                             # application_id, user_version <= 1, quick_check); never creates
+check_workspace(folder: str) -> None                         # ALL validation (folder exists and is readable, workspace.db present,
+                                                             # SQLite header, application_id, user_version <= 1, quick_check on a
+                                                             # short-lived connection); raises UserError(Hebrew). Thread-safe: the
+                                                             # launcher calls it in a worker thread before opening
+open_workspace(folder: str) -> Workspace                     # check_workspace + connect (GUI thread); never creates a database
 backup_now(ws) -> Path ; list_backups(ws) -> list[Path]
 path_warnings(path: str) -> list[str]   # Hebrew, lexical only (no I/O): UNC/network share, mapped network drive
                                         # (GetDriveTypeW), OneDrive/Dropbox/Google Drive/iCloud folder names
@@ -207,6 +210,13 @@ Network/sync paths: warn with a confirmation (default = cancel); never silently 
   button texts.
 - Icons: the Tabler SVG subset in `resources/icons` (MIT, license in `packaging/licenses`). Delete unused icons at the
   end. Tint them for the theme; flip direction-dependent ones for RTL.
+- **Windows (user requirement):** every top-level window and every dialog (launcher, main window, task dialog, import
+  wizard, create-workspace dialog, ...) has the standard title-bar buttons minimize, maximize/restore and close, and is
+  freely resizable: use normal window decorations (never `FramelessWindowHint`), set the flags
+  `Qt.Window | Qt.WindowTitleHint | Qt.WindowSystemMenuHint | Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint`
+  on every `QDialog` (a plain QDialog has no minimize/maximize), never call `setFixedSize`/`setMaximumSize`, give each
+  window a sensible `minimumSize`, and let layouts stretch so content scales from 1100x680 up to maximized 1920x1080
+  (and beyond). Only the small Qt message boxes and the native file dialogs are left as they are.
 - Every screen needs a quick screenshot review (render with the real theme at 1100x700 and 1366x768, open the PNG,
   look for clipping, wrong alignment, English leftovers, low contrast).
 

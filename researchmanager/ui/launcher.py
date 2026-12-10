@@ -1,0 +1,391 @@
+"""The workspace launcher: the first screen of every start.
+
+Remembered workspaces are plain text here. Nothing about them is checked, opened or listed while this window is
+built or shown (spec section 8); only an explicit click on an entry, "open" or "create" touches the file system,
+and the check of a chosen folder runs in a worker thread so a dead network drive cannot freeze the window.
+"""
+
+from __future__ import annotations
+
+import os
+import traceback
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QProgressBar,
+    QPushButton,
+    QSizePolicy,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from researchmanager import APP_NAME, workspace
+from researchmanager.repo import UserError
+from researchmanager.ui import widgets
+from researchmanager.ui.app import COLORS, icon
+from researchmanager.ui.widgets import LtrLabel, LtrLineEdit, ltr
+
+PATH_ROLE = Qt.ItemDataRole.UserRole
+
+
+def _confirm_warnings(parent: QWidget, path: str, question: str) -> bool:
+    """Shows the path warnings (network drive, cloud-synced folder). True when there are none or the user
+    insists; the default answer is to cancel."""
+    warnings = workspace.path_warnings(path)
+    if not warnings:
+        return True
+    text = f"{ltr(path)}\n\n" + "\n\n".join(warnings) + f"\n\n{question}"
+    return widgets.ask(parent, text, yes="המשך בכל זאת", no="ביטול")
+
+
+class CreateDialog(QDialog):
+    """Parent folder and name of a new workspace. Problems are shown inside the dialog, which stays open."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setWindowTitle("יצירת סביבת עבודה חדשה")
+        self.setMinimumWidth(580)
+        self.created: workspace.Workspace | None = None  # set when the workspace was created
+        self.folder = LtrLineEdit(workspace.safe_start_dir(None))
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("למשל: מעבדת כהן")
+        self.target = LtrLabel()
+        self.problem = QLabel()
+        self.problem.setObjectName("error")
+        self.problem.setWordWrap(True)
+        self.problem.hide()
+        browse = QPushButton("עיון...")
+        browse.clicked.connect(self._browse)
+        folder_row = QHBoxLayout()
+        folder_row.addWidget(self.folder, 1)
+        folder_row.addWidget(browse)
+        form = QFormLayout()
+        form.setSpacing(12)
+        form.addRow("תיקיית אב:", folder_row)
+        form.addRow("שם סביבת העבודה:", self.name)
+        form.addRow("תיווצר בתיקייה:", self.target)
+        buttons = QDialogButtonBox()
+        create = buttons.addButton("יצירה", QDialogButtonBox.ButtonRole.AcceptRole)
+        create.setObjectName("primary")
+        create.setDefault(True)
+        buttons.addButton("ביטול", QDialogButtonBox.ButtonRole.RejectRole)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(12)
+        layout.addLayout(form)
+        layout.addWidget(self.problem)
+        layout.addWidget(buttons)
+        self.folder.textChanged.connect(self._update_target)
+        self.name.textChanged.connect(self._update_target)
+        self.name.setFocus()
+
+    def _browse(self) -> None:
+        chosen = widgets.pick_folder(self, "בחירת תיקיית אב", self.folder.text().strip() or None)
+        if chosen:
+            self.folder.setText(chosen)
+
+    def _update_target(self) -> None:
+        folder, name = self.folder.text().strip(), self.name.text().strip()
+        self.target.setText(os.path.join(folder, name) if folder and name else "")
+        self.problem.hide()
+
+    def accept(self) -> None:
+        folder, name = self.folder.text().strip(), self.name.text().strip()
+        if not folder or not name:
+            self._show_problem("יש לבחור תיקיית אב ולהזין שם לסביבת העבודה")
+            return
+        if not _confirm_warnings(self, os.path.join(folder, name), "ליצור את סביבת העבודה כאן בכל זאת?"):
+            return
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            self.created = workspace.create_workspace(folder, name)
+        except UserError as e:
+            self._show_problem(str(e))
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+        super().accept()
+
+    def _show_problem(self, text: str) -> None:
+        self.problem.setText(text)
+        self.problem.show()
+
+
+def _recent_row(entry: dict, on_remove) -> QWidget:
+    """One remembered workspace: name, path (left to right) and the fixed status text 'not checked'."""
+    name = QLabel(entry["name"])
+    name.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
+    name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+    font = name.font()
+    font.setBold(True)
+    name.setFont(font)
+    path = LtrLabel(entry["path"])
+    path.setObjectName("muted")
+    status = QLabel("לא נבדק")
+    status.setObjectName("chip")
+    remove = QToolButton()
+    remove.setIcon(icon("x"))
+    remove.setToolTip("הסרה מהרשימה")
+    remove.clicked.connect(on_remove)
+    for label in (name, path, status):  # a click on the text selects / opens the row (the path label would eat it)
+        label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    texts = QVBoxLayout()
+    texts.setSpacing(2)
+    texts.addWidget(name)
+    texts.addWidget(path)
+    row = QWidget()
+    layout = QHBoxLayout(row)
+    layout.setContentsMargins(8, 6, 8, 6)
+    layout.setSpacing(8)
+    layout.addLayout(texts, 1)
+    layout.addWidget(status, 0, Qt.AlignmentFlag.AlignVCenter)
+    layout.addWidget(remove, 0, Qt.AlignmentFlag.AlignVCenter)
+    return row
+
+
+class LauncherWindow(QWidget):
+    """Create, open or import a workspace, or reopen a recent one. Emits `workspace_opened(Workspace)`."""
+
+    workspace_opened = Signal(object)
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setWindowTitle(APP_NAME)
+        self.resize(1100, 700)
+        self.setMinimumSize(800, 560)
+        self._check_id = 0  # the folder check in progress; cancelling changes it, so a late result is ignored
+
+        title = QLabel(APP_NAME)
+        title.setObjectName("title")
+        title.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        subtitle = QLabel("ניהול משימות לעבודת מחקר")
+        subtitle.setObjectName("muted")
+        subtitle.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        footer = QLabel("הנתונים נשמרים במחשב זה בלבד. התוכנה אינה מתחברת לאינטרנט.")
+        footer.setObjectName("muted")
+        footer.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+
+        self.content = QWidget()  # everything the busy state disables
+        cards = QHBoxLayout(self.content)
+        cards.setContentsMargins(0, 0, 0, 0)
+        cards.setSpacing(16)
+        cards.addWidget(self._actions_card())
+        cards.addWidget(self._recents_card(), 1)
+
+        self.busy = QFrame()
+        self.busy.setObjectName("card")
+        self.busy.hide()
+        bar = QProgressBar()
+        bar.setRange(0, 0)  # busy indicator
+        cancel = QPushButton("ביטול")
+        cancel.clicked.connect(self.cancel_check)
+        busy_row = QHBoxLayout(self.busy)
+        busy_row.setContentsMargins(16, 12, 16, 12)
+        busy_row.addWidget(QLabel("בודק את התיקייה..."))
+        busy_row.addWidget(bar, 1)
+        busy_row.addWidget(cancel)
+
+        column = QWidget()
+        column.setMaximumWidth(1000)
+        layout = QVBoxLayout(column)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(16)
+        layout.addWidget(title)
+        layout.addWidget(subtitle)
+        layout.addSpacing(16)
+        layout.addWidget(self.content, 1)
+        layout.addWidget(self.busy)
+        layout.addWidget(footer)
+        centered = QHBoxLayout()  # the column grows with the window up to its maximum width
+        centered.addStretch(1)
+        centered.addWidget(column, 10)
+        centered.addStretch(1)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(32, 24, 32, 16)
+        outer.addStretch(1)
+        outer.addLayout(centered, 10)
+        outer.addStretch(1)
+
+        QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=self.cancel_check)
+        delete = QShortcut(QKeySequence(Qt.Key.Key_Delete), self.recent_list)
+        delete.setContext(Qt.ShortcutContext.WidgetShortcut)
+        delete.activated.connect(self._remove_selected)
+        self.reload_recents()
+
+    # ------------------------------------------------------------------ building
+
+    def _actions_card(self) -> QFrame:
+        card = QFrame()
+        card.setObjectName("card")
+        card.setFixedWidth(340)
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(8)
+        heading = QLabel("התחלה")
+        heading.setObjectName("subheading")
+        layout.addWidget(heading)
+        self.create_button = self._tile("יצירת סביבת עבודה חדשה", "folder-plus", self.create_workspace)
+        self.open_button = self._tile("פתיחת סביבת עבודה קיימת", "folder-open", self.open_existing)
+        self.import_button = self._tile("ייבוא פרויקט", "file-import", self.import_project)
+        for button in (self.create_button, self.open_button, self.import_button):
+            layout.addWidget(button)
+        layout.addStretch(1)
+        return card
+
+    @staticmethod
+    def _tile(text: str, icon_name: str, handler) -> QPushButton:
+        tile = QPushButton(text)
+        tile.setObjectName("tile")
+        tile.setIcon(icon(icon_name, COLORS["accent"]))
+        tile.clicked.connect(handler)
+        return tile
+
+    def _recents_card(self) -> QFrame:
+        card = QFrame()
+        card.setObjectName("card")
+        self.recent_list = QListWidget()
+        self.recent_list.itemActivated.connect(lambda item: self._open_folder(item.data(PATH_ROLE)))
+        self.empty_label = QLabel("עדיין אין סביבות עבודה אחרונות")
+        self.empty_label.setObjectName("muted")
+        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.clear_button = QPushButton("ניקוי הרשימה")
+        self.clear_button.setObjectName("flat")
+        self.clear_button.clicked.connect(self._clear_history)
+        heading = QLabel("סביבות עבודה אחרונות")
+        heading.setObjectName("subheading")
+        header = QHBoxLayout()
+        header.addWidget(heading, 1)
+        header.addWidget(self.clear_button)
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(8)
+        layout.addLayout(header)
+        layout.addWidget(self.recent_list, 1)
+        layout.addWidget(self.empty_label, 1)
+        return card
+
+    # ------------------------------------------------------------------ recents (text only)
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().showEvent(event)
+        self.reload_recents()  # after a workspace was closed the list has changed
+
+    def reload_recents(self) -> None:
+        """Redraws the remembered workspaces from the settings file, keeping the selected entry selected.
+        Pure text: nothing is checked."""
+        current = self.recent_list.currentItem()
+        kept_path = current.data(PATH_ROLE) if current else None
+        kept_row = max(self.recent_list.currentRow(), 0)
+        self.recent_list.clear()
+        recents = workspace.load_recents()
+        for entry in recents:
+            item = QListWidgetItem()
+            item.setData(PATH_ROLE, entry["path"])
+            item.setToolTip(entry["path"])
+            row = _recent_row(entry, lambda _checked=False, p=entry["path"]: self._remove_recent(p))
+            item.setSizeHint(row.sizeHint())
+            self.recent_list.addItem(item)
+            self.recent_list.setItemWidget(item, row)
+        if recents:
+            paths = [entry["path"] for entry in recents]
+            self.recent_list.setCurrentRow(paths.index(kept_path) if kept_path in paths else min(kept_row, len(paths) - 1))
+        self.recent_list.setVisible(bool(recents))
+        self.empty_label.setVisible(not recents)
+        self.clear_button.setEnabled(bool(recents))
+
+    def _remove_recent(self, path: str) -> None:
+        workspace.remove_recent(path)
+        self.reload_recents()
+
+    def _remove_selected(self) -> None:
+        item = self.recent_list.currentItem()
+        if item is not None:
+            self._remove_recent(item.data(PATH_ROLE))
+
+    def _clear_history(self) -> None:
+        if widgets.ask(self, "להסיר את כל הרשימה? התיקיות עצמן לא יימחקו.", yes="ניקוי הרשימה", no="ביטול"):
+            workspace.clear_recents()
+            self.reload_recents()
+
+    # ------------------------------------------------------------------ the four actions
+
+    def create_workspace(self) -> None:
+        dialog = CreateDialog(self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self._opened(dialog.created)
+
+    def open_existing(self) -> None:
+        folder = widgets.pick_folder(self, "בחירת תיקיית סביבת עבודה")
+        if folder:
+            self._open_folder(folder)
+
+    def import_project(self) -> None:
+        from researchmanager.ui import excel_ui  # written separately; loaded only when used
+
+        opened = excel_ui.import_project_from_launcher(self)
+        if opened is not None:
+            self._opened(opened)
+
+    def _open_folder(self, path: str) -> None:
+        """Checks the folder in a worker thread (busy bar, cancellable), then opens it on the GUI thread."""
+        if not _confirm_warnings(self, path, "לפתוח את סביבת העבודה בכל זאת?"):
+            return
+        self._set_busy(True)
+        self._check_id += 1
+        check = self._check_id
+        widgets.run_in_worker(
+            workspace.check_workspace,
+            path,
+            on_done=lambda _result: self._check_done(check, path),
+            on_error=lambda exc: self._check_failed(check, exc),
+            parent=self,
+        )
+
+    def _check_done(self, check: int, path: str) -> None:
+        if check != self._check_id:
+            return  # cancelled meanwhile
+        self._set_busy(False)
+        try:
+            opened = workspace.open_workspace(path)
+        except UserError as e:
+            widgets.error(self, str(e))
+            return
+        self._opened(opened)
+
+    def _check_failed(self, check: int, exc: Exception) -> None:
+        if check != self._check_id:
+            return
+        self._set_busy(False)
+        if isinstance(exc, UserError):
+            widgets.error(self, str(exc))
+        else:
+            details = "".join(traceback.format_exception(exc))
+            widgets.error(self, "לא ניתן לבדוק את התיקייה שנבחרה", details=details)
+
+    def cancel_check(self) -> None:
+        """Stops waiting for the folder check; its result, if it ever arrives, is ignored."""
+        if not self.busy.isHidden():
+            self._check_id += 1
+            self._set_busy(False)
+
+    def _set_busy(self, busy: bool) -> None:
+        self.content.setEnabled(not busy)
+        self.busy.setVisible(busy)
+
+    def _opened(self, opened: workspace.Workspace) -> None:
+        workspace.add_recent(opened.name, str(opened.folder))
+        self.workspace_opened.emit(opened)

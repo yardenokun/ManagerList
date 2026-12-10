@@ -1,0 +1,367 @@
+"""DonutChart: a ring chart drawn with QPainter, with a legend next to it.
+
+Hovering a slice (or its legend row, or tabbing to the row) highlights both; the tooltip reads
+"label: N משימות (P%)". Colours come from a fixed palette in a colour-blind friendly order; "לא מוגדר" and
+"אחרים" are always grey. `Dot` and `ElidedLabel` are small widgets shared with the dashboard.
+"""
+
+from __future__ import annotations
+
+import math
+from bisect import bisect_right
+
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QToolTip, QVBoxLayout, QWidget
+
+from researchmanager.logic import Slice
+from researchmanager.ui.app import COLORS
+from researchmanager.ui.widgets import ltr
+
+PALETTE = [
+    "#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9",
+    "#D55E00", "#B8A800", "#6A4C93", "#8D5A3B", "#264653",
+]  # fmt: skip
+GREY = "#98A2B3"
+EMPTY_TEXT = "אין משימות התואמות את המסננים"
+_GROW = 3  # the hovered slice gets this much thicker on each side
+_MARGIN = _GROW + 2
+_GAP_DEGREES = 1.2  # white space between neighbouring slices
+
+
+# ------------------------------------------------------------------------------------------------ texts
+
+
+def count_text(n: int) -> str:
+    """'משימה אחת', '5 משימות'."""
+    return "משימה אחת" if n == 1 else f"{n} משימות"
+
+
+def percent_text(percent: float) -> str:
+    """'33.3%', '50%': at most one decimal. A non-empty slice never shows as 0%."""
+    if 0 < percent < 0.05:
+        return ltr("<0.1%")  # isolated so that the '<' does not jump to the other side of the number
+    return f"{percent:.1f}".removesuffix(".0") + "%"
+
+
+def tooltip_text(piece: Slice) -> str:
+    """'label: N משימות (P%)'."""
+    return f"{piece.label}: {count_text(piece.count)} ({percent_text(piece.percent)})"
+
+
+# ------------------------------------------------------------------------------------------------ geometry
+
+
+def slice_edges(counts: list[int]) -> list[float]:
+    """End angle of every slice in degrees, clockwise from 12 o'clock; the last one is exactly 360."""
+    total = sum(counts)
+    edges, so_far = [], 0
+    for count in counts:
+        so_far += count
+        edges.append(360.0 * so_far / total)
+    return edges
+
+
+def slice_at_angle(counts: list[int], angle: float) -> int | None:
+    """Index of the slice that contains the angle (degrees clockwise from 12 o'clock); None without slices."""
+    if sum(counts) <= 0:
+        return None
+    return min(bisect_right(slice_edges(counts), angle % 360), len(counts) - 1)
+
+
+def slice_colors(slices: list[Slice]) -> list[str]:
+    """Palette colours in order of size; unassigned tasks and the merged tail are grey."""
+    colors, used = [], 0
+    for piece in slices:
+        if piece.key is None or piece.key == "others":
+            colors.append(GREY)
+        else:
+            colors.append(PALETTE[used % len(PALETTE)])
+            used += 1
+    return colors
+
+
+# ------------------------------------------------------------------------------------------------ small widgets
+
+
+class Dot(QWidget):
+    """A small filled circle. Always shown next to a text, never as the only carrier of a meaning."""
+
+    def __init__(self, color: str, size: int = 10, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._color = QColor(color)
+        self.setFixedSize(size, size)
+
+    def paintEvent(self, _event) -> None:  # noqa: N802 - Qt override
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(self._color)
+        painter.drawEllipse(self.rect())
+
+
+class ElidedLabel(QLabel):
+    """One-line text that is cut with '…' instead of making its layout wider; the tooltip then shows it all.
+    text() returns the full text."""
+
+    def __init__(self, text: str = "", parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter
+        )
+        self._full = ""
+        self.setText(text)
+
+    def text(self) -> str:
+        return self._full
+
+    def setText(self, text: str) -> None:  # noqa: N802 - Qt override
+        self._full = text
+        self._elide()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        self._elide()
+
+    def changeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.FontChange:
+            self._elide()
+
+    def _elide(self) -> None:
+        shown = self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideRight, self.width())
+        super().setText(shown)
+        self.setToolTip(self._full if shown != self._full else "")
+
+
+# ------------------------------------------------------------------------------------------------ the ring
+
+
+class _Ring(QWidget):
+    """The painted ring. Knows the geometry, hit-testing and tooltips; the legend is the chart's business."""
+
+    hovered = Signal(object)  # index of the slice under the mouse, or None
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setMouseTracking(True)
+        self.setMinimumSize(160, 160)
+        self.setMaximumWidth(400)
+        self.setAccessibleName("תרשים התפלגות")
+        self.slices: list[Slice] = []
+        self.colors: list[str] = []
+        self.total = 0
+        self.hover: int | None = None
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
+        return QSize(210, 210)
+
+    def set_slices(self, slices: list[Slice], total: int) -> None:
+        self.slices, self.total, self.hover = slices, total, None
+        self.colors = slice_colors(slices)
+        self.setAccessibleDescription("; ".join(tooltip_text(s) for s in slices) or EMPTY_TEXT)
+        self.update()
+
+    def set_hover(self, index: int | None) -> None:
+        if index != self.hover:
+            self.hover = index
+            self.update()
+
+    def geometry_of_ring(self) -> tuple[QPointF, float, float]:
+        """Centre, outer radius and thickness of the ring."""
+        outer = min(self.width(), self.height()) / 2 - _MARGIN
+        return QPointF(self.width() / 2, self.height() / 2), outer, max(16.0, outer * 0.28)
+
+    def slice_at(self, pos: QPointF) -> int | None:
+        """The slice under a point of this widget (a little tolerance for the thicker hovered ring)."""
+        centre, outer, thickness = self.geometry_of_ring()
+        dx, dy = pos.x() - centre.x(), pos.y() - centre.y()
+        if not outer - thickness - _GROW <= math.hypot(dx, dy) <= outer + _GROW:
+            return None
+        return slice_at_angle([s.count for s in self.slices], math.degrees(math.atan2(dx, -dy)))
+
+    def tooltip_at(self, pos: QPointF) -> str:
+        index = self.slice_at(pos)
+        return "" if index is None else tooltip_text(self.slices[index])
+
+    # ---- events ---------------------------------------------------------------------------------------
+
+    def event(self, event) -> bool:
+        if event.type() == QEvent.Type.ToolTip:
+            text = self.tooltip_at(QPointF(event.pos()))
+            if text:
+                QToolTip.showText(event.globalPos(), text, self)
+            else:
+                QToolTip.hideText()
+            return True
+        return super().event(event)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt override
+        index = self.slice_at(event.position())
+        if index != self.hover:
+            self.set_hover(index)
+            self.hovered.emit(index)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802 - Qt override
+        if self.hover is not None:
+            self.set_hover(None)
+            self.hovered.emit(None)
+        super().leaveEvent(event)
+
+    def paintEvent(self, _event) -> None:  # noqa: N802 - Qt override
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        centre, outer, thickness = self.geometry_of_ring()
+        middle = outer - thickness / 2
+        circle = QRectF(centre.x() - middle, centre.y() - middle, 2 * middle, 2 * middle)
+        hole = QRectF(0, 0, 1.5 * (outer - thickness), 1.5 * (outer - thickness))  # where the text goes
+        hole.moveCenter(centre)
+        if not self.slices:
+            self._arc(painter, circle, 0, 360, COLORS["border"], thickness)
+            painter.setPen(QColor(COLORS["muted"]))
+            # a no-break space keeps "את" with the word after it when the message wraps
+            message = EMPTY_TEXT.replace("את ", "את\u00a0")
+            painter.drawText(hole, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, message)
+            return
+        start = 0.0
+        for i, end in enumerate(slice_edges([s.count for s in self.slices])):
+            gap = min(_GAP_DEGREES, (end - start) / 3) if len(self.slices) > 1 else 0
+            width = thickness + 2 * _GROW if i == self.hover else thickness
+            self._arc(painter, circle, start + gap / 2, end - start - gap, self.colors[i], width)
+            start = end
+        self._draw_total(painter, hole)
+
+    @staticmethod
+    def _arc(painter: QPainter, circle: QRectF, start: float, span: float, color: str, width: float) -> None:
+        pen = QPen(QColor(color), width)
+        pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+        painter.setPen(pen)
+        # Qt counts angles counter-clockwise from 3 o'clock in 1/16 degrees; ours run clockwise from 12.
+        painter.drawArc(circle, round((90 - start) * 16), round(-span * 16))
+
+    def _draw_total(self, painter: QPainter, hole: QRectF) -> None:
+        """The number of tasks in big letters in the middle of the ring, with a caption under it."""
+        font = QFont(self.font())
+        font.setPixelSize(round(max(16, min(34, hole.width() * 0.3))))
+        font.setBold(True)
+        painter.setFont(font)
+        painter.setPen(QColor(COLORS["text"]))
+        upper = hole.adjusted(0, 0, 0, -hole.height() * 0.5 + 2)
+        painter.drawText(upper, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom, str(self.total))
+        painter.setFont(self.font())
+        painter.setPen(QColor(COLORS["muted"]))
+        lower = hole.adjusted(0, hole.height() * 0.5 + 2, 0, 0)
+        painter.drawText(
+            lower,
+            Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
+            "משימה" if self.total == 1 else "משימות",
+        )
+
+
+# ------------------------------------------------------------------------------------------------ legend row
+
+
+class _Row(QWidget):
+    """One legend line: colour dot, label, count, percent. Focusable, so a keyboard user can walk the legend."""
+
+    hovered = Signal(object)  # this row's index while the mouse or the keyboard focus is on it, else None
+
+    def __init__(self, index: int, piece: Slice, color: str, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.index = index
+        self.highlighted = False
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setMinimumHeight(28)
+        text = tooltip_text(piece)
+        self.setToolTip(text)
+        self.setAccessibleName(text)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(8, 2, 8, 2)
+        layout.setSpacing(8)
+        count, percent = QLabel(str(piece.count)), QLabel(percent_text(piece.percent))
+        count.setMinimumWidth(36)
+        percent.setMinimumWidth(52)
+        for label in (count, percent):  # numbers sit at the right edge of their own column
+            label.setAlignment(
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter
+            )
+        for part in (Dot(color), ElidedLabel(piece.label), count, percent):
+            layout.addWidget(part, 1 if isinstance(part, ElidedLabel) else 0)
+            # the row itself gets the mouse (hover) and the tooltip, wherever the pointer is on it
+            part.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+    def set_highlight(self, on: bool) -> None:
+        self.highlighted = on
+        self.update()
+
+    def enterEvent(self, event) -> None:  # noqa: N802 - Qt override
+        self.hovered.emit(self.index)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802 - Qt override
+        self.hovered.emit(None)
+        super().leaveEvent(event)
+
+    def focusInEvent(self, event) -> None:  # noqa: N802 - Qt override
+        self.hovered.emit(self.index)
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event) -> None:  # noqa: N802 - Qt override
+        self.hovered.emit(None)
+        super().focusOutEvent(event)
+
+    def paintEvent(self, _event) -> None:  # noqa: N802 - Qt override
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setBrush(QColor(COLORS["surface_alt"]) if self.highlighted else Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(COLORS["accent"]), 1) if self.hasFocus() else Qt.PenStyle.NoPen)
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 6, 6)
+
+
+# ------------------------------------------------------------------------------------------------ the chart
+
+
+class DonutChart(QWidget):
+    """Ring chart with legend. `set_slices(slices, total)` shows what logic.distribution() returned."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.ring = _Ring()
+        self.rows: list[_Row] = []
+        # the highlighted slice: the mouse is over it or over its legend row, or the row has the keyboard focus
+        self.hover: int | None = None
+        self.ring.hovered.connect(self.set_hover)
+        self._legend_box = QWidget()
+        self._legend_box.setMinimumWidth(250)  # enough for a short label; longer ones are elided
+        self._legend_box.setMaximumWidth(440)
+        self._legend = QVBoxLayout(self._legend_box)
+        self._legend.setContentsMargins(0, 0, 0, 0)
+        self._legend.setSpacing(2)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(16)
+        layout.addStretch(1)  # with room to spare, the ring and its legend stay together in the middle
+        layout.addWidget(self.ring, 20)
+        layout.addWidget(self._legend_box, 20, Qt.AlignmentFlag.AlignVCenter)
+        layout.addStretch(1)
+
+    def set_slices(self, slices: list[Slice], total: int) -> None:
+        """Replaces the chart's content. `total` (the tasks shown in the middle) is the sum of the counts."""
+        for row in self.rows:
+            row.setParent(None)  # leaves the layout at once; deleted by the event loop
+            row.deleteLater()
+        self.ring.set_slices(slices, total)
+        self._legend_box.setVisible(bool(slices))
+        self.hover = None
+        self.rows = [_Row(i, s, c) for i, (s, c) in enumerate(zip(slices, self.ring.colors, strict=True))]
+        for row in self.rows:
+            row.hovered.connect(self.set_hover)
+            self._legend.addWidget(row)
+
+    def set_hover(self, index: int | None) -> None:
+        """Highlights one slice and its legend row together; None removes the highlight."""
+        self.hover = index
+        self.ring.set_hover(index)
+        for row in self.rows:
+            row.set_highlight(row.index == index)

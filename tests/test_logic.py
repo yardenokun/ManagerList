@@ -1,0 +1,709 @@
+"""Tests of researchmanager/logic.py: deadlines, progress, summary, distribution, urgency, filters, search."""
+
+from datetime import date, datetime, timedelta
+
+import pytest
+
+from researchmanager import logic
+from researchmanager.logic import Filters, TaskRow
+
+TODAY = date(2026, 6, 15)
+
+
+def due(offset: int | None) -> str | None:
+    """ISO date `offset` days from TODAY (None stays None)."""
+    return None if offset is None else (TODAY + timedelta(days=offset)).isoformat()
+
+
+def row(
+    id: int = 1, kind: str = "in_progress", offset: int | None = None, warn: int = 3, **fields
+) -> TaskRow:
+    """A derived TaskRow whose current due date is `offset` days from TODAY."""
+    fields.setdefault("title", f"משימה {id}")
+    return TaskRow(id=id, status_kind=kind, current_due=due(offset), **fields).derive(TODAY, warn)
+
+
+# ------------------------------------------------------------------------------------------ dates
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("2026-12-10", date(2026, 12, 10)),
+        ("2026-1-5", date(2026, 1, 5)),
+        ("10/12/2026", date(2026, 12, 10)),
+        ("1.2.2026", date(2026, 2, 1)),
+        ("10-12-2026", date(2026, 12, 10)),
+        ("  2026-12-10  ", date(2026, 12, 10)),
+        ("2026-12-10T08:30:00", date(2026, 12, 10)),
+        ("2026-12-10 08:30:00", date(2026, 12, 10)),
+        (datetime(2026, 12, 10, 8, 30), date(2026, 12, 10)),
+        (date(2026, 12, 10), date(2026, 12, 10)),
+        ("29/02/2028", date(2028, 2, 29)),
+    ],
+)
+def test_parse_date_accepts(text, expected):
+    assert logic.parse_date(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [None, "", "   ", "31/02/2026", "29/02/2027", "2026-13-01", "אתמול", "10/12/26", "2026/12/10", 20261210],
+)
+def test_parse_date_rejects(text):
+    assert logic.parse_date(text) is None
+
+
+def test_iso_and_fmt_date():
+    assert logic.iso("10/12/2026") == "2026-12-10"
+    assert logic.iso("garbage") is None
+    assert logic.iso(None) is None
+    assert logic.fmt_date("2026-12-10") == "10/12/2026"
+    assert logic.fmt_date("2026-03-05") == "05/03/2026"
+    assert logic.fmt_date(None) == ""
+    assert logic.fmt_date("bad") == ""
+
+
+def test_weekday_name_and_month_range():
+    assert logic.weekday_name(date(2026, 12, 10)) == "חמישי"  # a Thursday
+    assert logic.weekday_name(date(2026, 12, 13)) == "ראשון"
+    assert logic.weekday_name(date(2026, 12, 12)) == "שבת"
+    assert logic.month_range(2026, 12) == ("2026-12-01", "2026-12-31")
+    assert logic.month_range(2028, 2) == ("2028-02-01", "2028-02-29")
+    assert logic.month_range(2027, 2) == ("2027-02-01", "2027-02-28")
+    assert logic.month_range(2026, 1) == ("2026-01-01", "2026-01-31")
+
+
+# ------------------------------------------------------------------------------------------ deadlines
+
+
+@pytest.mark.parametrize(
+    ("offset", "expected"),
+    [
+        (4, logic.DEADLINE_OK),  # warn + 1
+        (3, logic.DEADLINE_SOON),  # warn
+        (1, logic.DEADLINE_SOON),
+        (0, logic.DEADLINE_SOON),  # due today
+        (-1, logic.DEADLINE_OVERDUE),
+        (-100, logic.DEADLINE_OVERDUE),
+        (60, logic.DEADLINE_OK),
+        (None, logic.DEADLINE_NONE),
+    ],
+)
+def test_deadline_state_boundaries_default_warning(offset, expected):
+    assert logic.deadline_state(due(offset), "in_progress", TODAY, 3) == expected
+
+
+@pytest.mark.parametrize(("warn", "boundary"), [(0, 0), (1, 1), (3, 3), (7, 7), (30, 30)])
+def test_deadline_state_boundaries_for_any_warning(warn, boundary):
+    state = lambda offset: logic.deadline_state(due(offset), "waiting", TODAY, warn)  # noqa: E731
+    assert state(boundary + 1) == logic.DEADLINE_OK
+    assert state(boundary) == logic.DEADLINE_SOON
+    assert state(1) == (logic.DEADLINE_SOON if warn >= 1 else logic.DEADLINE_OK)
+    assert state(0) == logic.DEADLINE_SOON
+    assert state(-1) == logic.DEADLINE_OVERDUE
+
+
+def test_default_warning_is_three_days():
+    assert logic.DEFAULT_WARN_DAYS == 3
+    assert logic.deadline_state(due(3), "in_progress", TODAY) == logic.DEADLINE_SOON
+    assert logic.deadline_state(due(4), "in_progress", TODAY) == logic.DEADLINE_OK
+
+
+@pytest.mark.parametrize("kind", ["done", "cancelled"])
+@pytest.mark.parametrize("offset", [-30, -1, 0, 2, 10, None])
+def test_closed_statuses_are_never_overdue_or_approaching(kind, offset):
+    assert logic.deadline_state(due(offset), kind, TODAY) == logic.DEADLINE_CLOSED
+    r = row(kind=kind, offset=offset)
+    assert r.deadline == logic.DEADLINE_CLOSED
+    assert r.days_left is None  # no "overdue by N days" on a finished task
+
+
+@pytest.mark.parametrize("kind", ["not_started", "in_progress", "waiting", "blocked"])
+def test_every_open_kind_can_be_overdue(kind):
+    assert row(kind=kind, offset=-2).deadline == logic.DEADLINE_OVERDUE
+    assert row(kind=kind, offset=-2).is_open
+
+
+def test_days_left():
+    assert logic.days_left(due(5), TODAY) == 5
+    assert logic.days_left(due(0), TODAY) == 0
+    assert logic.days_left(due(-4), TODAY) == -4
+    assert logic.days_left(None, TODAY) is None
+    assert logic.days_left("not a date", TODAY) is None
+
+
+def test_deadline_follows_current_due_not_original_due():
+    """The original deadline is kept by the repository for history; every calculation uses the current one."""
+    r = TaskRow(
+        id=1, title="x", status_kind="in_progress", original_due=due(-30), current_due=due(20)
+    ).derive(TODAY)
+    assert r.deadline == logic.DEADLINE_OK
+    assert r.days_left == 20
+
+
+@pytest.mark.parametrize(
+    ("n", "text"),
+    [
+        (1, "יום אחד"),
+        (2, "יומיים"),
+        (3, "3 ימים"),
+        (11, "11 ימים"),
+        (-1, "יום אחד"),
+        (-2, "יומיים"),
+        (-9, "9 ימים"),
+    ],
+)
+def test_plural_days(n, text):
+    assert logic.plural_days(n) == text
+
+
+@pytest.mark.parametrize(
+    ("kind", "offset", "text"),
+    [
+        ("in_progress", -3, "באיחור של 3 ימים"),
+        ("in_progress", -1, "באיחור של יום אחד"),
+        ("in_progress", -2, "באיחור של יומיים"),
+        ("in_progress", 0, "היום"),
+        ("in_progress", 1, "עוד יום אחד"),
+        ("in_progress", 2, "עוד יומיים"),
+        ("in_progress", 30, "עוד 30 ימים"),
+        ("in_progress", None, "ללא מועד יעד"),
+        ("done", -3, "הושלם"),
+        ("cancelled", 5, "בוטל"),
+    ],
+)
+def test_deadline_label_always_has_text(kind, offset, text):
+    assert row(kind=kind, offset=offset).deadline_label == text
+
+
+# ------------------------------------------------------------------------------------------ progress
+
+
+@pytest.mark.parametrize(
+    ("done", "total", "kind", "expected"),
+    [
+        (3, 5, "in_progress", 60),  # the example of the specification
+        (0, 5, "in_progress", 0),
+        (5, 5, "in_progress", 100),
+        (1, 3, "in_progress", 33),
+        (2, 3, "in_progress", 67),
+        (1, 8, "in_progress", 13),  # 12.5 rounds up
+        (1, 2, "waiting", 50),
+        (1, 4, "done", 25),  # steps decide when there are steps, even for a finished task
+        (0, 0, "done", 100),  # no steps: binary
+        (0, 0, "in_progress", 0),
+        (0, 0, "not_started", 0),
+        (0, 0, "blocked", 0),
+        (0, 0, "cancelled", 0),
+    ],
+)
+def test_progress(done, total, kind, expected):
+    assert logic.progress(done, total, kind) == expected
+
+
+def test_derive_sets_all_derived_fields():
+    r = TaskRow(id=1, title="x", status_kind="in_progress", current_due=due(-2), steps_done=3, steps_total=5)
+    assert r.derive(TODAY, 3) is r
+    assert (r.progress, r.days_left, r.deadline) == (60, -2, logic.DEADLINE_OVERDUE)
+
+
+# ------------------------------------------------------------------------------------------ summary
+
+
+def test_summary_counts_each_execution_state_once():
+    rows = [
+        row(1, "done"),
+        row(2, "done"),
+        row(3, "in_progress"),
+        row(4, "waiting"),
+        row(5, "blocked"),
+        row(6, "not_started"),
+        row(7, "cancelled"),
+    ]
+    s = logic.summarize(rows)
+    assert (s.total, s.done, s.in_progress, s.not_started, s.cancelled) == (7, 2, 3, 1, 1)
+    assert s.done + s.in_progress + s.not_started + s.cancelled == s.total
+
+
+def test_summary_overlapping_states_in_progress_and_overdue_count_in_both_cards():
+    s = logic.summarize(
+        [row(1, "in_progress", offset=-5), row(2, "in_progress", offset=1), row(3, "not_started", offset=-1)]
+    )
+    assert s.in_progress == 2  # the overdue one is still "in progress"
+    assert s.overdue == 2  # ... and also "overdue"
+    assert s.soon == 1
+    assert s.not_started == 1
+
+
+def test_summary_deadline_cards_ignore_closed_tasks():
+    s = logic.summarize([row(1, "done", offset=-9), row(2, "cancelled", offset=-9), row(3, "done", offset=1)])
+    assert (s.overdue, s.soon) == (0, 0)
+
+
+def test_summary_completion_rate():
+    rows = [
+        row(1, "done"),
+        row(2, "done"),
+        row(3, "in_progress"),
+        row(4, "not_started"),
+        row(5, "waiting"),
+        row(6, "cancelled"),
+    ]
+    assert logic.summarize(rows).completion_rate == pytest.approx(40.0)  # 2 of the 5 non-cancelled
+
+
+def test_summary_completion_rate_undefined_without_countable_tasks():
+    assert logic.summarize([]).completion_rate is None
+    assert logic.summarize([row(1, "cancelled"), row(2, "cancelled")]).completion_rate is None
+    assert logic.summarize([row(1, "cancelled"), row(2, "done")]).completion_rate == pytest.approx(100.0)
+    assert logic.summarize([]).total == 0
+
+
+# ------------------------------------------------------------------------------------------ distribution
+
+
+def test_distribution_counts_every_task_once_and_sorts():
+    rows = [
+        row(1, department_id=1, department_name="ב"),
+        row(2, department_id=2, department_name="א"),
+        row(3, department_id=1, department_name="ב"),
+        row(4, department_id=3, department_name="ג"),
+        row(5, department_id=3, department_name="ג"),
+        row(6, department_id=1, department_name="ב"),
+    ]
+    slices = logic.distribution(rows, "department")
+    assert [(s.key, s.count) for s in slices] == [(1, 3), (3, 2), (2, 1)]
+    assert sum(s.count for s in slices) == len(rows)
+    assert sum(s.percent for s in slices) == pytest.approx(100.0)
+    assert slices[0].percent == pytest.approx(50.0)
+
+
+def test_distribution_ties_are_ordered_by_label():
+    rows = [
+        row(1, branch_id=1, branch_name="תל"),
+        row(2, branch_id=2, branch_name="אבא"),
+        row(3, branch_id=3, branch_name="גן"),
+    ]
+    assert [s.label for s in logic.distribution(rows, "branch")] == ["אבא", "גן", "תל"]
+
+
+def test_distribution_unassigned_group():
+    rows = [row(1, group_id=None), row(2, group_id=None), row(3, group_id=7, group_name="קבוצה")]
+    slices = logic.distribution(rows, "group")
+    assert slices[0].key is None
+    assert slices[0].label == logic.UNASSIGNED_LABEL
+    assert slices[0].count == 2
+
+
+def test_distribution_by_person_counts_only_the_primary_responsible():
+    """Participants are not part of a TaskRow, so a task can only ever land in its responsible person's slice."""
+    rows = [row(i, responsible_id=1, responsible_name="דנה") for i in range(1, 4)] + [
+        row(9, responsible_id=2, responsible_name="נועם")
+    ]
+    slices = logic.distribution(rows, "responsible")
+    assert sum(s.count for s in slices) == len(rows)
+
+
+def test_distribution_merges_the_tail_into_others_without_double_counting():
+    rows = []
+    for category in range(1, 8):  # category n has n tasks: 28 tasks in 7 categories
+        rows += [row(len(rows) + i, type_id=category, type_name=f"סוג {category}") for i in range(category)]
+    slices = logic.distribution(rows, "type", max_slices=4)
+    assert len(slices) == 4
+    assert [s.count for s in slices] == [7, 6, 5, 1 + 2 + 3 + 4]
+    assert slices[-1].key == "others"
+    assert slices[-1].label == logic.OTHERS_LABEL
+    assert sum(s.count for s in slices) == len(rows)
+    assert sum(s.percent for s in slices) == pytest.approx(100.0)
+
+
+def test_distribution_exactly_max_slices_is_not_merged():
+    rows = [row(i, status_id=i, status_name=f"ס{i}") for i in range(1, 5)]
+    slices = logic.distribution(rows, "status", max_slices=4)
+    assert len(slices) == 4
+    assert all(s.key != "others" for s in slices)
+
+
+def test_distribution_of_nothing_is_empty():
+    assert logic.distribution([], "status") == []
+
+
+@pytest.mark.parametrize("group_by", list(logic.GROUPINGS))
+def test_every_grouping_works_and_is_complete(group_by):
+    _label, id_attr, name_attr = logic.GROUPINGS[group_by]
+    rows = [row(i, **{id_attr: i % 3 or None, name_attr: f"שם {i % 3}"}) for i in range(1, 10)]
+    slices = logic.distribution(rows, group_by)
+    assert sum(s.count for s in slices) == 9
+
+
+# ------------------------------------------------------------------------------------------ urgent tasks
+
+
+def ids(rows):
+    return [r.id for r in rows]
+
+
+def test_urgent_tasks_are_unfinished_only():
+    rows = [
+        row(1, "done", offset=-5),
+        row(2, "cancelled", offset=-5),
+        row(3, "in_progress", offset=5),
+        row(4, "not_started"),
+    ]
+    assert sorted(ids(logic.urgent_tasks(rows, logic.DEFAULT_URGENCY))) == [3, 4]
+
+
+def test_urgent_limit():
+    rows = [row(i, offset=i) for i in range(1, 21)]
+    assert len(logic.urgent_tasks(rows, ["days_left"], limit=5)) == 5
+    assert len(logic.urgent_tasks(rows, ["days_left"])) == logic.DEFAULT_URGENT_LIMIT
+    assert ids(logic.urgent_tasks(rows, ["days_left"], limit=3)) == [1, 2, 3]
+
+
+def test_urgent_criterion_overdue_first():
+    rows = [row(1, offset=5), row(2, offset=-1), row(3, offset=None), row(4, offset=-9)]
+    assert ids(logic.urgent_tasks(rows, ["overdue"])) == [2, 4, 1, 3]  # the rest keep task-number order
+
+
+def test_urgent_criterion_priority():
+    rows = [
+        row(1, priority_rank=3),
+        row(2, priority_rank=1),
+        row(3),
+        row(4, priority_rank=2),
+    ]  # row 3: no priority (9999)
+    assert ids(logic.urgent_tasks(rows, ["priority"])) == [2, 4, 1, 3]
+
+
+def test_urgent_criterion_overdue_days():
+    rows = [row(1, offset=-2), row(2, offset=-10), row(3, offset=4), row(4, offset=-5)]
+    assert ids(logic.urgent_tasks(rows, ["overdue_days"])) == [2, 4, 1, 3]
+
+
+def test_urgent_criterion_days_left_puts_no_deadline_last():
+    rows = [row(1, offset=None), row(2, offset=9), row(3, offset=-3), row(4, offset=0)]
+    assert ids(logic.urgent_tasks(rows, ["days_left"])) == [3, 4, 2, 1]
+
+
+def test_urgent_criterion_created_oldest_first():
+    rows = [
+        row(1, created_at="2026-03-01T10:00:00"),
+        row(2, created_at="2026-01-01T10:00:00"),
+        row(3, created_at="2026-02-01T10:00:00"),
+    ]
+    assert ids(logic.urgent_tasks(rows, ["created"])) == [2, 3, 1]
+
+
+def test_urgent_criterion_status_follows_status_order():
+    rows = [row(1, status_rank=3), row(2, status_rank=1), row(3, status_rank=2)]
+    assert ids(logic.urgent_tasks(rows, ["status"])) == [2, 3, 1]
+
+
+def test_urgent_combination_order_matters():
+    a = row(1, offset=-2, priority_rank=4)  # overdue, low priority
+    b = row(2, offset=10, priority_rank=1)  # not overdue, critical
+    c = row(3, offset=-8, priority_rank=4)  # overdue more, low priority
+    d = row(4, offset=-8, priority_rank=2)  # overdue more, high priority
+    rows = [a, b, c, d]
+    assert ids(logic.urgent_tasks(rows, ["overdue", "priority"])) == [4, 1, 3, 2]
+    assert ids(logic.urgent_tasks(rows, ["priority", "overdue"])) == [2, 4, 1, 3]
+    assert ids(logic.urgent_tasks(rows, ["overdue", "overdue_days"])) == [3, 4, 1, 2]
+    assert ids(logic.urgent_tasks(rows, ["overdue", "priority", "overdue_days"])) == [4, 3, 1, 2]
+    assert ids(logic.urgent_tasks(rows, ["priority", "days_left"])) == [2, 4, 3, 1]
+
+
+def test_urgent_default_rules():
+    assert logic.DEFAULT_URGENCY == ["overdue", "priority", "overdue_days", "days_left"]
+    rows = [
+        row(1, offset=2, priority_rank=1),
+        row(2, offset=-1, priority_rank=3),
+        row(3, offset=-1, priority_rank=1),
+        row(4, offset=-6, priority_rank=3),
+        row(5, offset=0, priority_rank=3),
+    ]
+    assert ids(logic.urgent_tasks(rows, logic.DEFAULT_URGENCY)) == [3, 4, 2, 1, 5]
+
+
+def test_urgent_ties_are_broken_by_task_number_and_are_stable():
+    rows = [row(i, offset=3, priority_rank=2) for i in (5, 2, 9, 1)]
+    assert ids(logic.urgent_tasks(rows, logic.DEFAULT_URGENCY)) == [1, 2, 5, 9]
+    assert ids(logic.urgent_tasks(list(reversed(rows)), logic.DEFAULT_URGENCY)) == [1, 2, 5, 9]
+
+
+def test_urgent_without_rules_or_with_unknown_rule_falls_back_to_task_number():
+    rows = [row(3, offset=-5), row(1, offset=9), row(2, offset=0)]
+    assert ids(logic.urgent_tasks(rows, [])) == [1, 2, 3]
+    assert ids(logic.urgent_tasks(rows, ["no_such_rule"])) == [1, 2, 3]
+
+
+def test_every_urgency_criterion_has_a_hebrew_label():
+    assert set(logic.URGENCY_CRITERIA) == {
+        "overdue",
+        "priority",
+        "overdue_days",
+        "days_left",
+        "created",
+        "status",
+    }
+    assert set(logic.DEFAULT_URGENCY) <= set(logic.URGENCY_CRITERIA)
+
+
+# ------------------------------------------------------------------------------------------ filters
+
+
+@pytest.fixture
+def table():
+    """Eight tasks with a bit of everything."""
+    return [
+        row(
+            1,
+            branch_id=1,
+            department_id=1,
+            group_id=1,
+            responsible_id=1,
+            responsible_name="דנה",
+            issuer_id=2,
+            issuer_name="נועם",
+            type_id=1,
+            subject_id=1,
+            subtopic_id=1,
+            project_id=1,
+            status_id=1,
+            priority_id=1,
+            offset=-100,
+        ),
+        row(
+            2,
+            branch_id=1,
+            department_id=2,
+            responsible_id=2,
+            responsible_name="נועם",
+            issuer_id=1,
+            type_id=2,
+            subject_id=1,
+            subtopic_id=2,
+            project_id=1,
+            status_id=2,
+            priority_id=2,
+            offset=-40,
+        ),
+        row(
+            3,
+            branch_id=2,
+            department_id=3,
+            responsible_id=3,
+            responsible_name="הילה",
+            type_id=1,
+            subject_id=2,
+            project_id=2,
+            status_id=1,
+            priority_id=2,
+            offset=0,
+        ),
+        row(
+            4,
+            branch_id=2,
+            department_id=3,
+            responsible_id=1,
+            responsible_name="דנה",
+            type_id=3,
+            subject_id=2,
+            status_id=3,
+            offset=30,
+        ),
+        row(
+            5,
+            branch_id=1,
+            department_id=1,
+            responsible_id=1,
+            responsible_name="דנה",
+            status_id=1,
+            priority_id=1,
+            offset=None,
+        ),
+        row(6, kind="done", branch_id=1, status_id=5, priority_id=3, offset=-20),
+        row(7, kind="cancelled", branch_id=2, status_id=6, offset=75),
+        row(8, archived=True, branch_id=1, department_id=1, status_id=1, offset=10),
+    ]
+
+
+def result(rows, filters=None, include_archived=False, **kw):
+    return ids(logic.apply_filters(rows, filters or Filters(**kw), include_archived))
+
+
+def test_no_filters_returns_everything_but_archived(table):
+    assert result(table) == [1, 2, 3, 4, 5, 6, 7]
+    assert result(table, include_archived=True) == [1, 2, 3, 4, 5, 6, 7, 8]
+    assert logic.apply_filters(table, Filters()) == [r for r in table if not r.archived]
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "expected"),
+    [
+        ("branch_id", 2, [3, 4, 7]),
+        ("department_id", 1, [1, 5]),
+        ("group_id", 1, [1]),
+        ("responsible_id", 1, [1, 4, 5]),
+        ("issuer_id", 2, [1]),
+        ("type_id", 1, [1, 3]),
+        ("subject_id", 2, [3, 4]),
+        ("subtopic_id", 2, [2]),
+        ("project_id", 1, [1, 2]),
+        ("status_id", 1, [1, 3, 5]),
+        ("priority_id", 2, [2, 3]),
+        ("branch_id", 99, []),
+    ],
+)
+def test_each_id_filter(table, field, value, expected):
+    assert result(table, **{field: value}) == expected
+
+
+def test_filters_combine_with_and(table):
+    assert result(table, branch_id=1, responsible_id=1) == [1, 5]
+    assert result(table, branch_id=2, subject_id=2, status_id=3) == [4]
+    assert result(table, branch_id=1, status_id=1, priority_id=1, department_id=1) == [1, 5]
+    assert result(table, branch_id=1, department_id=3) == []
+
+
+def test_archived_tasks_follow_the_filters_when_included(table):
+    assert result(table, include_archived=True, branch_id=1, department_id=1) == [1, 5, 8]
+
+
+def test_year_month_and_range_filters_use_the_current_due_date():
+    rows = [
+        row(1, offset=None),
+        TaskRow(id=2, title="a", current_due="2025-12-31"),
+        TaskRow(id=3, title="b", current_due="2026-01-01"),
+        TaskRow(id=4, title="c", current_due="2026-01-31"),
+        TaskRow(id=5, title="d", current_due="2026-02-01"),
+        TaskRow(id=6, title="e", current_due="2027-01-15"),
+        TaskRow(id=7, title="f", original_due="2026-01-10", current_due="2026-03-10"),
+    ]
+    assert result(rows, year=2026) == [3, 4, 5, 7]
+    assert result(rows, month=1) == [3, 4, 6]  # January of any year
+    assert result(rows, year=2026, month=1) == [3, 4]
+    assert result(rows, date_from="2026-01-31") == [4, 5, 6, 7]  # inclusive
+    assert result(rows, date_to="2026-01-01") == [2, 3]  # inclusive
+    assert result(rows, date_from="2026-01-01", date_to="2026-01-31") == [3, 4]
+    assert result(rows, date_from="2026-02-01", date_to="2026-02-01") == [5]
+    assert result(rows, month=3) == [7]  # the original due date (January) is not used
+
+
+def test_month_year_and_range_combine():
+    rows = [
+        TaskRow(id=i, title="x", current_due=f"2026-0{m}-{d:02d}")
+        for i, (m, d) in enumerate([(1, 5), (1, 20), (1, 28), (2, 10)], 1)
+    ]
+    assert result(rows, year=2026, month=1, date_from="2026-01-10", date_to="2026-01-25") == [2]
+    assert result(rows, year=2026, month=2, date_from="2026-01-10", date_to="2026-01-25") == []
+    assert result(rows, year=2025, month=1, date_from="2026-01-10") == []
+    assert result(rows, month=1, date_to="2026-01-20") == [1, 2]
+
+
+def test_tasks_without_a_due_date_never_match_a_date_filter(table):
+    no_due = [r for r in table if r.current_due is None]
+    assert no_due
+    for kw in ({"year": 2026}, {"month": 6}, {"date_from": "2000-01-01"}, {"date_to": "2100-01-01"}):
+        assert all(r not in logic.apply_filters(table, Filters(**kw)) for r in no_due)
+
+
+def test_text_search_covers_many_fields():
+    rows = [
+        row(1, title="הזמנת ציוד", responsible_name="דנה"),
+        row(2, title="כיול", project_name="פרויקט אורון"),
+        row(3, title="ניתוח", description="תיאור ארוך על מדידות", notes="לבדוק עם הספק"),
+        row(4, title="סקירה", status_name="בתהליך", priority_name="קריטית", type_name="מחקר ופיתוח"),
+        row(
+            5,
+            title="דוח",
+            subject_name="אופטיקה",
+            subtopic_name="סיבים",
+            branch_name="צפון",
+            department_name="מכניקה",
+            group_name="לייזרים",
+            issuer_name="גיל",
+        ),
+    ]
+    assert result(rows, text="הזמנת") == [1]
+    assert result(rows, text="דנה") == [1]
+    assert result(rows, text="אורון") == [2]
+    assert result(rows, text="מדידות") == [3]
+    assert result(rows, text="הספק") == [3]
+    assert result(rows, text="קריטית") == [4]
+    assert result(rows, text="ופיתוח") == [4]
+    assert result(rows, text="סיבים") == [5]
+    assert result(rows, text="לייזרים") == [5]
+    assert result(rows, text="גיל") == [5]
+    assert result(rows, text="לא קיים") == []
+
+
+def test_text_search_by_task_number():
+    rows = [row(7, title="א"), row(12, title="ב"), row(70, title="ג")]
+    assert result(rows, text="12") == [12]
+    assert result(rows, text="7") == [7, 70]
+
+
+def test_text_search_all_words_must_match_in_any_order():
+    rows = [row(1, title="כיול מד הספק"), row(2, title="כיול מצלמה"), row(3, title="מד טמפרטורה")]
+    assert result(rows, text="כיול מד") == [1]
+    assert result(rows, text="מד כיול") == [1]
+    assert result(rows, text="  כיול   ") == [1, 2]
+    assert result(rows, text="כיול מד מצלמה") == []
+
+
+def test_text_search_ignores_niqqud_final_letters_case_and_spacing():
+    rows = [
+        row(1, title="שָׁלוֹם עולם"),
+        row(2, title="סיכום חודשי"),
+        row(3, title="Review of PLC Firmware"),
+        row(4, title="מנהלים"),
+    ]
+    assert result(rows, text="שלום") == [1]
+    assert result(rows, text="שָׁלוֹם") == [1]
+    assert result(rows, text="סיכומ") == [2]  # typed with a regular mem instead of the final one
+    assert result(rows, text="סיכום") == [2]
+    assert result(rows, text="plc FIRMWARE") == [3]
+    assert result(rows, text="מנהלימ") == [4]
+    assert result(rows, text="מנהלים") == [4]
+    assert result(rows, text="ךםןףץ") == []
+
+
+def test_text_search_is_combined_with_other_filters(table):
+    assert result(table, text="דנה", branch_id=1) == [1, 5]
+    assert result(table, text="דנה", branch_id=2) == [4]
+
+
+def test_whitespace_text_is_no_filter(table):
+    assert result(table, text="   ") == result(table)
+
+
+def test_norm():
+    assert logic.norm("  שָׁלוֹם   עוֹלָם ") == "שלומ עולמ"
+    assert logic.norm("ךםןףץ") == "כמנפצ"
+    assert logic.norm("ABC def") == "abc def"
+    assert logic.norm(None) == ""
+    assert logic.norm("") == ""
+
+
+def test_filter_counting_and_copy():
+    assert Filters().is_empty()
+    assert Filters().active_count() == 0
+    f = Filters(branch_id=1, department_id=2)
+    assert f.active_count() == 2
+    assert Filters(year=2026, month=5).active_count() == 1  # month and year are one filter
+    assert Filters(year=2026).active_count() == 1
+    assert Filters(date_from="2026-01-01", date_to="2026-02-01").active_count() == 1
+    assert Filters(text="x").active_count() == 1
+    assert Filters(text="   ").active_count() == 0
+    assert Filters(branch_id=1, year=2026, date_from="2026-01-01", text="x").active_count() == 4
+    g = f.copy(branch_id=None, status_id=3)
+    assert (g.branch_id, g.department_id, g.status_id) == (None, 2, 3)
+    assert f.branch_id == 1  # the original is untouched
+    assert not f.is_empty()
+
+
+def test_status_kinds_and_labels_are_consistent():
+    assert set(logic.KIND_LABELS) == set(logic.STATUS_KINDS)
+    assert set(logic.CLOSED_KINDS) <= set(logic.STATUS_KINDS)
+    assert logic.KIND_LABELS["done"] == "הושלם"

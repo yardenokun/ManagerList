@@ -1,0 +1,376 @@
+"""Small shared widgets and helpers: LTR text, nullable date field, search box, Hebrew message boxes,
+file pickers, background work and "open folder in Explorer".
+
+Message boxes and file pickers are called as `widgets.say(...)`, `widgets.pick_folder(...)` (through the module,
+not `from ... import`) so tests can replace them; a real modal box would hang a test run forever.
+"""
+
+from __future__ import annotations
+
+import itertools
+import os
+import re
+import threading
+
+import shiboken6
+from PySide6.QtCore import QDate, QEvent, QObject, Qt, QTimer, Signal, Slot
+from PySide6.QtWidgets import (
+    QApplication,
+    QCalendarWidget,
+    QDateEdit,
+    QDateTimeEdit,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QSizePolicy,
+    QToolButton,
+    QWidget,
+)
+
+from researchmanager import APP_NAME, logic, workspace
+from researchmanager.ui.app import icon
+
+# ------------------------------------------------------------------------------------------------ LTR text
+
+
+def ltr(text) -> str:
+    """`text` wrapped in Unicode isolates so a path, file name or id keeps its left-to-right order inside
+    Hebrew text. For display only: never store, copy or export the isolate characters."""
+    return f"⁦{text}⁩"
+
+
+class LtrLabel(QLabel):
+    """Read-only path / file name / id shown left to right, on the start (right) edge next to Hebrew labels.
+    A value that does not fit is shortened in the middle (the layout never grows because of it) and the full
+    value is the tooltip. `text()` always returns the full value as given."""
+
+    def __init__(self, text: str = "", parent: QWidget | None = None):
+        super().__init__(parent)
+        self._full = ""
+        self.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        # AlignAbsolute: "right" stays the right edge whatever the first letter of the text is.
+        self.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.setText(text)
+
+    def text(self) -> str:
+        return self._full
+
+    def setText(self, text: str) -> None:  # noqa: N802 - Qt override
+        self._full = text
+        self.setToolTip(text)
+        self._shorten()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        self._shorten()
+
+    def _shorten(self) -> None:
+        shown = self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideMiddle, self.width())
+        super().setText(shown)
+
+
+class LtrLineEdit(QLineEdit):
+    """Input for paths and ids: typed and shown left to right, text starts at the left edge."""
+
+    def __init__(self, text: str = "", parent: QWidget | None = None):
+        super().__init__(text, parent)
+        self.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+
+
+# ------------------------------------------------------------------------------------------------ date field
+
+_EMPTY = QDate(1900, 1, 1)  # the minimum date stands for "no date" (shown as the special value text)
+_LAST = QDate(2200, 12, 31)
+
+
+class _DateEdit(QDateEdit):
+    """QDateEdit that treats the minimum date as "empty": the first step or digit typed starts from today."""
+
+    def stepBy(self, steps: int) -> None:  # noqa: N802 - Qt override
+        if self.date() == _EMPTY:
+            self.setDate(QDate.currentDate())
+        else:
+            super().stepBy(steps)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt override
+        if self.date() == _EMPTY and event.text().isdigit():
+            self.setDate(QDate.currentDate())
+            self.setSelectedSection(QDateTimeEdit.Section.DaySection)
+        super().keyPressEvent(event)
+
+
+class NullableDateEdit(QWidget):
+    """dd/MM/yyyy date field with a calendar popup (weeks start on Sunday) that can also be empty."""
+
+    changed = Signal()
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._edit = _DateEdit()
+        # Under a right-to-left layout Qt shows the sections reversed ("2026/12/09"). The field is forced
+        # left-to-right BEFORE the format is set; the calendar popup stays right-to-left.
+        self._edit.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self._edit.setDisplayFormat("dd/MM/yyyy")
+        self._edit.setDateRange(_EMPTY, _LAST)
+        self._edit.setSpecialValueText("ללא תאריך")
+        self._edit.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self._edit.setCalendarPopup(True)
+        calendar = self._edit.calendarWidget()
+        calendar.setFirstDayOfWeek(Qt.DayOfWeek.Sunday)
+        calendar.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        calendar.setVerticalHeaderFormat(QCalendarWidget.VerticalHeaderFormat.NoVerticalHeader)
+        calendar.installEventFilter(self)
+        self._edit.setDate(_EMPTY)
+        self._edit.dateChanged.connect(lambda _date: self.changed.emit())
+        self._clear = QToolButton()
+        self._clear.setIcon(icon("x"))
+        self._clear.setToolTip("ניקוי התאריך")
+        self._clear.clicked.connect(lambda: self.set_date_iso(None))
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        layout.addWidget(self._edit, 1)
+        layout.addWidget(self._clear)
+        self.setFocusProxy(self._edit)
+
+    def date_iso(self) -> str | None:
+        """The chosen date as 'YYYY-MM-DD', or None when the field is empty."""
+        date = self._edit.date()
+        return None if date == _EMPTY else date.toString("yyyy-MM-dd")
+
+    def set_date_iso(self, value: str | None) -> None:
+        """Shows the date (anything logic.parse_date reads); None or an unreadable value empties the field."""
+        parsed = logic.parse_date(value)
+        date = QDate(parsed.year, parsed.month, parsed.day) if parsed else _EMPTY
+        self._edit.setDate(date if _EMPTY < date <= _LAST else _EMPTY)
+
+    def eventFilter(self, obj, event):  # noqa: N802 - Qt override
+        # An empty field would open its calendar on January 1900: open on today's month instead.
+        if event.type() == QEvent.Type.Show and self.date_iso() is None:
+            self._edit.calendarWidget().showToday()
+        return super().eventFilter(obj, event)
+
+
+# ------------------------------------------------------------------------------------------------ search box
+
+
+class SearchBox(QLineEdit):
+    """Search field with an icon and a clear button. `text_changed(str)` fires 250 ms after typing stops, and at
+    once on Enter or when the field is cleared."""
+
+    text_changed = Signal(str)
+    DELAY_MS = 250
+
+    def __init__(self, parent: QWidget | None = None, placeholder: str = "חיפוש..."):
+        super().__init__(parent)
+        self.setPlaceholderText(placeholder)
+        self.setClearButtonEnabled(True)
+        self.addAction(icon("search"), QLineEdit.ActionPosition.LeadingPosition)
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(self.DELAY_MS)
+        self._timer.timeout.connect(self._emit)
+        self.textChanged.connect(lambda text: self._emit() if not text else self._timer.start())
+        self.returnPressed.connect(self._emit)
+
+    def _emit(self) -> None:
+        self._timer.stop()
+        self.text_changed.emit(self.text())
+
+
+# ------------------------------------------------------------------------------------------------ message boxes
+
+
+def _box(parent, kind, text: str, title: str) -> QMessageBox:
+    box = QMessageBox(kind, title or APP_NAME, text, QMessageBox.StandardButton.NoButton, parent)
+    box.setTextFormat(Qt.TextFormat.PlainText)  # user text (names, paths) is never read as HTML
+    return box
+
+
+def _button(box: QMessageBox, text: str, role, primary: bool = False):
+    button = box.addButton(text, role)
+    if primary:
+        button.setObjectName("primary")
+        box.setDefaultButton(button)
+    return button
+
+
+def say(parent, text: str, title: str = "") -> None:
+    """Information box with one button."""
+    box = _box(parent, QMessageBox.Icon.Information, text, title)
+    _button(box, "אישור", QMessageBox.ButtonRole.AcceptRole, primary=True)
+    box.exec()
+
+
+def ask(parent, text: str, yes: str = "כן", no: str = "לא", default_yes: bool = False) -> bool:
+    """Yes/no question. Enter answers the default (No unless default_yes); Esc and closing answer No."""
+    box = _box(parent, QMessageBox.Icon.Question, text, "")
+    yes_button = _button(box, yes, QMessageBox.ButtonRole.YesRole, primary=default_yes)
+    no_button = _button(box, no, QMessageBox.ButtonRole.NoRole, primary=not default_yes)
+    box.setEscapeButton(no_button)
+    box.exec()
+    return box.clickedButton() is yes_button
+
+
+def error(parent, text: str, details: str | None = None) -> None:
+    """Error box; `details` (technical text) is behind an expandable "show details" button."""
+    box = _box(parent, QMessageBox.Icon.Critical, text, "שגיאה")
+    _button(box, "סגירה", QMessageBox.ButtonRole.AcceptRole, primary=True)
+    if details:
+        box.setDetailedText(details)
+    box.exec()
+
+
+def choose(parent, text: str, buttons: list[str], default: int = 0) -> int | None:
+    """Question with custom buttons; returns the index of the one pressed, or None for Esc / closing."""
+    box = _box(parent, QMessageBox.Icon.Question, text, "")
+    made = [_button(box, label, QMessageBox.ButtonRole.ActionRole, primary=i == default) for i, label in enumerate(buttons)]
+    # QMessageBox only reacts to Esc when it has a cancel button: add one that is never shown.
+    cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+    cancel.hide()
+    box.setEscapeButton(cancel)
+    box.exec()
+    return made.index(box.clickedButton()) if box.clickedButton() in made else None
+
+
+# ------------------------------------------------------------------------------------------------ file pickers
+
+
+def pick_folder(parent, title: str, start: str | None = None) -> str | None:
+    """Native folder dialog. It always opens in a safe local folder, never in Qt's remembered one."""
+    path = QFileDialog.getExistingDirectory(parent, title, workspace.safe_start_dir(start))
+    return os.path.normpath(path) if path else None
+
+
+def pick_open_file(parent, title: str, name_filter: str, start: str | None = None) -> str | None:
+    """Native open-file dialog (`name_filter` like 'Excel (*.xlsx)'), started in a safe local folder."""
+    path, _ = QFileDialog.getOpenFileName(parent, title, workspace.safe_start_dir(start), name_filter)
+    return os.path.normpath(path) if path else None
+
+
+def pick_save_file(parent, title: str, name_filter: str, default_name: str, start: str | None = None) -> str | None:
+    """Native save dialog proposing `default_name`; the file extension of the filter is added when missing."""
+    initial = os.path.join(workspace.safe_start_dir(start), default_name)
+    path, _ = QFileDialog.getSaveFileName(parent, title, initial, name_filter)
+    if not path:
+        return None
+    suffix = re.search(r"\(\*(\.\w+)", name_filter)
+    if suffix and not os.path.splitext(path)[1]:
+        path += suffix.group(1)
+    return os.path.normpath(path)
+
+
+# ------------------------------------------------------------------------------------------------ background work
+
+
+class _Mailbox(QObject):
+    """The one long-lived QObject that brings results back to the GUI thread. Workers only emit its signal
+    (Qt queues the call); no Qt object is ever created or destroyed in a worker thread."""
+
+    arrived = Signal(int, object, object)  # job id, result, exception
+
+    def __init__(self, parent: QObject):
+        super().__init__(parent)
+        self.jobs: dict[int, tuple] = {}  # job id -> (on_done, on_error, parent); touched on the GUI thread only
+        self.arrived.connect(self._deliver)
+
+    @Slot(int, object, object)
+    def _deliver(self, job: int, result, exc) -> None:
+        on_done, on_error, parent = self.jobs.pop(job)
+        if parent is not None and not shiboken6.isValid(parent):
+            return  # the window that asked is gone: drop the result
+        if exc is not None:
+            on_error(exc)
+        else:
+            on_done(result)
+
+
+_mailbox: _Mailbox | None = None
+_job_ids = itertools.count()
+
+
+def _work(mailbox: _Mailbox, job: int, fn, args) -> None:
+    result, exc = None, None
+    try:
+        result = fn(*args)
+    except Exception as e:
+        exc = e
+    try:
+        mailbox.arrived.emit(job, result, exc)
+    except RuntimeError:
+        pass  # the application is shutting down
+
+
+def run_in_worker(fn, *args, on_done, on_error, parent=None) -> None:
+    """Runs fn(*args) in a thread; calls on_done(result) or on_error(exception) on the GUI thread.
+
+    Call it from the GUI thread. `fn` must not touch Qt objects or the sqlite connection. When `parent` (a
+    widget) has been destroyed before the work finishes, the result is dropped silently.
+    """
+    global _mailbox
+    if _mailbox is None:
+        _mailbox = _Mailbox(QApplication.instance())
+    job = next(_job_ids)
+    _mailbox.jobs[job] = (on_done, on_error, parent)
+    threading.Thread(target=_work, args=(_mailbox, job, fn, args), daemon=True).start()
+
+
+# ------------------------------------------------------------------------------------------------ Explorer
+
+FOLDER_TIMEOUT_MS = 8000
+
+
+def _folder_status(path: str) -> str:
+    """'ok', 'missing' or 'denied'. May block for a long time on a dead network drive, so workers only."""
+    try:
+        if not os.path.isdir(path):
+            return "missing"
+        with os.scandir(path) as entries:
+            next(entries, None)
+    except PermissionError:
+        return "denied"
+    except OSError:
+        return "missing"
+    return "ok"
+
+
+def open_folder_in_explorer(parent, path: str) -> None:
+    """Opens a folder in Explorer after checking it in a worker thread, so a dead network drive can never freeze
+    the window. A missing or forbidden folder gets a Hebrew message; one that does not answer within 8 seconds
+    gets a "still working" message and is not opened later."""
+    timer = QTimer(parent)
+    timer.setSingleShot(True)
+    gave_up = False
+
+    def on_timeout() -> None:
+        nonlocal gave_up
+        gave_up = True
+        error(parent, "הפעולה נמשכת זמן רב מהצפוי. ייתכן שהתיקייה נמצאת בכונן רשת שאינו מגיב.\n"
+                      "אפשר להמשיך לעבוד, והתיקייה לא תיפתח מאליה.")
+
+    def on_done(status: str) -> None:
+        timer.stop()
+        if gave_up:
+            return
+        if status == "missing":
+            error(parent, f"התיקייה לא נמצאה:\n{ltr(path)}\n\nייתכן שנמחקה, הועברה או שהכונן אינו מחובר.")
+        elif status == "denied":
+            error(parent, f"אין הרשאה לפתוח את התיקייה:\n{ltr(path)}\n\nהגישה נחסמה על ידי מערכת ההפעלה.")
+        else:
+            try:
+                os.startfile(os.path.normpath(path))  # noqa: S606 - a folder the user chose, just checked
+            except OSError as exc:
+                error(parent, f"לא ניתן לפתוח את התיקייה:\n{ltr(path)}", details=str(exc))
+
+    def on_error(exc: Exception) -> None:
+        timer.stop()
+        error(parent, f"לא ניתן לבדוק את התיקייה:\n{ltr(path)}", details=repr(exc))
+
+    timer.timeout.connect(on_timeout)
+    timer.start(FOLDER_TIMEOUT_MS)
+    run_in_worker(_folder_status, path, on_done=on_done, on_error=on_error, parent=parent)

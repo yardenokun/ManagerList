@@ -1,0 +1,357 @@
+"""Tests of researchmanager/db.py: schema, creating and opening a database, seeded defaults, header checks."""
+
+import json
+import socket
+import sqlite3
+
+import pytest
+
+from researchmanager import db, logic
+
+TRICKY = "תיקייה עם רווחים # % & ; = + ו-Latin"
+
+
+@pytest.fixture
+def conn(tmp_path):
+    db.create_database(tmp_path / "workspace.db", "בדיקה")
+    connection = db.connect(tmp_path / "workspace.db")
+    yield connection
+    connection.close()
+
+
+def snapshot(folder):
+    return sorted((p.name, p.stat().st_size) for p in folder.iterdir())
+
+
+# ------------------------------------------------------------------------------------------ test fixtures
+
+
+def test_network_is_blocked_during_tests():
+    with pytest.raises(RuntimeError, match="network"):
+        socket.socket()
+    with pytest.raises(RuntimeError, match="network"):
+        socket.create_connection(("192.0.2.1", 80), timeout=0.1)
+    with pytest.raises(RuntimeError, match="network"):
+        socket.getaddrinfo("example.invalid", 80)
+
+
+def test_app_data_is_redirected_away_from_the_real_profile(app_data):
+    from researchmanager.workspace import app_data_dir
+
+    assert app_data_dir() == app_data / "ResearchManager"
+
+
+# ------------------------------------------------------------------------------------------ creating
+
+
+def test_new_database_has_our_identity(conn):
+    assert conn.execute("PRAGMA application_id").fetchone()[0] == db.APPLICATION_ID == 0x52444D31
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == db.USER_VERSION == 1
+
+
+def test_new_database_has_exactly_the_expected_tables(conn):
+    names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    assert names == {
+        "setting", "branch", "department", "grp", "subject", "task_type", "priority", "status", "project",
+        "subtopic", "person", "task_type_step", "task", "task_person", "task_step",
+    }  # fmt: skip
+
+
+def test_all_tables_are_strict(conn):
+    strict = {r["name"]: r["strict"] for r in conn.execute("PRAGMA table_list") if r["schema"] == "main"}
+    for name in ("task", "person", "status", "setting", "task_step"):
+        assert strict[name] == 1
+
+
+def test_every_connection_has_the_required_pragmas(conn):
+    assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+    assert conn.execute("PRAGMA synchronous").fetchone()[0] == 2  # FULL
+    assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
+
+
+def test_default_configuration_is_seeded(conn):
+    statuses = [(r["name"], r["kind"], r["sort"]) for r in conn.execute("SELECT * FROM status ORDER BY sort")]
+    assert statuses == [
+        ("טרם החל", "not_started", 1), ("בתהליך", "in_progress", 2), ("ממתין", "waiting", 3),
+        ("מעוכב", "blocked", 4), ("הושלם", "done", 5), ("בוטל", "cancelled", 6),
+    ]  # fmt: skip
+    priorities = [r["name"] for r in conn.execute("SELECT name FROM priority ORDER BY sort")]
+    assert priorities == ["קריטית", "גבוהה", "רגילה", "נמוכה"]
+    types = [r["name"] for r in conn.execute("SELECT name FROM task_type ORDER BY sort")]
+    assert types == [
+        "משימה כללית", "מחקר ופיתוח", "ניהול ניסויים", "פיתוח הנדסי", "מחקר חישובי",
+        "רכש", "תחזוקה", "מנהלה", "תיעוד ודוחות", "משימה אישית",
+    ]  # fmt: skip
+    steps = [
+        r["title"]
+        for r in conn.execute(
+            "SELECT s.title FROM task_type_step s JOIN task_type t ON t.id = s.type_id "
+            "WHERE t.name = 'ניהול ניסויים' ORDER BY s.position"
+        )
+    ]
+    assert steps == [
+        "הגדרת מטרת הניסוי",
+        "תכנון הניסוי",
+        "הכנות",
+        "ביצוע הניסוי",
+        "ניתוח תוצאות",
+        "סיכום ותיעוד",
+    ]
+    assert conn.execute("SELECT COUNT(*) FROM task_type_step").fetchone()[0] == 6  # no other type has steps
+    settings = {r["key"]: r["value"] for r in conn.execute("SELECT * FROM setting")}
+    assert settings == {
+        "workspace_name": "בדיקה",
+        "warn_days": "3",
+        "urgency_rules": json.dumps(logic.DEFAULT_URGENCY),
+        "urgent_limit": "8",
+    }
+
+
+def test_status_kinds_match_the_logic_module(conn):
+    kinds = [r["kind"] for r in conn.execute("SELECT kind FROM status")]
+    assert set(kinds) == set(logic.STATUS_KINDS)
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        "branch",
+        "department",
+        "grp",
+        "subject",
+        "project",
+        "subtopic",
+        "person",
+        "task",
+        "task_person",
+        "task_step",
+    ],
+)
+def test_no_organisational_data_is_hard_coded(conn, table):
+    assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+
+
+def test_create_in_a_folder_with_spaces_hebrew_and_url_special_characters(tmp_path):
+    folder = tmp_path / TRICKY
+    folder.mkdir()
+    db.create_database(folder / "workspace.db", "x")
+    assert [p.name for p in folder.iterdir()] == ["workspace.db"]  # no .creating leftover
+    connection = db.connect(folder / "workspace.db")
+    connection.execute("INSERT INTO branch (name, sort) VALUES ('ענף', 1)")
+    connection.commit()
+    connection.close()
+    assert db.is_intact(folder / "workspace.db")
+
+
+def test_create_refuses_an_existing_target_and_leaves_it_alone(tmp_path):
+    target = tmp_path / "workspace.db"
+    target.write_bytes(b"precious")
+    with pytest.raises(FileExistsError):
+        db.create_database(target, "x")
+    assert target.read_bytes() == b"precious"
+    assert [p.name for p in tmp_path.iterdir()] == ["workspace.db"]
+
+
+def test_create_leaves_nothing_behind_when_it_fails(tmp_path, monkeypatch):
+    def broken_seed(conn, name):
+        raise sqlite3.OperationalError("simulated failure")
+
+    monkeypatch.setattr(db, "_seed", broken_seed)
+    with pytest.raises(sqlite3.OperationalError):
+        db.create_database(tmp_path / "workspace.db", "x")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_create_replaces_a_leftover_from_an_interrupted_creation(tmp_path):
+    (tmp_path / "workspace.db.creating").write_bytes(b"half written garbage")
+    db.create_database(tmp_path / "workspace.db", "x")
+    assert db.is_intact(tmp_path / "workspace.db")
+    assert [p.name for p in tmp_path.iterdir()] == ["workspace.db"]
+
+
+def test_rename_into_place_never_replaces_a_file_that_appeared_meanwhile(tmp_path, monkeypatch):
+    target = tmp_path / "workspace.db"
+    real_seed = db._seed
+
+    def seed_then_someone_creates_the_target(conn, name):
+        real_seed(conn, name)
+        target.write_bytes(b"someone else's database")
+
+    monkeypatch.setattr(db, "_seed", seed_then_someone_creates_the_target)
+    with pytest.raises(FileExistsError):
+        db.create_database(target, "x")
+    assert target.read_bytes() == b"someone else's database"
+    assert [p.name for p in tmp_path.iterdir()] == ["workspace.db"]
+
+
+# ------------------------------------------------------------------------------------------ opening
+
+
+def test_connect_never_creates_a_database(tmp_path):
+    with pytest.raises(sqlite3.OperationalError):
+        db.connect(tmp_path / "missing.db")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_connect_into_a_missing_folder_creates_nothing(tmp_path):
+    with pytest.raises(sqlite3.OperationalError):
+        db.connect(tmp_path / "no" / "such" / "workspace.db")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_connect_returns_rows_with_column_names(conn):
+    row = conn.execute("SELECT id, name FROM status WHERE kind = 'done'").fetchone()
+    assert row["name"] == "הושלם"
+    assert dict(row) == {"id": row["id"], "name": "הושלם"}
+
+
+# ------------------------------------------------------------------------------------------ constraints
+
+
+def insert_task(conn, **values):
+    values = {
+        "title": "x",
+        "status_id": 1,
+        "created_at": "2026-01-01T00:00:00",
+        "updated_at": "2026-01-01T00:00:00",
+        **values,
+    }
+    columns = ", ".join(values)
+    marks = ", ".join("?" for _ in values)
+    conn.execute(f"INSERT INTO task ({columns}) VALUES ({marks})", list(values.values()))
+
+
+@pytest.mark.parametrize(
+    "column", ["received_date", "start_date", "original_due", "current_due", "completed_date"]
+)
+@pytest.mark.parametrize(
+    "bad", ["31/12/2026", "2026-02-30", "2026-13-01", "garbage", "2026-12-10T10:00:00", "2026-1-5", ""]
+)
+def test_dates_must_be_valid_iso(conn, column, bad):
+    with pytest.raises(sqlite3.IntegrityError):
+        insert_task(conn, **{column: bad})
+
+
+@pytest.mark.parametrize(
+    "column", ["received_date", "start_date", "original_due", "current_due", "completed_date"]
+)
+def test_valid_iso_dates_and_null_are_accepted(conn, column):
+    insert_task(conn, **{column: "2028-02-29"})
+    insert_task(conn, **{column: None})
+
+
+def test_names_cannot_be_blank_or_duplicated(conn):
+    conn.execute("INSERT INTO branch (name, sort) VALUES ('ענף', 1)")
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO branch (name, sort) VALUES ('   ', 2)")
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO branch (name, sort) VALUES ('ענף', 3)")
+    conn.execute("INSERT INTO department (name, sort) VALUES ('ענף', 1)")  # other tables have their own names
+
+
+def test_names_are_unique_ignoring_latin_case(conn):
+    conn.execute("INSERT INTO project (name, sort) VALUES ('Alpha', 1)")
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO project (name, sort) VALUES ('ALPHA', 2)")
+
+
+def test_task_title_cannot_be_blank(conn):
+    with pytest.raises(sqlite3.IntegrityError):
+        insert_task(conn, title="  ")
+
+
+def test_status_kind_and_archived_flag_are_constrained(conn):
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO status (name, sort, kind) VALUES ('x', 9, 'finished')")
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO branch (name, sort, archived) VALUES ('x', 1, 2)")
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO task_step (task_id, position, title, done) VALUES (1, 1, 'x', 2)")
+
+
+def test_foreign_keys_are_enforced(conn):
+    with pytest.raises(sqlite3.IntegrityError):
+        insert_task(conn, status_id=999)
+    with pytest.raises(sqlite3.IntegrityError):
+        insert_task(conn, responsible_id=999)
+    conn.execute("INSERT INTO branch (name, sort) VALUES ('ענף', 1)")
+    insert_task(conn, branch_id=1)
+    with pytest.raises(sqlite3.IntegrityError):  # lookups are archived, never deleted
+        conn.execute("DELETE FROM branch WHERE id = 1")
+    with pytest.raises(sqlite3.IntegrityError):  # a status in use cannot be deleted either
+        conn.execute("DELETE FROM status WHERE id = 1")
+
+
+def test_subtopic_names_are_unique_per_subject_only(conn):
+    conn.execute("INSERT INTO subject (name, sort) VALUES ('א', 1), ('ב', 2)")
+    conn.execute("INSERT INTO subtopic (subject_id, name, sort) VALUES (1, 'x', 1)")
+    conn.execute("INSERT INTO subtopic (subject_id, name, sort) VALUES (2, 'x', 1)")
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO subtopic (subject_id, name, sort) VALUES (1, 'x', 2)")
+
+
+def test_steps_and_participants_follow_their_task_and_strict_types_hold(conn):
+    insert_task(conn)
+    conn.execute("INSERT INTO task_step (task_id, position, title) VALUES (1, 1, 'שלב')")
+    conn.execute("INSERT INTO person (name) VALUES ('דנה')")
+    conn.execute("INSERT INTO task_person (task_id, person_id) VALUES (1, 1)")
+    conn.execute("DELETE FROM task WHERE id = 1")
+    assert conn.execute("SELECT COUNT(*) FROM task_step").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM task_person").fetchone()[0] == 0
+    with pytest.raises(sqlite3.IntegrityError):  # STRICT: text does not fit an INTEGER column
+        conn.execute("INSERT INTO branch (name, sort) VALUES ('x', 'not a number')")
+
+
+# ------------------------------------------------------------------------------------------ header and integrity
+
+
+def test_read_header_of_our_database(tmp_path):
+    db.create_database(tmp_path / "workspace.db", "x")
+    assert db.read_header(tmp_path / "workspace.db") == (db.APPLICATION_ID, db.USER_VERSION)
+
+
+def test_read_header_of_other_sqlite_files(tmp_path):
+    other = sqlite3.connect(tmp_path / "other.db")
+    other.execute("CREATE TABLE t (a)")
+    other.execute("PRAGMA application_id = 12345")
+    other.execute("PRAGMA user_version = 7")
+    other.commit()
+    other.close()
+    assert db.read_header(tmp_path / "other.db") == (12345, 7)
+
+
+@pytest.mark.parametrize(
+    "content", [b"", b"short", b"not a sqlite file " * 20, b"SQLite format 3\x00" + b"\x00" * 10]
+)
+def test_read_header_rejects_non_sqlite_content(tmp_path, content):
+    (tmp_path / "f.db").write_bytes(content)
+    assert db.read_header(tmp_path / "f.db") is None
+
+
+def test_read_header_does_not_modify_or_create_anything(tmp_path):
+    db.create_database(tmp_path / "workspace.db", "x")
+    before = snapshot(tmp_path)
+    db.read_header(tmp_path / "workspace.db")
+    assert snapshot(tmp_path) == before
+
+
+def test_is_intact(tmp_path):
+    db.create_database(tmp_path / "workspace.db", "x")
+    assert db.is_intact(tmp_path / "workspace.db")
+
+
+def test_is_intact_detects_garbage_and_damage(tmp_path):
+    (tmp_path / "garbage.db").write_bytes(b"this is definitely not a database" * 100)
+    assert not db.is_intact(tmp_path / "garbage.db")
+    db.create_database(tmp_path / "workspace.db", "x")
+    data = bytearray((tmp_path / "workspace.db").read_bytes())
+    assert len(data) > 8192
+    data[4096:8192] = b"\xff" * 4096  # destroy a page in the middle of the file
+    (tmp_path / "workspace.db").write_bytes(bytes(data))
+    assert not db.is_intact(tmp_path / "workspace.db")
+
+
+def test_is_intact_does_not_create_a_missing_file(tmp_path):
+    assert not db.is_intact(tmp_path / "missing.db")
+    assert list(tmp_path.iterdir()) == []

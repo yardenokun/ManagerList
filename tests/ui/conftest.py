@@ -1,0 +1,176 @@
+"""Fixtures for the UI tests: an AppContext on a synthetic workspace, and message boxes / file pickers that can
+never block the test run.
+
+Run with QT_QPA_PLATFORM=offscreen (set here as a default). A real modal box or native file dialog waits for a
+human forever, so `dialogs` (autouse) replaces every helper of researchmanager.ui.widgets by a recorder that
+FAILS the test unless the test said what to answer.
+"""
+
+from __future__ import annotations
+
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# The offscreen platform finds no fonts of its own (every glyph would be a box, text widths would be wrong).
+_FONTS = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
+if os.path.isdir(_FONTS):
+    os.environ.setdefault("QT_QPA_FONTDIR", _FONTS)
+
+import re  # noqa: E402
+
+import pytest  # noqa: E402
+import shiboken6  # noqa: E402
+from PySide6.QtCore import QEvent, Qt, QTimer  # noqa: E402
+from PySide6.QtGui import QKeyEvent  # noqa: E402
+from PySide6.QtWidgets import (  # noqa: E402
+    QAbstractButton,
+    QApplication,
+    QComboBox,
+    QGroupBox,
+    QLabel,
+    QLineEdit,
+    QTabBar,
+    QWidget,
+)
+
+from researchmanager import APP_NAME  # noqa: E402
+from researchmanager.ui import widgets  # noqa: E402
+from researchmanager.ui.app import configure_application  # noqa: E402
+from researchmanager.ui.context import AppContext  # noqa: E402
+
+HELPERS = ("say", "ask", "error", "choose", "pick_folder", "pick_open_file", "pick_save_file")
+
+
+class Dialogs:
+    """Stands in for the message boxes and file pickers.
+
+        dialogs.expect("ask", True)        # the next ask() answers True
+        dialogs.expect("pick_folder", r"C:\\x", None)   # two pickers: first a path, then "cancelled"
+        dialogs.expect("say")              # say() / error() return nothing but must be allowed
+        dialogs.calls                      # [(name, args, kwargs)] without the parent argument
+        dialogs.texts("error")             # the message texts shown so far
+    """
+
+    def __init__(self, monkeypatch):
+        self.calls: list[tuple[str, tuple, dict]] = []
+        self._answers: dict[str, list] = {name: [] for name in HELPERS}
+        for name in HELPERS:
+            monkeypatch.setattr(widgets, name, self._recorder(name))
+
+    def expect(self, name: str, *answers) -> None:
+        self._answers[name].extend(answers or [None])
+
+    def texts(self, name: str) -> list[str]:
+        return [args[0] for n, args, _ in self.calls if n == name]
+
+    def _recorder(self, name: str):
+        def record(parent, *args, **kwargs):
+            self.calls.append((name, args, kwargs))
+            if not self._answers[name]:
+                pytest.fail(f"unexpected call of widgets.{name}{args!r}")
+            return self._answers[name].pop(0)
+
+        return record
+
+
+@pytest.fixture(autouse=True)
+def dialogs(monkeypatch):
+    return Dialogs(monkeypatch)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def configured_app(qapp):
+    """The real Hebrew RTL theme, as in the application."""
+    configure_application(qapp)
+    return qapp
+
+
+@pytest.fixture
+def modal(qapp):
+    """Drives the next modal dialog: `modal(fn)` calls fn(dialog) as soon as a dialog is open (and exec() is
+    running). A watchdog rejects a dialog that fn leaves open, so a test cannot hang."""
+
+    def drive(fn) -> None:
+        state = {"tries": 0}
+
+        def poll() -> None:
+            dialog = QApplication.activeModalWidget()
+            if dialog is None:
+                state["tries"] += 1
+                if state["tries"] < 200:
+                    QTimer.singleShot(10, poll)
+                return
+            QTimer.singleShot(3000, lambda: dialog.reject() if shiboken6.isValid(dialog) and dialog.isVisible() else None)
+            try:
+                fn(dialog)
+            except BaseException:
+                dialog.reject()
+                raise
+
+        QTimer.singleShot(0, poll)
+
+    return drive
+
+
+@pytest.fixture
+def type_text():
+    """`type_text(widget, "שלום 12")` types like a user (one key press per character). QTest.keyClicks is not
+    usable for Hebrew: the process crashes (or types the wrong character)."""
+
+    def type_(widget: QWidget, text: str) -> None:
+        for char in text:
+            for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+                QApplication.sendEvent(widget, QKeyEvent(kind, 0, Qt.KeyboardModifier.NoModifier, char))
+
+    return type_
+
+
+@pytest.fixture
+def latin_leftovers():
+    """`latin_leftovers(widget)` -> the texts in a widget tree that contain Latin letters although they are not
+    the product name, a path or an id (values shown through ltr() / LtrLabel / LtrLineEdit are exempt)."""
+    isolated = re.compile("\u2066.*?\u2069", re.S)
+
+    def texts(w: QWidget) -> list[str]:
+        found = [w.toolTip(), w.accessibleName()]
+        if w.isWindow():
+            found.append(w.windowTitle())
+        if isinstance(w, (QLabel, QAbstractButton)):
+            found.append(w.text())
+        if isinstance(w, QLineEdit):
+            found.append(w.placeholderText())
+        if isinstance(w, QGroupBox):
+            found.append(w.title())
+        if isinstance(w, QTabBar):
+            found += [w.tabText(i) for i in range(w.count())]
+        if isinstance(w, QComboBox):
+            found += [w.itemText(i) for i in range(w.count())]
+        return found
+
+    def check(widget: QWidget) -> list[str]:
+        leftovers = []
+        for w in [widget, *widget.findChildren(QWidget)]:
+            if isinstance(w, (widgets.LtrLabel, widgets.LtrLineEdit)):
+                continue
+            for text in texts(w):
+                bare = isolated.sub("", text).replace(APP_NAME, "")
+                if re.search("[A-Za-z]", bare):
+                    leftovers.append(text)
+        return leftovers
+
+    return check
+
+
+@pytest.fixture
+def ctx(ws):
+    context = AppContext(ws)
+    yield context
+    context.deleteLater()
+
+
+@pytest.fixture
+def demo_ctx(demo_ws):
+    context = AppContext(demo_ws)
+    yield context
+    context.deleteLater()
+

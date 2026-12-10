@@ -1,0 +1,234 @@
+"""SQLite storage: the schema, creating a new database, opening an existing one, the default configuration.
+
+Opening never creates a database: `connect` uses `mode=rw`. Only `create_database` uses `mode=rwc`, and only for
+a temporary file that is renamed into place after it has been verified.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import struct
+from pathlib import Path
+
+from researchmanager import logic
+
+APPLICATION_ID = 0x52444D31  # "RDM1": tells our workspace databases apart from every other SQLite file
+USER_VERSION = 1
+
+_DATE_OK = "CHECK ({col} IS NULL OR date({col}) IS {col})"
+
+
+def _lookup(table: str, extra: str = "") -> str:
+    """The shape shared by every simple list (branches, departments, priorities, ...)."""
+    return f"""
+    CREATE TABLE {table} (
+        id INTEGER PRIMARY KEY,
+        name TEXT COLLATE NOCASE NOT NULL UNIQUE CHECK (trim(name) <> ''),
+        sort INTEGER NOT NULL,
+        archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)){extra}
+    ) STRICT;"""
+
+
+_KINDS = ", ".join(f"'{kind}'" for kind in logic.STATUS_KINDS)
+_TASK_DATES = ("received_date", "start_date", "original_due", "current_due", "completed_date")
+
+SCHEMA = (
+    """
+    CREATE TABLE setting (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;"""
+    + "".join(_lookup(t) for t in ("branch", "department", "grp", "subject", "task_type", "priority"))
+    + _lookup("status", f",\n        kind TEXT NOT NULL CHECK (kind IN ({_KINDS}))")
+    + _lookup("project", ",\n        folder TEXT NOT NULL DEFAULT ''")
+    + """
+    CREATE TABLE subtopic (
+        id INTEGER PRIMARY KEY,
+        subject_id INTEGER NOT NULL REFERENCES subject(id),
+        name TEXT COLLATE NOCASE NOT NULL CHECK (trim(name) <> ''),
+        sort INTEGER NOT NULL,
+        archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
+        UNIQUE (subject_id, name)
+    ) STRICT;
+
+    CREATE TABLE person (
+        id INTEGER PRIMARY KEY,
+        name TEXT COLLATE NOCASE NOT NULL UNIQUE CHECK (trim(name) <> ''),
+        branch_id INTEGER REFERENCES branch(id),
+        department_id INTEGER REFERENCES department(id),
+        group_id INTEGER REFERENCES grp(id),
+        archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1))
+    ) STRICT;
+
+    CREATE TABLE task_type_step (
+        id INTEGER PRIMARY KEY,
+        type_id INTEGER NOT NULL REFERENCES task_type(id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        title TEXT NOT NULL
+    ) STRICT;
+
+    CREATE TABLE task (
+        id INTEGER PRIMARY KEY,
+        title TEXT NOT NULL CHECK (trim(title) <> ''),
+        description TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        folder TEXT NOT NULL DEFAULT '',
+        type_id INTEGER REFERENCES task_type(id),
+        subject_id INTEGER REFERENCES subject(id),
+        subtopic_id INTEGER REFERENCES subtopic(id),
+        project_id INTEGER REFERENCES project(id),
+        issuer_id INTEGER REFERENCES person(id),
+        responsible_id INTEGER REFERENCES person(id),
+        branch_id INTEGER REFERENCES branch(id),
+        department_id INTEGER REFERENCES department(id),
+        group_id INTEGER REFERENCES grp(id),
+        priority_id INTEGER REFERENCES priority(id),
+        status_id INTEGER NOT NULL REFERENCES status(id),
+        """
+    + ",\n        ".join(f"{col} TEXT {_DATE_OK.format(col=col)}" for col in _TASK_DATES)
+    + """,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        archived_at TEXT
+    ) STRICT;
+
+    CREATE TABLE task_person (
+        task_id INTEGER NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+        person_id INTEGER NOT NULL REFERENCES person(id),
+        PRIMARY KEY (task_id, person_id)
+    ) STRICT;
+
+    CREATE TABLE task_step (
+        id INTEGER PRIMARY KEY,
+        task_id INTEGER NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1))
+    ) STRICT;
+
+    CREATE INDEX task_status ON task(status_id);
+    CREATE INDEX task_current_due ON task(current_due);
+    CREATE INDEX task_step_task ON task_step(task_id);
+    """
+)
+
+# Configuration every new workspace starts with (the user can edit all of it). Never organisational data.
+DEFAULT_PRIORITIES = ("קריטית", "גבוהה", "רגילה", "נמוכה")
+DEFAULT_TASK_TYPES = (
+    "משימה כללית", "מחקר ופיתוח", "ניהול ניסויים", "פיתוח הנדסי", "מחקר חישובי",
+    "רכש", "תחזוקה", "מנהלה", "תיעוד ודוחות", "משימה אישית",
+)  # fmt: skip
+EXPERIMENT_TYPE = "ניהול ניסויים"
+EXPERIMENT_STEPS = (
+    "הגדרת מטרת הניסוי",
+    "תכנון הניסוי",
+    "הכנות",
+    "ביצוע הניסוי",
+    "ניתוח תוצאות",
+    "סיכום ותיעוד",
+)
+
+
+def _uri(path: Path | str, mode: str) -> str:
+    """SQLite URI for a path. as_uri() percent-encodes spaces, Hebrew and # % & ; = + correctly."""
+    return Path(path).absolute().as_uri() + "?mode=" + mode
+
+
+def _open(path: Path | str, mode: str) -> sqlite3.Connection:
+    conn = sqlite3.connect(_uri(path, mode), uri=True)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    # DELETE journal: no -wal/-shm side files, which is friendlier to cloud and network folders
+    conn.execute("PRAGMA journal_mode = DELETE")
+    conn.execute("PRAGMA synchronous = FULL")
+    conn.execute("PRAGMA busy_timeout = 5000")
+    return conn
+
+
+def connect(path: Path | str) -> sqlite3.Connection:
+    """Open an EXISTING database for reading and writing. Fails (never creates) when the file is missing."""
+    return _open(path, "rw")
+
+
+def create_database(path: Path | str, name: str) -> None:
+    """Create a new workspace database at `path`, which must not exist yet.
+
+    The database is built in `<path>.creating`, verified, and only then renamed into place (the rename fails if
+    the target appeared in the meantime), so a half-built file is never mistaken for a workspace.
+    """
+    path = Path(path)
+    if path.exists():
+        raise FileExistsError(str(path))
+    building = path.with_name(path.name + ".creating")
+    building.unlink(missing_ok=True)  # left over from an interrupted creation
+    conn = _open(building, "rwc")
+    try:
+        conn.executescript(SCHEMA)
+        _seed(conn, name)
+        conn.execute(f"PRAGMA application_id = {APPLICATION_ID}")
+        conn.execute(f"PRAGMA user_version = {USER_VERSION}")
+        if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise sqlite3.DatabaseError("integrity check failed for the new database")
+        conn.close()
+        os.rename(building, path)
+    except BaseException:
+        conn.close()
+        building.unlink(missing_ok=True)
+        raise
+
+
+def _seed(conn: sqlite3.Connection, name: str) -> None:
+    with conn:
+        conn.executemany(
+            "INSERT INTO status (name, sort, kind) VALUES (?, ?, ?)",
+            [(label, i, kind) for i, (kind, label) in enumerate(logic.KIND_LABELS.items(), 1)],
+        )
+        conn.executemany(
+            "INSERT INTO priority (name, sort) VALUES (?, ?)",
+            [(p, i) for i, p in enumerate(DEFAULT_PRIORITIES, 1)],
+        )
+        conn.executemany(
+            "INSERT INTO task_type (name, sort) VALUES (?, ?)",
+            [(t, i) for i, t in enumerate(DEFAULT_TASK_TYPES, 1)],
+        )
+        type_id = conn.execute("SELECT id FROM task_type WHERE name = ?", (EXPERIMENT_TYPE,)).fetchone()[0]
+        conn.executemany(
+            "INSERT INTO task_type_step (type_id, position, title) VALUES (?, ?, ?)",
+            [(type_id, i, title) for i, title in enumerate(EXPERIMENT_STEPS, 1)],
+        )
+        conn.executemany(
+            "INSERT INTO setting (key, value) VALUES (?, ?)",
+            [
+                ("workspace_name", name),
+                ("warn_days", str(logic.DEFAULT_WARN_DAYS)),
+                ("urgency_rules", json.dumps(logic.DEFAULT_URGENCY)),
+                ("urgent_limit", str(logic.DEFAULT_URGENT_LIMIT)),
+            ],
+        )
+
+
+def read_header(path: Path | str) -> tuple[int, int] | None:
+    """(application_id, user_version) from the first bytes of the file; None when it is not a SQLite database.
+
+    Reads the file header only: nothing is opened as a database, so nothing can be created or changed.
+    """
+    with open(path, "rb") as f:
+        header = f.read(100)
+    if len(header) < 100 or not header.startswith(b"SQLite format 3\x00"):
+        return None
+    (user_version,) = struct.unpack(">i", header[60:64])
+    (application_id,) = struct.unpack(">I", header[68:72])
+    return application_id, user_version
+
+
+def is_intact(path: Path | str) -> bool:
+    """True when SQLite's quick_check passes. Uses its own short-lived connection (safe in a worker thread)."""
+    try:
+        conn = _open(path, "rw")
+    except sqlite3.Error:
+        return False
+    try:
+        return conn.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+    except sqlite3.Error:
+        return False
+    finally:
+        conn.close()

@@ -1,0 +1,254 @@
+"""TasksPage: the full task table with search, filters, column choice and the row actions (spec section 17)."""
+
+from __future__ import annotations
+
+import importlib
+from dataclasses import replace
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QMenu, QPushButton, QVBoxLayout, QWidget
+
+from researchmanager.logic import TaskRow
+from researchmanager.repo import UserError
+from researchmanager.ui import widgets
+from researchmanager.ui.app import COLORS, icon, resource_path
+from researchmanager.ui.filters import FilterPanel
+from researchmanager.ui.task_table import COLUMNS, TaskTable
+from researchmanager.ui.widgets import SearchBox
+
+
+class _ColumnMenu(QMenu):
+    """A menu whose checkable entries toggle without closing it, so several columns can be changed in one go."""
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt override
+        action = self.actionAt(event.position().toPoint())
+        if action is not None and action.isCheckable() and action.isEnabled():
+            action.trigger()
+        else:
+            super().mouseReleaseEvent(event)
+
+
+ARCHIVED_MARK = "(בארכיון) "  # in front of the title of an archived task, so a long title cannot hide it
+CHEVRON = resource_path("icons/chevron-down.svg").as_posix()
+# the drop-down arrow of the columns button: at the end of the text, not at the bottom edge
+COLUMNS_BUTTON_QSS = (
+    "QPushButton { padding-left: 28px; } QPushButton::menu-indicator { "
+    f'image: url("{CHEVRON}"); subcontrol-origin: padding; subcontrol-position: center left; left: 8px; '
+    "width: 12px; height: 12px; }"
+)
+
+
+def _count_text(shown: int, total: int) -> str:
+    return f"{'משימה אחת' if shown == 1 else f'{shown} משימות'} מתוך {total}"
+
+
+def _open_steps_text(count: int) -> str:
+    return "שלב אחד שלא הושלם" if count == 1 else f"{count} שלבים שלא הושלמו"
+
+
+class TasksPage(QWidget):
+    """Search, filters and the table of tasks. Double click or Enter edits a task, the context menu (or the
+    menu key) offers the other actions, Delete archives. The page redraws itself when the data or the shared
+    filters change and keeps the selected tasks selected."""
+
+    def __init__(self, ctx, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.ctx = ctx
+        self.search = SearchBox(placeholder="חיפוש משימות...")
+        self.search.setMaximumWidth(420)
+        self.add_button = QPushButton(icon("plus", COLORS["accent_text"]), "הוספת משימה")
+        self.add_button.setObjectName("primary")
+        self.archive_toggle = QCheckBox("הצג ארכיון")
+        self.columns_button = QPushButton(icon("columns"), "עמודות")
+        self.columns_button.setStyleSheet(COLUMNS_BUTTON_QSS)
+        self.export_button = QPushButton(icon("file-export"), "ייצוא משימות מסוננות")
+        self.filter_panel = FilterPanel(ctx)
+        self.table = TaskTable()
+        self.count_label = QLabel()
+        self.count_label.setObjectName("muted")
+
+        self.columns_menu = _ColumnMenu(self)
+        self._column_actions = {}
+        for key, title, *_ in COLUMNS:
+            action = self.columns_menu.addAction(title)
+            action.setCheckable(True)
+            action.toggled.connect(self._columns_chosen)
+            self._column_actions[key] = action
+        self.columns_button.setMenu(self.columns_menu)
+        saved = [key for key in ctx.workspace.prefs.get("task_columns", []) if isinstance(key, str)]
+        if saved:
+            self.table.set_visible_columns(saved)
+        self._update_column_actions()
+
+        bar = QHBoxLayout()
+        bar.setSpacing(8)
+        bar.addWidget(self.add_button)
+        bar.addWidget(self.search, 1)
+        bar.addStretch(1)
+        bar.addWidget(self.archive_toggle)
+        bar.addWidget(self.columns_button)
+        bar.addWidget(self.export_button)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 12)
+        layout.setSpacing(12)
+        layout.addLayout(bar)
+        layout.addWidget(self.filter_panel)
+        layout.addWidget(self.table, 1)
+        layout.addWidget(self.count_label)
+
+        self.add_button.clicked.connect(lambda: ctx.edit_task(None, self))
+        self.export_button.clicked.connect(self._export)
+        self.archive_toggle.toggled.connect(lambda _checked: self.refresh())
+        self.columns_menu.aboutToShow.connect(self._update_column_actions)
+        self.search.text_changed.connect(lambda text: ctx.filters.set(text=text))
+        self.table.task_activated.connect(self.edit_task)
+        self.table.context_requested.connect(self._show_menu)
+        delete = QShortcut(QKeySequence.StandardKey.Delete, self.table)
+        delete.setContext(Qt.ShortcutContext.WidgetShortcut)
+        delete.activated.connect(lambda: self.set_archived(self.table.selected_ids(), True))
+        ctx.filters.changed.connect(self._filters_changed)
+        ctx.data_changed.connect(self.refresh)
+        self.refresh()
+
+    # ---- showing the tasks ------------------------------------------------------------------------------
+
+    def refresh(self) -> None:
+        """Shows the tasks that match the shared filters (the selected tasks stay selected)."""
+        show_archived = self.archive_toggle.isChecked()
+        rows = [replace(r, title=ARCHIVED_MARK + r.title) if r.archived else r for r in self.ctx.filtered(show_archived)]
+        self.table.set_rows(rows)
+        total = sum(1 for r in self.ctx.tasks() if show_archived or not r.archived)
+        self.count_label.setText(_count_text(len(rows), total))
+
+    def _filters_changed(self) -> None:
+        """The shared filters changed (here, in the filter panel or in the header): mirror the search text."""
+        text = self.ctx.filters.value.text
+        if self.search.text() != text:
+            self.search.setText(text)
+        self.refresh()
+
+    # ---- columns ----------------------------------------------------------------------------------------
+
+    def _update_column_actions(self) -> None:
+        """Ticks the visible columns; the last visible column cannot be switched off."""
+        visible = self.table.visible_columns()
+        for key, action in self._column_actions.items():
+            action.blockSignals(True)
+            action.setChecked(key in visible)
+            action.setEnabled(not (key in visible and len(visible) == 1))
+            action.blockSignals(False)
+
+    def _columns_chosen(self) -> None:
+        keys = [key for key, action in self._column_actions.items() if action.isChecked()]
+        self.table.set_visible_columns(keys)
+        self._update_column_actions()
+        self.ctx.workspace.prefs["task_columns"] = self.table.visible_columns()
+        try:
+            self.ctx.workspace.save_prefs()
+        except UserError as error:
+            widgets.error(self, str(error))
+
+    # ---- actions on tasks -------------------------------------------------------------------------------
+
+    def _rows(self, ids: list[int]) -> list[TaskRow]:
+        by_id = {row.id: row for row in self.ctx.tasks()}
+        return [by_id[i] for i in ids if i in by_id]
+
+    def edit_task(self, task_id: int) -> None:
+        self.ctx.edit_task(task_id, self)
+
+    def _export(self) -> None:
+        # imported when needed: the Excel code (openpyxl) is not loaded until the first export
+        excel_ui = importlib.import_module("researchmanager.ui.excel_ui")
+        excel_ui.export_tasks_dialog(self.ctx, self, filtered=True)
+
+    def mark_done(self, ids: list[int]) -> None:
+        """Marks the open tasks among `ids` as completed; asks once what to do with unfinished steps."""
+        rows = [r for r in self._rows(ids) if r.is_open]
+        if not rows:
+            return
+        unfinished = [r for r in rows if r.steps_done < r.steps_total]
+        finish_steps = False
+        if unfinished:
+            if len(rows) == 1:
+                intro = f"במשימה יש {_open_steps_text(unfinished[0].steps_total - unfinished[0].steps_done)}."
+            else:
+                intro = f"ב־{len(unfinished)} מהמשימות שנבחרו יש שלבים שלא הושלמו."
+            question = f"{intro}\nלהשלים גם את כל השלבים?"
+            answer = widgets.choose(self, question, ["השלם הכול", "השאר את השלבים", "ביטול"])
+            if answer not in (0, 1):
+                return
+            finish_steps = answer == 0
+        repo = self.ctx.repo
+        try:
+            with repo.transaction():  # all or nothing
+                for row in rows:
+                    if finish_steps and row.steps_done < row.steps_total:
+                        for step in repo.get_task(row.id)["steps"]:
+                            repo.set_step_done(step["id"], True)
+                    repo.set_task_done(row.id)
+        except UserError as error:
+            widgets.error(self, str(error))
+
+    def set_archived(self, ids: list[int], archive: bool) -> None:
+        """Moves the tasks among `ids` to the archive (or back) after a confirmation."""
+        rows = [r for r in self._rows(ids) if r.archived != archive]
+        if not rows:
+            return
+        if len(rows) == 1:
+            what = f'את המשימה "{rows[0].title[:60]}"'
+        else:
+            what = f"{len(rows)} משימות"
+        if archive:
+            question = f"להעביר {what} לארכיון?\nהמשימות יוסתרו מהרשימות ומהסיכומים, ואפשר לשחזר אותן בכל עת."
+        else:
+            question = f"לשחזר {what} מהארכיון?"
+        if not widgets.ask(self, question, yes="העברה לארכיון" if archive else "שחזור", no="ביטול"):
+            return
+        repo = self.ctx.repo
+        try:
+            with repo.transaction():
+                for row in rows:
+                    repo.set_task_archived(row.id, archive)
+        except UserError as error:
+            widgets.error(self, str(error))
+
+    def open_folder(self, task_id: int) -> None:
+        """Opens the task's linked folder in Explorer (checked in a worker thread, never here)."""
+        for row in self._rows([task_id]):
+            if row.folder.strip():
+                widgets.open_folder_in_explorer(self, row.folder.strip())
+
+    # ---- context menu -----------------------------------------------------------------------------------
+
+    def _show_menu(self, task_id: int, pos) -> None:
+        ids = self.table.selected_ids()
+        if task_id not in ids:
+            self.table.select_id(task_id)
+            ids = [task_id]
+        menu = self._build_menu(ids)
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        menu.popup(pos)
+
+    def _build_menu(self, ids: list[int]) -> QMenu:
+        """The context menu for these tasks (what is not possible for them is disabled)."""
+        rows = self._rows(ids)
+        single = len(rows) == 1
+        all_archived = bool(rows) and all(r.archived for r in rows)
+        menu = QMenu(self)
+        edit = menu.addAction(icon("pencil"), "עריכה")
+        edit.setEnabled(single)
+        edit.triggered.connect(lambda: self.edit_task(ids[0]))
+        done = menu.addAction(icon("circle-check"), "סימון כהושלמה")
+        done.setEnabled(any(r.is_open for r in rows))
+        done.triggered.connect(lambda: self.mark_done(ids))
+        if all_archived:
+            archive = menu.addAction(icon("restore"), "שחזור מארכיון")
+        else:
+            archive = menu.addAction(icon("archive"), "העברה לארכיון")
+        archive.triggered.connect(lambda: self.set_archived(ids, not all_archived))
+        folder = menu.addAction(icon("folder-open"), "פתיחת התיקייה המשויכת")
+        folder.setEnabled(single and bool(rows[0].folder.strip()))
+        folder.triggered.connect(lambda: self.open_folder(ids[0]))
+        return menu
