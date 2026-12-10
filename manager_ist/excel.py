@@ -24,7 +24,7 @@ from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-from manager_ist import APP_NAME, logic
+from manager_ist import APP_NAME, db, logic
 from manager_ist.repo import LOOKUPS, Repo, UserError
 from manager_ist.workspace import Workspace
 
@@ -248,7 +248,7 @@ def write_project_template(
     `statuses` and `priorities` are the names to list as valid; they default to those of a new workspace.
     """
     statuses = statuses or list(logic.KIND_LABELS.values())
-    priorities = priorities or ["קריטית", "גבוהה", "רגילה", "נמוכה"]
+    priorities = priorities or list(db.DEFAULT_PRIORITIES)
     wb = Workbook()
     wb.properties.creator = APP_NAME
     notes = wb.active

@@ -13,13 +13,22 @@ import shiboken6
 from PySide6.QtCore import QDate, QPoint, QPointF, Qt, QThread
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QCalendarWidget, QDateEdit, QLabel, QToolButton, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QCalendarWidget,
+    QDateEdit,
+    QDialogButtonBox,
+    QLabel,
+    QToolButton,
+    QWidget,
+)
 
 from manager_ist.ui import widgets
 from manager_ist.ui.widgets import LtrLabel, LtrLineEdit, NullableDateEdit, SearchBox, ltr
 
 # The real helpers: the autouse `dialogs` fixture replaces the module attributes during every test.
 real_say, real_ask, real_error, real_choose = widgets.say, widgets.ask, widgets.error, widgets.choose
+real_ask_text = widgets.ask_text
 real_pick_folder, real_pick_open_file, real_pick_save_file = (
     widgets.pick_folder,
     widgets.pick_open_file,
@@ -383,6 +392,58 @@ def test_choose_enter_picks_the_default_and_escape_gives_none(modal):
     assert real_choose(None, "מה לעשות?", ["א", "ב", "ג"]) is None
     modal(lambda box: box.close())
     assert real_choose(None, "מה לעשות?", ["א", "ב"]) is None
+
+
+def ok_button(box):
+    return box.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok)
+
+
+def test_ask_text_returns_the_text_without_the_outer_spaces(modal):
+    seen = {}
+
+    def answer(box):
+        ok = ok_button(box)
+        seen.update(
+            title=box.windowTitle(), label=box.labelText(), ok=ok.text(), cancel=box.findChild(QDialogButtonBox)
+            .button(QDialogButtonBox.StandardButton.Cancel).text(), flags=box.windowFlags(), empty_enabled=ok.isEnabled(),
+        )
+        box.setTextValue("  דנה  כהן ")
+        seen["typed_enabled"] = ok.isEnabled()
+        ok.click()
+
+    modal(answer)
+    assert real_ask_text(None, "אדם חדש", "שם האדם:") == "דנה  כהן"
+    assert (seen["title"], seen["label"], seen["ok"], seen["cancel"]) == ("אדם חדש", "שם האדם:", "אישור", "ביטול")
+    assert seen["flags"] & Qt.WindowType.WindowMinMaxButtonsHint  # every window can be minimised and maximised
+    assert seen["empty_enabled"] is False and seen["typed_enabled"] is True  # OK needs some text
+
+
+def test_ask_text_does_not_accept_blank_text(modal):
+    def blank(box):
+        box.setTextValue("   ")
+        assert not ok_button(box).isEnabled()
+        QTest.keyClick(box, Qt.Key.Key_Return)  # Enter must not accept it either
+        assert box.isVisible()
+        box.reject()
+
+    modal(blank)
+    assert real_ask_text(None, "אדם חדש", "שם האדם:") is None
+
+
+def test_ask_text_cancel_and_escape_give_none(modal):
+    def typed_then(close):
+        def act(box):
+            box.setTextValue("דנה")
+            close(box)
+
+        return act
+
+    modal(typed_then(lambda box: box.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Cancel).click()))
+    assert real_ask_text(None, "אדם חדש", "שם האדם:") is None
+    modal(typed_then(lambda box: QTest.keyClick(box, Qt.Key.Key_Escape)))
+    assert real_ask_text(None, "אדם חדש", "שם האדם:") is None
+    modal(typed_then(lambda box: box.close()))
+    assert real_ask_text(None, "אדם חדש", "שם האדם:") is None
 
 
 def test_error_shows_details_only_when_given(modal):

@@ -266,7 +266,7 @@ def test_move_buttons_follow_the_selection(page, qtbot):
 
 def test_selection_is_kept_when_the_page_refreshes(page, ctx, qtbot):
     editor = page.editors["priority"]
-    pick(editor, "רגילה")
+    pick(editor, "בינוני")
     selected = editor.current_id()
     ctx.repo.add_item("priority", "זמנית")
     settle(qtbot)
@@ -296,7 +296,7 @@ def test_keyboard_enter_adds_and_escape_clears(page, qtbot):
 
 def test_in_place_rename_with_the_real_editor(page, qtbot):
     editor = page.editors["priority"]
-    row = names(editor).index("נמוכה")
+    row = names(editor).index("ללא דחיפות")  # the last one
     editor.table.setCurrentCell(row, 0)
     editor.table.editItem(editor.table.item(row, 0))
     line = editor.table.viewport().findChild(QLineEdit)
@@ -636,7 +636,7 @@ def test_status_kind_is_chosen_and_changed(page, ctx, qtbot):
     add(editor, qtbot, "בבדיקה", kind="waiting")
     assert [s["kind"] for s in repo.list_items("status") if s["name"] == "בבדיקה"] == ["waiting"]
     combo = kind_combo(editor, "בבדיקה")
-    assert combo.currentText() == "ממתין"
+    assert combo.currentText() == "ממתין לאישור"
     combo.setCurrentIndex(combo.findData("blocked"))
     settle(qtbot)
     assert [s["kind"] for s in repo.list_items("status") if s["name"] == "בבדיקה"] == ["blocked"]
@@ -704,10 +704,10 @@ def test_another_status_of_the_kind_allows_archiving_the_first(page, ctx, qtbot,
 
 def test_other_statuses_can_be_archived_freely(page, ctx, qtbot):
     editor = page.editors["status"]
-    pick(editor, "ממתין")
+    pick(editor, "ממתין לאישור")
     editor.archive_button.click()
     settle(qtbot)
-    assert shown_error(editor) is None and "ממתין" not in names(editor)
+    assert shown_error(editor) is None and "ממתין לאישור" not in names(editor)
 
 
 # ------------------------------------------------------------------------------------------------ priorities
@@ -716,15 +716,15 @@ def test_other_statuses_can_be_archived_freely(page, ctx, qtbot):
 def test_priority_order_is_the_importance(page, ctx, qtbot):
     repo = ctx.repo
     editor = page.editors["priority"]
-    assert names(editor) == ["קריטית", "גבוהה", "רגילה", "נמוכה"]  # the first is the most important
-    low = next(p["id"] for p in repo.list_items("priority") if p["name"] == "נמוכה")
+    assert names(editor) == ["מיידי", "גבוה", "בינוני", "נמוך", "ללא דחיפות"]  # the first is the most important
+    low = next(p["id"] for p in repo.list_items("priority") if p["name"] == "ללא דחיפות")
     repo.save_task({"title": "משימה", "priority_id": low}, [], [])
-    assert ctx.tasks()[0].priority_rank == 4
-    pick(editor, "נמוכה")
-    for _ in range(3):
+    assert ctx.tasks()[0].priority_rank == 5
+    pick(editor, "ללא דחיפות")
+    for _ in range(4):
         editor.up_button.click()
         settle(qtbot)
-    assert names(editor)[0] == "נמוכה"
+    assert names(editor)[0] == "ללא דחיפות"
     assert ctx.tasks()[0].priority_rank == 1
 
 
@@ -747,7 +747,7 @@ def make_tasks(repo):
     """Three open tasks whose urgent order depends on the rules."""
     today = date.today()
     priorities = {p["name"]: p["id"] for p in repo.list_items("priority")}
-    for title, priority, days in (("רחוקה וקריטית", "קריטית", 10), ("מאוחרת ונמוכה", "נמוכה", -5), ("קרובה וגבוהה", "גבוהה", 1)):
+    for title, priority, days in (("רחוקה ומיידית", "מיידי", 10), ("מאוחרת ונמוכה", "נמוך", -5), ("קרובה וגבוהה", "גבוה", 1)):
         repo.save_task(
             {"title": title, "priority_id": priorities[priority], "current_due": (today + timedelta(days=days)).isoformat()},
             [],
@@ -774,7 +774,7 @@ def test_urgency_lists_every_criterion_enabled_ones_first(page, ctx):
 def test_urgency_rules_are_persisted_and_change_the_urgent_order(page, ctx, qtbot):
     repo = ctx.repo
     make_tasks(repo)
-    assert urgent_titles(ctx) == ["מאוחרת ונמוכה", "רחוקה וקריטית", "קרובה וגבוהה"]  # overdue first, then priority
+    assert urgent_titles(ctx) == ["מאוחרת ונמוכה", "רחוקה ומיידית", "קרובה וגבוהה"]  # overdue first, then priority
     urgency = open_section(page, "כללי דחיפות")
     for key in ("overdue", "overdue_days", "days_left"):  # leave only the priority
         urgency.rules.item(rule_keys(urgency).index(key)).setCheckState(Qt.CheckState.Unchecked)
@@ -782,7 +782,7 @@ def test_urgency_rules_are_persisted_and_change_the_urgent_order(page, ctx, qtbo
     assert repo.urgency_rules() == ["priority"]
     assert checked(urgency) == ["priority"]
     assert rule_keys(urgency)[0] == "priority"
-    assert urgent_titles(ctx) == ["רחוקה וקריטית", "קרובה וגבוהה", "מאוחרת ונמוכה"]
+    assert urgent_titles(ctx) == ["רחוקה ומיידית", "קרובה וגבוהה", "מאוחרת ונמוכה"]
     assert urgency.preview.text().startswith("סדר הרשימה הדחופה: עדיפות")
 
     urgency.rules.item(rule_keys(urgency).index("days_left")).setCheckState(Qt.CheckState.Checked)
@@ -793,7 +793,7 @@ def test_urgency_rules_are_persisted_and_change_the_urgent_order(page, ctx, qtbo
     settle(qtbot)
     assert repo.urgency_rules() == ["days_left", "priority"]
     assert urgency.rules.currentItem().data(Qt.ItemDataRole.UserRole) == "days_left"  # the selection follows it
-    assert urgent_titles(ctx) == ["מאוחרת ונמוכה", "קרובה וגבוהה", "רחוקה וקריטית"]
+    assert urgent_titles(ctx) == ["מאוחרת ונמוכה", "קרובה וגבוהה", "רחוקה ומיידית"]
     urgency.down_button.click()
     settle(qtbot)
     assert repo.urgency_rules() == ["priority", "days_left"]

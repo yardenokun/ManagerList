@@ -133,14 +133,14 @@ def test_workspace_name_is_trimmed_and_required(repo):
 def test_default_lists(repo):
     assert [s["name"] for s in repo.list_items("status")] == [
         "טרם החל",
+        "ממתין לאישור",
         "בתהליך",
-        "ממתין",
         "מעוכב",
         "הושלם",
         "בוטל",
     ]
     assert [s["kind"] for s in repo.list_items("status")] == list(logic.STATUS_KINDS)
-    assert [p["name"] for p in repo.list_items("priority")] == ["קריטית", "גבוהה", "רגילה", "נמוכה"]
+    assert [p["name"] for p in repo.list_items("priority")] == ["מיידי", "גבוה", "בינוני", "נמוך", "ללא דחיפות"]
     assert len(repo.list_items("task_type")) == 10
     for table in ("subject", "project"):
         assert repo.list_items(table) == []
@@ -204,7 +204,7 @@ def test_duplicate_names_are_refused_in_every_list(repo):
         assert errors(repo.add_item, table, "שם") == "שם זה כבר קיים"
         assert errors(repo.add_item, table, "  שם  ") == "שם זה כבר קיים"
         assert len(repo.list_items(table)) == 1
-    assert errors(repo.add_item, "priority", "קריטית") == "שם זה כבר קיים"
+    assert errors(repo.add_item, "priority", "מיידי") == "שם זה כבר קיים"
     assert errors(repo.add_item, "task_type", "רכש") == "שם זה כבר קיים"
     assert errors(repo.add_item, "status", "הושלם", kind="done") == "שם זה כבר קיים"
 
@@ -640,7 +640,7 @@ def test_every_field_round_trips(repo):
         "נושא",
         "תת",
         "פרויקט",
-        "קריטית",
+        "מיידי",
     )
 
 
@@ -815,7 +815,7 @@ def test_missing_status_defaults_to_the_first_active_status(repo):
     assert repo.get_task(new_task(repo, "x"))["status_id"] == first
     repo.add_item("status", "טרם החל (חדש)", kind="not_started")  # now the first one may be archived
     repo.set_archived("status", first, True)
-    assert repo.get_task(new_task(repo, "y"))["status_id"] == status_id(repo, "in_progress")
+    assert repo.get_task(new_task(repo, "y"))["status_id"] == status_id(repo, "waiting")  # the next one in the list
     with repo.conn:  # a database edited outside the application
         repo.conn.execute("UPDATE status SET archived = 1")
     errors(repo.save_task, {"title": "z"}, [], [])
@@ -1120,14 +1120,14 @@ def test_all_tasks_builds_complete_rows(repo):
     )
     assert (row.priority_id, row.priority_name, row.priority_rank) == (
         prio[2]["id"],
-        "רגילה",
+        "בינוני",
         prio[2]["sort"],
     )
     assert (row.status_id, row.status_name, row.status_kind, row.status_rank) == (
         waiting,
-        "ממתין",
+        "ממתין לאישור",
         "waiting",
-        3,
+        2,
     )
     assert (row.received_date, row.start_date, row.original_due, row.current_due) == (
         "2026-06-01",
@@ -1389,7 +1389,7 @@ def test_demo_tasks_cover_every_case(demo_ws):
     today = date.today()
     rows = demo_ws.repo.all_tasks(today)
     assert {r.status_kind for r in rows} == set(logic.STATUS_KINDS)
-    assert {r.priority_name for r in rows} >= {"קריטית", "גבוהה", "רגילה", "נמוכה"}
+    assert {r.priority_name for r in rows} >= {"מיידי", "גבוה", "בינוני", "נמוך"}
     assert any(r.priority_id is None for r in rows)
     assert {r.deadline for r in rows} == {"none", "ok", "soon", "overdue", "closed"}
     assert any(r.status_kind == "in_progress" and r.deadline == "overdue" for r in rows)  # both at once

@@ -505,7 +505,7 @@ def test_auto_map_of_our_own_export_covers_every_import_field(seeded, tmp_path):
 
 
 def test_a_valid_row_has_no_messages(ws):
-    [result] = check(ws.repo, line(title="משימה תקינה", status="בתהליך", priority="גבוהה"))
+    [result] = check(ws.repo, line(title="משימה תקינה", status="בתהליך", priority="גבוה"))
     assert (result.status, result.messages, result.creates, result.row) == ("ok", [], [], 2)
     assert result.values["title"] == "משימה תקינה"
 
@@ -549,7 +549,7 @@ def test_unknown_status_and_priority_make_the_row_invalid(ws):
         ws.repo,
         line(title="א", status="בבדיקה"),
         line(title="ב", priority="דחופה מאוד"),
-        line(title="ג", status="בתהליך", priority="נמוכה"),
+        line(title="ג", status="בתהליך", priority="נמוך"),
     )
     assert [r.status for r in results] == ["error", "error", "ok"]
     assert "בבדיקה" in results[0].messages[0] and "סטטוס" in results[0].messages[0]
@@ -558,9 +558,8 @@ def test_unknown_status_and_priority_make_the_row_invalid(ws):
 
 
 def test_status_and_priority_names_are_matched_after_normalisation(ws):
-    [result] = check(ws.repo, line(title="א", status="  בתהליך ", priority="נמוכה"))
+    [result] = check(ws.repo, line(title="א", status="  בתהליך ", priority="נמוך"))
     assert result.status == "ok"
-    ws.repo.add_item("status", "ממתין לאישור", kind="waiting")
     [result] = check(ws.repo, line(title="א", status="ממתין  לאישור"))
     assert result.status == "ok"
 
@@ -637,7 +636,7 @@ def test_archived_items_cannot_be_used(ws):
         line(title="ג", project="פרויקט ישן"),
         line(title="ד", responsible="איש ישן"),
         line(title="ה", participants="איש ישן"),
-        line(title="ו", priority="קריטית"),
+        line(title="ו", priority="מיידי"),
     ]
     results = check(repo, *rows)
     assert [r.status for r in results] == ["error"] * 6
@@ -791,7 +790,7 @@ def test_commit_creates_the_tasks_and_what_they_need(ws):
             start="2026-11-02",
             original_due="2026-12-01",
             current_due=datetime(2026, 12, 20),
-            priority="גבוהה",
+            priority="גבוה",
             status="בתהליך",
             steps="✓ שלב א\nשלב ב",
         ),
@@ -816,7 +815,7 @@ def test_commit_creates_the_tasks_and_what_they_need(ws):
     assert (full.received_date, full.start_date, full.original_due, full.current_due) == (
         "2026-11-01", "2026-11-02", "2026-12-01", "2026-12-20",
     )  # fmt: skip
-    assert (full.priority_name, full.status_name, full.steps_done, full.steps_total) == ("גבוהה", "בתהליך", 1, 2)
+    assert (full.priority_name, full.status_name, full.steps_done, full.steps_total) == ("גבוה", "בתהליך", 1, 2)
     task = repo.get_task(full.id)
     assert sorted(p["name"] for p in repo.list_people() if p["id"] in task["participants"]) == ["דנה אלון", "נועה"]
     assert [(s["title"], s["done"]) for s in task["steps"]] == [("שלב א", True), ("שלב ב", False)]
@@ -1022,7 +1021,7 @@ def test_template_defaults_list_the_standard_statuses_and_priorities(tmp_path):
     path = tmp_path / "template.xlsx"
     excel.write_project_template(path)
     text = "\n".join(str(c.value) for c in load_workbook(path)["הוראות"]["A"] if c.value)
-    for name in ("טרם החל", "בתהליך", "הושלם", "בוטל", "קריטית", "גבוהה", "רגילה", "נמוכה"):
+    for name in ("טרם החל", "בתהליך", "הושלם", "בוטל", "ממתין לאישור", "מיידי", "גבוה", "בינוני", "נמוך", "ללא דחיפות"):
         assert name in text
 
 

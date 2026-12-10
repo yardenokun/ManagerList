@@ -133,7 +133,7 @@ def test_lookup_choices_mark_archived_items_and_list_active_ones_first(panel, da
     for field in ("responsible_id", "issuer_id"):  # people: active and archived ones, archived marked
         assert texts(panel.combos[field]) == ["הכל", "דנה כהן", "יוסי לוי", "מיכל אברהם" + ARCHIVED]
     assert panel.combos["responsible_id"].findData(data.michal) > 0
-    assert "בתהליך" in texts(panel.combos["status_id"]) and "קריטית" in texts(panel.combos["priority_id"])
+    assert "בתהליך" in texts(panel.combos["status_id"]) and "מיידי" in texts(panel.combos["priority_id"])
     assert "ניהול ניסויים" in texts(panel.combos["type_id"])
 
 

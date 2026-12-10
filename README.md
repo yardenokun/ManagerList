@@ -18,7 +18,9 @@ Requirements: [docs/PHASE1_SPEC.md](docs/PHASE1_SPEC.md) (the user's words). Des
   configurable ordering, compact task table), tasks (sortable, searchable, filterable, configurable columns, mark done,
   archive, open the linked folder, export the filtered tasks) and settings (11 sections: people, projects, task types, default steps, subjects and subtopics, statuses, priority orders, urgency rules,
   alerts and deadlines, paths and folders (with "back up now"), display).
-- **Task dialog:** all listed fields, execution steps, save / save and add another / cancel.
+- **Task dialog:** all listed fields, execution steps, save / save and add another / cancel. The folder sits at the top,
+  under the status; saving a task without a folder asks for one (it can be skipped). The responsible list ends with
+  "אחר..." and the issuer has a "+" button: both ask for the name of a new person.
 - **Excel:** export all or filtered tasks, refresh the workspace workbook, import with preview, column mapping,
   duplicate handling and an approval step, a documented project template.
 - **Colours:** a button in the sidebar (and one on the launcher) switches the whole program between the light theme and a dark grey one; the choice is remembered in `%LOCALAPPDATA%\Manager-ist\app_settings.json`. The native Windows file and folder pickers are drawn by Windows; they were not looked at in the dark theme.
@@ -36,19 +38,19 @@ All of this ran on one machine: Windows 11 Home x64, 16 GB, 10 December 2026.
 
 | Check | Result |
 |---|---|
-| `uv run pytest -q` (offscreen Qt) | 1676 tests, all passed, 0 failed, 0 skipped |
+| `uv run pytest -q` (offscreen Qt) | 1695 tests, all passed, 0 failed, 0 skipped |
 | `uv run ruff check .` | clean |
-| `dist\Manager-ist.exe` | one file, 37.4 MB (37,410,662 bytes), SHA-256 in `dist\SHA256SUMS.txt` |
+| `dist\Manager-ist.exe` | one file, 37.4 MB (37,415,036 bytes), SHA-256 in `dist\SHA256SUMS.txt` |
 | Bundle audit (`packaging\build_check.py`) | OK: Qt Windows plugin, SVG, SQLite, Excel library, Hebrew translation, icon set present; no test code, no database files, no ssl / tkinter |
 | `Manager-ist.exe --self-test` | passed (7 checks: SQLite, rules, Qt and icons, Excel round trip, backup and reopen, main window painting, no network modules loaded) |
 | Without administrator rights | the test session was not elevated (Medium integrity), so tests, build, exe self-test and start-up all ran without them; creating a workspace in `C:\Program Files` or `C:\Windows` gives a Hebrew message and leaves nothing behind; a read-only database opens and a save gives a Hebrew message |
-| Start-up to first window (the exe, three runs) | 1.45 / 1.45 / 1.40 s |
+| Start-up to first window (the exe, three runs) | 2.30 / 2.20 / 2.22 s (this build, measured right after it was made; the previous build measured 1.4 s on the same PC, the cause was not investigated, nothing in this change runs at start-up) |
 | Dark theme in the exe | the exe started in the remembered dark theme (dark window and title bar); the theme button of the launcher was clicked in the real exe through UI Automation: window and title bar switched to dark and back and the choice was saved (to a temporary settings folder). The main window of the exe is painted in both themes by `--self-test`. Looked at on this PC only (Windows 11) |
 | Name of the exe | Windows shows the Hebrew product name in the file properties and `Manager-ist.exe` as the original file name; the launcher window title is "מנהל-יסט"; a copy renamed to `מנהל-יסט.exe` also ran and passed its self-test (checked on the previous build; the file name does not matter to the program) |
 
 **Not verified:** Windows 10 on a clean machine, a managed computer's own rules (software allow-lists, a blocked or read-only `%TEMP%`, SmartScreen or antivirus on an unsigned exe), native file dialogs (tests replace them), opening the exported
 files in real Microsoft Excel, high-DPI scaling, a really unreachable network share, emoji rendering. The tests drive real Qt widgets without a display; a person has not yet clicked
-through the finished exe.
+through the finished exe. The new people prompt ("אחר..." and the "+" button) and the folder question were tested with real widgets offscreen (the question boxes are replaced by test doubles, the text box itself is tested for real) but not clicked in the finished exe.
 
 ## Run, test, build (developer machine)
 

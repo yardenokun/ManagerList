@@ -19,8 +19,11 @@ from PySide6.QtWidgets import (
     QCalendarWidget,
     QDateEdit,
     QDateTimeEdit,
+    QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -271,6 +274,24 @@ def choose(parent, text: str, buttons: list[str], default: int = 0) -> int | Non
     box.setEscapeButton(cancel)
     box.exec()
     return made.index(box.clickedButton()) if box.clickedButton() in made else None
+
+
+def ask_text(parent, title: str, label: str) -> str | None:
+    """Small box asking for one line of text. Returns it stripped, or None when cancelled (OK needs some text)."""
+    box = QInputDialog(parent)
+    box.setWindowTitle(title)
+    box.setLabelText(label)
+    box.setOkButtonText("אישור")
+    box.setCancelButtonText("ביטול")
+    box.setWindowFlags(box.windowFlags() | Qt.WindowType.WindowMinMaxButtonsHint)
+    box.setMinimumWidth(360)
+    ok = box.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok)
+    ok.setObjectName("primary")
+    ok.setEnabled(False)
+    box.textValueChanged.connect(lambda text: ok.setEnabled(bool(text.strip())))
+    if box.exec() != QDialog.DialogCode.Accepted:
+        return None
+    return box.textValue().strip() or None
 
 
 # ------------------------------------------------------------------------------------------------ file pickers

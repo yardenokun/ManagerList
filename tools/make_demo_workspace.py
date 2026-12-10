@@ -182,7 +182,7 @@ def _add_tasks(repo: Repo, rng: random.Random, today: date, people: list[int], p
             "project_id": project_id,
             "issuer_id": rng.choice(others) if i % 11 != 3 else None,
             "responsible_id": responsible,
-            "priority_id": rng.choices(priority_ids, weights=(1, 3, 5, 2))[0] if i % 20 != 9 else None,
+            "priority_id": rng.choices(priority_ids, weights=(1, 3, 5, 2, 1))[0] if i % 20 != 9 else None,
             "status_id": status_ids[kind],
             **_dates(rng, today, kind, warn_days),
         }

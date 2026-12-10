@@ -15,11 +15,11 @@ from datetime import date, datetime
 # --------------------------------------------------------------------------------------------------
 
 # Every editable status has one of these kinds. The kind (not the name) drives all calculations.
-STATUS_KINDS = ("not_started", "in_progress", "waiting", "blocked", "done", "cancelled")
+STATUS_KINDS = ("not_started", "waiting", "in_progress", "blocked", "done", "cancelled")
 KIND_LABELS = {
     "not_started": "טרם החל",
+    "waiting": "ממתין לאישור",
     "in_progress": "בתהליך",
-    "waiting": "ממתין",
     "blocked": "מעוכב",
     "done": "הושלם",
     "cancelled": "בוטל",

@@ -93,11 +93,12 @@ task_step(id, task_id REFERENCES task ON DELETE CASCADE, position INTEGER NOT NU
           done INTEGER NOT NULL DEFAULT 0 CHECK(done IN (0,1)))
 ```
 Create indexes only where a query needs them (task.status_id, task.current_due, task_step.task_id).
-**Defaults seeded into every new workspace (configuration, not data):** 6 statuses (טרם החל / בתהליך / ממתין / מעוכב /
-הושלם / בוטל with kinds not_started / in_progress / waiting / blocked / done / cancelled), 4 priorities (קריטית, גבוהה,
-רגילה, נמוכה), the 10 starter task types of spec §14 with the 6 default steps for ניהול ניסויים, `warn_days=3`,
+**Defaults seeded into every new workspace (configuration, not data):** 6 statuses (טרם החל / ממתין לאישור / בתהליך /
+מעוכב / הושלם / בוטל with kinds not_started / waiting / in_progress / blocked / done / cancelled), 5 priorities (מיידי,
+גבוה, בינוני, נמוך, ללא דחיפות), the 10 starter task types of spec §14 with the 6 default steps for ניהול ניסויים, `warn_days=3`,
 `urgency_rules=logic.DEFAULT_URGENCY`, `urgent_limit=8`. **No** people, subjects, projects or tasks:
-nothing organisational is hard-coded and real workspaces never contain demo data.
+nothing organisational is hard-coded and real workspaces never contain demo data. An existing workspace keeps the
+lists it has (they are the user's data and editable in settings); only new workspaces get these defaults.
 **Opening never creates or replaces a database**: `open` uses SQLite URI `mode=rw` (fails if the file is missing);
 only `create` uses `mode=rwc`, and only for a path that does not exist yet (build in `workspace.db.creating`,
 integrity-check, then `os.replace`/rename).

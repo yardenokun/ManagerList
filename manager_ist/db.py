@@ -109,7 +109,7 @@ SCHEMA = (
 )
 
 # Configuration every new workspace starts with (the user can edit all of it). Never organisational data.
-DEFAULT_PRIORITIES = ("קריטית", "גבוהה", "רגילה", "נמוכה")
+DEFAULT_PRIORITIES = ("מיידי", "גבוה", "בינוני", "נמוך", "ללא דחיפות")
 DEFAULT_TASK_TYPES = (
     "משימה כללית", "מחקר ופיתוח", "ניהול ניסויים", "פיתוח הנדסי", "מחקר חישובי",
     "רכש", "תחזוקה", "מנהלה", "תיעוד ודוחות", "משימה אישית",

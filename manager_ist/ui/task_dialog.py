@@ -31,12 +31,15 @@ from manager_ist import logic
 from manager_ist.repo import UserError
 from manager_ist.ui import widgets
 from manager_ist.ui.app import COLORS, DEADLINE_COLORS, icon
+from manager_ist.ui.settings_lists import make_tool_button
 from manager_ist.ui.widgets import LtrLineEdit, NullableDateEdit, SearchBox, ltr
 
 ARCHIVED = " (בארכיון)"
 SAVED = "המשימה נשמרה"
 SAVED_MS = 3000  # how long that message stays
 NO_CHOICE = "ללא"
+OTHER_PERSON = "אחר..."  # the last entry of the responsible list: opens a box to type a new person
+ADD_PERSON = "add-person"  # its item data (a person's data is an id)
 
 # task column -> Hebrew label and the list the choices come from (a lookup table of the repo, or "person")
 CHOICES = {
@@ -78,8 +81,12 @@ def _text_box(height: int = 0) -> QPlainTextEdit:
     return box
 
 
-def _set_items(combo: QComboBox, items: list[dict], selected: int | None, optional: bool = True) -> None:
-    """Choices of a combo box: the active items, plus the selected one when it is archived (marked)."""
+def _set_items(
+    combo: QComboBox, items: list[dict], selected: int | None, optional: bool = True, other: bool = False
+) -> None:
+    """Choices of a combo box: the active items, plus the selected one when it is archived (marked).
+
+    `other` adds the last entry "אחר..." (data ADD_PERSON) for typing a new person."""
     combo.blockSignals(True)
     combo.clear()
     if optional:
@@ -87,6 +94,8 @@ def _set_items(combo: QComboBox, items: list[dict], selected: int | None, option
     for item in items:
         if not item["archived"] or item["id"] == selected:
             combo.addItem(item["name"] + (ARCHIVED if item["archived"] else ""), item["id"])
+    if other:
+        combo.addItem(OTHER_PERSON, ADD_PERSON)
     combo.setCurrentIndex(max(combo.findData(selected), 0))
     combo.view().setMinimumWidth(combo.view().sizeHintForColumn(0) + 32)  # the list may be wider than the box
     combo.blockSignals(False)
@@ -242,11 +251,12 @@ class TaskDialog(QDialog):
         self.saved_ids: list[int] = []
         self._quiet = True  # True while the form is filled in: the fields do not react to each other
         self._original_follows = False  # the original due date copies the current one until it is set by hand
+        self._responsible: int | None = None  # the responsible person chosen last (what "אחר..." falls back to)
         self.setWindowTitle("הוספת משימה" if task_id is None else f"עריכת משימה #{task_id}")
         self.setModal(True)
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowMinMaxButtonsHint)
-        self.setMinimumSize(780, 560)
-        self.resize(820, 590)
+        self.setMinimumSize(780, 600)
+        self.resize(820, 640)
         self._statuses = {s["id"]: s for s in self.repo.list_items("status", include_archived=True)}
         self._people = {p["id"]: p for p in self.repo.list_people(include_archived=True)}
         self._build()
@@ -261,6 +271,11 @@ class TaskDialog(QDialog):
         self.notes = _text_box(120)
         self.folder = LtrLineEdit()
         self.folder.setPlaceholderText("לא נבחרה תיקייה")
+        self.browse_button = _button("בחירת תיקייה...", "folder")
+        self.browse_button.clicked.connect(self._browse)
+        self.open_button = _button("פתח תיקייה", "folder-open")
+        self.open_button.clicked.connect(lambda: widgets.open_folder_in_explorer(self, self.folder.text().strip()))
+        self.add_issuer_button = make_tool_button("plus", "הוספת אדם חדש", lambda: self._add_person("issuer_id"))
         self.participants = QListWidget()
         self.participant_search = SearchBox(placeholder="חיפוש אדם...")
         self.steps = StepsEditor()
@@ -278,7 +293,7 @@ class TaskDialog(QDialog):
         self.tabs.addTab(self._people_tab(), "אחריות")
         self.tabs.addTab(self._dates_tab(), "תאריכים")
         self.tabs.addTab(self._steps_tab(), "שלבי ביצוע")
-        self.tabs.addTab(self._notes_tab(), "הערות ותיקייה")
+        self.tabs.addTab(self._notes_tab(), "הערות")
 
         self.message = QLabel()  # error (red), warning (amber) or "saved" (green); never takes extra room
         self.message.setWordWrap(True)
@@ -333,7 +348,7 @@ class TaskDialog(QDialog):
         self._pair(grid, row, column, LABELS[field], self.combos.get(field) or self.dates[field])
 
     def _essentials(self) -> QGridLayout:
-        """What is always visible: title, type, responsible, current due date, priority, status."""
+        """What is always visible: title, type, responsible, current due date, priority, status, folder."""
         grid = self._grid()
         self.title.setAccessibleName("שם המשימה")
         title_label = QLabel(f'שם המשימה <span style="color:{COLORS["danger"]}">*</span>')
@@ -347,6 +362,14 @@ class TaskDialog(QDialog):
         self._field(grid, 2, 2, "priority_id")
         self._field(grid, 3, 0, "status_id")
         grid.addWidget(self.due_note, 3, 2, 1, 2)
+        caption = QLabel("תיקייה")
+        caption.setBuddy(self.folder)
+        folder_row = QHBoxLayout()
+        folder_row.addWidget(self.folder, 1)
+        folder_row.addWidget(self.browse_button)
+        folder_row.addWidget(self.open_button)
+        grid.addWidget(caption, 4, 0)
+        grid.addLayout(folder_row, 4, 1, 1, 3)
         return grid
 
     def _details_tab(self) -> QWidget:
@@ -362,7 +385,13 @@ class TaskDialog(QDialog):
     def _people_tab(self) -> QWidget:
         page = QWidget()
         grid = self._grid(page)
-        self._field(grid, 0, 0, "issuer_id")
+        caption = QLabel(LABELS["issuer_id"])
+        caption.setBuddy(self.combos["issuer_id"])
+        issuer_row = QHBoxLayout()
+        issuer_row.addWidget(self.combos["issuer_id"], 1)
+        issuer_row.addWidget(self.add_issuer_button)
+        grid.addWidget(caption, 0, 0)
+        grid.addLayout(issuer_row, 0, 1, 1, 3)
         self._pair(grid, 1, 0, "משתתפים נוספים", self.participant_search, span=3)
         grid.addWidget(self.participants, 2, 0, 1, 4)
         grid.setRowStretch(2, 1)
@@ -397,19 +426,9 @@ class TaskDialog(QDialog):
 
     def _notes_tab(self) -> QWidget:
         page = QWidget()
-        self.browse_button = _button("בחירת תיקייה...", "folder")
-        self.browse_button.clicked.connect(self._browse)
-        self.open_button = _button("פתח תיקייה", "folder-open")
-        self.open_button.clicked.connect(lambda: widgets.open_folder_in_explorer(self, self.folder.text().strip()))
         grid = self._grid(page)
         self._pair(grid, 0, 0, "הערות", self.notes, span=3)
-        self._pair(grid, 1, 0, "תיקייה משויכת", self.folder, span=3)
-        buttons = QHBoxLayout()
-        buttons.addWidget(self.browse_button)
-        buttons.addWidget(self.open_button)
-        buttons.addStretch(1)
-        grid.addLayout(buttons, 2, 1, 1, 3)
-        grid.setRowStretch(3, 1)
+        grid.setRowStretch(1, 1)
         return page
 
     def _set_tab_order(self) -> None:
@@ -417,14 +436,14 @@ class TaskDialog(QDialog):
         combos, dates, steps = self.combos, self.dates, self.steps
         order = [
             self.title, combos["type_id"], combos["responsible_id"], dates["current_due"], combos["priority_id"],
-            combos["status_id"], self.tabs,
+            combos["status_id"], self.folder, self.browse_button, self.open_button, self.tabs,
             self.description, combos["subject_id"], combos["subtopic_id"], combos["project_id"],
-            combos["issuer_id"],
+            combos["issuer_id"], self.add_issuer_button,
             self.participant_search, self.participants,
             dates["received_date"], dates["start_date"], dates["original_due"], dates["completed_date"],
             steps.new_step, steps.add_button, steps.list, steps.remove_button, steps.up_button,
             steps.down_button, self.copy_steps, self.copy_button,
-            self.notes, self.folder, self.browse_button, self.open_button,
+            self.notes,
             self.save_button, self.save_more_button, self.cancel_button,
         ]  # fmt: skip
         chain = []
@@ -472,7 +491,10 @@ class TaskDialog(QDialog):
         self.open_button.setEnabled(bool(self.folder.text().strip()))
         for field, (_label_text, source) in CHOICES.items():
             items = self.repo.list_people(True) if source == "person" else self.repo.list_items(source, True)
-            _set_items(self.combos[field], items, task.get(field), optional=field != "status_id")
+            _set_items(
+                self.combos[field], items, task.get(field), optional=field != "status_id", other=field == "responsible_id"
+            )
+        self._responsible = self.combos["responsible_id"].currentData()
         self._fill_subtopics(task.get("subtopic_id"))
         for field, edit in self.dates.items():
             edit.set_date_iso(task.get(field))
@@ -529,9 +551,54 @@ class TaskDialog(QDialog):
             self._fill_subtopics(self.combos["subtopic_id"].currentData())
 
     def _responsible_changed(self) -> None:
-        """People are not listed twice: the responsible person is not offered as an additional participant."""
-        if not self._quiet:
+        """"אחר..." asks for a new person. People are not listed twice: the responsible person is not offered as
+        an additional participant."""
+        if self._quiet:
+            return
+        combo = self.combos["responsible_id"]
+        if combo.currentData() == ADD_PERSON:  # not inside the combo's own signal: its list is still closing
+            QTimer.singleShot(0, self, lambda: self._add_person("responsible_id"))
+        else:
+            self._responsible = combo.currentData()
             self._filter_participants()
+
+    def _add_person(self, field: str) -> None:
+        """Asks for the name of a new person (responsible: "אחר...", issuer: the plus button) and selects them.
+
+        A name that exists already selects that person; a refusal (empty, archived) or a cancel keeps the choice."""
+        combo = self.combos[field]
+        keep = self._responsible if field == "responsible_id" else combo.currentData()
+        name = widgets.ask_text(self, "אדם חדש", "שם האדם:")
+        person_id = self._person_named(name) if name else None
+        self._refresh_people(field, keep if person_id is None else person_id)
+        if person_id is not None:
+            self._edited()
+
+    def _person_named(self, name: str) -> int | None:
+        """The id of the person called `name` (added when there is none); None, with a message, when refused."""
+        wanted = logic.norm(name)
+        for person in self._people.values():
+            if logic.norm(person["name"]) == wanted:
+                if person["archived"]:
+                    self._show("האדם הזה נמצא בארכיון. אפשר להחזיר אותו בהגדרות", "error")
+                    return None
+                return person["id"]
+        try:
+            return self.repo.add_person(name)
+        except UserError as error:
+            self._show(str(error), "error")
+            return None
+
+    def _refresh_people(self, field: str, selected: int | None) -> None:
+        """Reloads every list of people: `field` shows `selected`, the other combo and the ticks keep their choice."""
+        _data, ticked, _steps = self._collect()
+        self._people = {p["id"]: p for p in self.repo.list_people(include_archived=True)}
+        people = list(self._people.values())
+        for name in ("issuer_id", "responsible_id"):
+            current = selected if name == field else self.combos[name].currentData()
+            _set_items(self.combos[name], people, current, other=name == "responsible_id")
+        self._responsible = self.combos["responsible_id"].currentData()
+        self._fill_participants(ticked)
 
     def _sync_status(self) -> None:
         """The completion date exists only for a status of kind 'done' (and starts as today)."""
@@ -620,8 +687,22 @@ class TaskDialog(QDialog):
         ]
         return data, people, self.steps.steps()
 
+    def _folder_chosen(self) -> bool:
+        """A task without a folder: asks for one. True = go on saving (a folder was picked, or none is wanted)."""
+        answer = widgets.choose(
+            self, "לא נבחרה תיקייה למשימה.\nלבחור תיקייה עכשיו?", ["בחירת תיקייה...", "שמירה בלי תיקייה"]
+        )
+        if answer == 0:
+            self._browse()
+            return bool(self.folder.text().strip())
+        return answer == 1
+
     def _save(self, add_another: bool) -> None:
         data, participants, steps = self._collect()
+        if data["title"].strip() and not data["folder"].strip() and not self._folder_chosen():
+            self.folder.setFocus()
+            return
+        data["folder"] = self.folder.text()  # the prompt may have set it
         try:
             task_id = self.repo.save_task(data, participants, steps)
         except UserError as error:

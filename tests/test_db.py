@@ -85,11 +85,11 @@ def test_every_connection_has_the_required_pragmas(conn):
 def test_default_configuration_is_seeded(conn):
     statuses = [(r["name"], r["kind"], r["sort"]) for r in conn.execute("SELECT * FROM status ORDER BY sort")]
     assert statuses == [
-        ("טרם החל", "not_started", 1), ("בתהליך", "in_progress", 2), ("ממתין", "waiting", 3),
+        ("טרם החל", "not_started", 1), ("ממתין לאישור", "waiting", 2), ("בתהליך", "in_progress", 3),
         ("מעוכב", "blocked", 4), ("הושלם", "done", 5), ("בוטל", "cancelled", 6),
     ]  # fmt: skip
     priorities = [r["name"] for r in conn.execute("SELECT name FROM priority ORDER BY sort")]
-    assert priorities == ["קריטית", "גבוהה", "רגילה", "נמוכה"]
+    assert priorities == ["מיידי", "גבוה", "בינוני", "נמוך", "ללא דחיפות"]
     types = [r["name"] for r in conn.execute("SELECT name FROM task_type ORDER BY sort")]
     assert types == [
         "משימה כללית", "מחקר ופיתוח", "ניהול ניסויים", "פיתוח הנדסי", "מחקר חישובי",

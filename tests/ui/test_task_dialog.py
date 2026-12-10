@@ -89,7 +89,7 @@ def org(ctx) -> SimpleNamespace:
     o.experiments, o.general = types["ניהול ניסויים"], types["משימה כללית"]
     statuses = {s["kind"]: s["id"] for s in r.list_items("status")}
     o.not_started, o.in_progress, o.done = statuses["not_started"], statuses["in_progress"], statuses["done"]
-    o.high = next(p["id"] for p in r.list_items("priority") if p["name"] == "גבוהה")
+    o.high = next(p["id"] for p in r.list_items("priority") if p["name"] == "גבוה")
     return o
 
 
@@ -122,10 +122,10 @@ def test_new_task_dialog_starts_with_the_defaults(ctx, org, qtbot):
 
 def test_default_status_skips_archived_and_follows_the_order(ctx, org, qtbot):
     statuses = ctx.repo.list_items("status")
-    ctx.repo.add_item("status", "ממתין לאישור", kind="not_started")
+    ctx.repo.add_item("status", "טרם התחיל", kind="not_started")
     ctx.repo.set_archived("status", statuses[0]["id"], True)  # "טרם החל" is archived now
     dlg = new_dialog(ctx, qtbot)
-    assert dlg.combos["status_id"].currentText() == "ממתין לאישור"
+    assert dlg.combos["status_id"].currentText() == "טרם התחיל"
     assert "טרם החל" not in offered(dlg.combos["status_id"])
 
 
@@ -155,7 +155,7 @@ def test_create_with_everything(ctx, org, qtbot):
     pick(dlg.combos["issuer_id"], "יוסי לוי")
     pick(dlg.combos["responsible_id"], "דנה כהן")
     tick(dlg, "אלון נחום")
-    pick(dlg.combos["priority_id"], "גבוהה")
+    pick(dlg.combos["priority_id"], "גבוה")
     pick(dlg.combos["status_id"], "בתהליך")
     for field, value in (("received_date", "2026-11-01"), ("start_date", "2026-11-05"),
                          ("current_due", "2026-12-20")):  # fmt: skip
@@ -272,6 +272,127 @@ def test_issuer_and_responsible_may_be_the_same_person_or_empty(ctx, org, qtbot)
     assert task["issuer_id"] == task["responsible_id"] == org.dana
 
 
+# ------------------------------------------------------------------------------------------------ new people
+
+
+def other(dlg, qtbot) -> None:
+    """Chooses "אחר..." in the responsible list; the box opens from the event loop, not inside the combo's signal."""
+    pick(dlg.combos["responsible_id"], task_dialog.OTHER_PERSON)
+    qtbot.wait(20)
+
+
+def test_the_responsible_list_ends_with_other_and_the_issuer_has_a_plus(ctx, org, qtbot):
+    dlg = new_dialog(ctx, qtbot)
+    responsible = dlg.combos["responsible_id"]
+    assert offered(responsible) == ["ללא", "אלון נחום", "דנה כהן", "יוסי לוי", "אחר..."]
+    assert responsible.itemData(responsible.count() - 1) == task_dialog.ADD_PERSON
+    assert offered(dlg.combos["issuer_id"]) == ["ללא", "אלון נחום", "דנה כהן", "יוסי לוי"]  # no "אחר..." here
+    assert dlg.add_issuer_button.toolTip() == "הוספת אדם חדש"
+    assert dlg.add_issuer_button.accessibleName() == "הוספת אדם חדש"
+
+
+def test_other_adds_a_person_and_selects_them_everywhere(ctx, org, qtbot, dialogs):
+    dlg = new_dialog(ctx, qtbot)
+    pick(dlg.combos["issuer_id"], "יוסי לוי")
+    tick(dlg, "אלון נחום")
+    dialogs.expect("ask_text", "  רונית שמש ")
+    other(dlg, qtbot)
+    assert dialogs.calls == [("ask_text", ("אדם חדש", "שם האדם:"), {})]
+    new_id = next(p["id"] for p in ctx.repo.list_people() if p["name"] == "רונית שמש")
+    assert dlg.combos["responsible_id"].currentData() == new_id
+    assert dlg.combos["issuer_id"].currentText() == "יוסי לוי"  # the other choices stay
+    assert "רונית שמש" in offered(dlg.combos["issuer_id"])
+    assert offered(dlg.combos["responsible_id"])[-1] == "אחר..."
+    items = people_items(dlg)
+    assert items["רונית שמש"].isHidden()  # the responsible person is never an additional participant
+    assert items["אלון נחום"].checkState() == Qt.CheckState.Checked
+    dlg.title.setText("עם אדם חדש")
+    dlg.save_button.click()
+    task = ctx.repo.get_task(dlg.saved_ids[0])
+    assert (task["responsible_id"], task["issuer_id"], task["participants"]) == (new_id, org.yossi, [org.alon])
+
+
+def test_other_cancelled_keeps_the_previous_choice(ctx, org, qtbot, dialogs):
+    dlg = new_dialog(ctx, qtbot)
+    pick(dlg.combos["responsible_id"], "דנה כהן")
+    people = ctx.repo.list_people(True)
+    dialogs.expect("ask_text", None)
+    other(dlg, qtbot)
+    assert dlg.combos["responsible_id"].currentText() == "דנה כהן"
+    assert ctx.repo.list_people(True) == people
+    assert people_items(dlg)["דנה כהן"].isHidden()  # still the responsible person
+    dlg.title.setText("x")
+    dlg.save_button.click()
+    assert ctx.repo.get_task(dlg.saved_ids[0])["responsible_id"] == org.dana
+
+
+def test_other_with_a_name_that_exists_selects_that_person(ctx, org, qtbot, dialogs):
+    dlg = new_dialog(ctx, qtbot)
+    people = ctx.repo.list_people(True)
+    dialogs.expect("ask_text", "  דנה   כהן ")
+    other(dlg, qtbot)
+    assert dlg.combos["responsible_id"].currentData() == org.dana
+    assert ctx.repo.list_people(True) == people  # nobody was added twice
+    assert dlg.message.text() == ""
+
+
+def test_other_with_the_name_of_an_archived_person_is_refused(ctx, org, qtbot, dialogs):
+    dlg = new_dialog(ctx, qtbot)
+    pick(dlg.combos["responsible_id"], "יוסי לוי")
+    dialogs.expect("ask_text", "מיכל אברהם")
+    other(dlg, qtbot)
+    assert dlg.combos["responsible_id"].currentText() == "יוסי לוי"
+    assert "בארכיון" in dlg.message.text()
+    assert len(ctx.repo.list_people(True)) == 4
+
+
+def test_other_with_a_name_the_repository_refuses_shows_the_error(ctx, org, qtbot, dialogs):
+    dlg = new_dialog(ctx, qtbot)
+    dialogs.expect("ask_text", "   ")
+    other(dlg, qtbot)
+    assert dlg.combos["responsible_id"].currentText() == "ללא"
+    assert dlg.message.text() == "השם הוא שדה חובה"
+    assert len(ctx.repo.list_people(True)) == 4
+
+
+def test_the_plus_next_to_the_issuer_adds_a_person(ctx, org, qtbot, dialogs):
+    dlg = new_dialog(ctx, qtbot)
+    pick(dlg.combos["responsible_id"], "דנה כהן")
+    dialogs.expect("ask_text", "נועה בר")
+    dlg.add_issuer_button.click()
+    assert dlg.combos["issuer_id"].currentText() == "נועה בר"
+    assert dlg.combos["responsible_id"].currentText() == "דנה כהן"
+    assert "נועה בר" in offered(dlg.combos["responsible_id"]) and "נועה בר" in people_items(dlg)
+    pick(dlg.combos["issuer_id"], "יוסי לוי")
+    dialogs.expect("ask_text", None)  # cancelled: the issuer stays
+    dlg.add_issuer_button.click()
+    assert dlg.combos["issuer_id"].currentText() == "יוסי לוי"
+    dialogs.expect("ask_text", "דנה כהן")  # a known name selects that person
+    dlg.add_issuer_button.click()
+    assert dlg.combos["issuer_id"].currentData() == org.dana
+    assert len(ctx.repo.list_people()) == 4  # 3 active before, plus "נועה בר" only
+
+
+def test_a_person_added_in_the_form_stays_when_the_form_is_cancelled(ctx, org, qtbot, dialogs):
+    dlg = new_dialog(ctx, qtbot)
+    dialogs.expect("ask_text", "גיל ירדני")
+    dlg.add_issuer_button.click()
+    dialogs.expect("ask", True)  # "close and give up the changes"
+    dlg.reject()
+    assert "גיל ירדני" in [p["name"] for p in ctx.repo.list_people()]  # a person is not part of the task
+
+
+def test_other_works_when_editing_a_task(ctx, org, qtbot, dialogs):
+    task_id = ctx.repo.save_task({"title": "קיימת", "responsible_id": org.dana, "folder": "C:\\x"}, [org.alon], [])
+    dlg = new_dialog(ctx, qtbot, task_id)
+    dialogs.expect("ask_text", "תמר פז")
+    other(dlg, qtbot)
+    dlg.save_button.click()
+    task = ctx.repo.get_task(task_id)
+    assert ctx.repo.list_people()[-1]["name"] == "תמר פז"
+    assert task["responsible_id"] == ctx.repo.list_people()[-1]["id"] and task["participants"] == [org.alon]
+
+
 # ------------------------------------------------------------------------------------------------ people
 
 
@@ -334,7 +455,7 @@ def test_archived_people_and_items_are_offered_only_when_already_selected(ctx, o
 def test_choosing_the_responsible_person_fills_in_nothing_else(ctx, org, qtbot):
     dlg = new_dialog(ctx, qtbot)
     pick(dlg.combos["project_id"], "פרויקט אלפא")
-    pick(dlg.combos["priority_id"], "גבוהה")
+    pick(dlg.combos["priority_id"], "גבוה")
     before = {field: combo.currentData() for field, combo in dlg.combos.items() if field != "responsible_id"}
     for name in ("דנה כהן", "אלון נחום", "ללא"):
         pick(dlg.combos["responsible_id"], name)
@@ -363,7 +484,7 @@ def test_the_people_tab_holds_the_issuer_the_search_and_the_list(ctx, org, qtbot
     dlg.show()
     qtbot.waitExposed(dlg)
     assert [dlg.tabs.tabText(i) for i in range(dlg.tabs.count())] == [
-        "פרטים", "אחריות", "תאריכים", "שלבי ביצוע", "הערות ותיקייה"]  # fmt: skip
+        "פרטים", "אחריות", "תאריכים", "שלבי ביצוע", "הערות"]  # fmt: skip
     dlg.tabs.setCurrentIndex(1)
     qtbot.wait(10)
     page = dlg.tabs.currentWidget()
@@ -373,6 +494,7 @@ def test_the_people_tab_holds_the_issuer_the_search_and_the_list(ctx, org, qtbot
     assert tops[0] < tops[1] < tops[2]
     labels = [label.text() for label in page.findChildren(QLabel)]
     assert labels == ["נותן המשימה", "משתתפים נוספים"]
+    assert page.isAncestorOf(dlg.add_issuer_button) and dlg.add_issuer_button.isVisible()
     dlg.hide()
 
 
@@ -383,7 +505,7 @@ def test_tab_visits_the_people_tab_in_reading_order(ctx, org, qtbot):
     qtbot.waitExposed(dlg)
     dlg.tabs.setCurrentIndex(1)
     qtbot.wait(10)
-    wanted = [dlg.combos["issuer_id"], dlg.participant_search, dlg.participants]
+    wanted = [dlg.combos["issuer_id"], dlg.add_issuer_button, dlg.participant_search, dlg.participants]
     chain, widget = [], dlg.combos["issuer_id"]
     while widget not in chain:
         chain.append(widget)
@@ -730,7 +852,7 @@ def test_save_and_add_another_keeps_the_context_and_clears_the_rest(ctx, org, qt
     pick(dlg.combos["project_id"], "פרויקט אלפא")
     pick(dlg.combos["issuer_id"], "יוסי לוי")
     pick(dlg.combos["responsible_id"], "דנה כהן")
-    pick(dlg.combos["priority_id"], "גבוהה")
+    pick(dlg.combos["priority_id"], "גבוה")
     pick(dlg.combos["status_id"], "בתהליך")
     tick(dlg, "אלון נחום")
     dlg.dates["current_due"].set_date_iso("2026-12-20")
@@ -755,7 +877,7 @@ def test_save_and_add_another_keeps_the_context_and_clears_the_rest(ctx, org, qt
             "issuer_id", "responsible_id", "priority_id")}  # fmt: skip
     assert kept == {"type_id": "ניהול ניסויים", "subject_id": "חלבונים", "subtopic_id": "ביטוי",
                     "project_id": "פרויקט אלפא", "issuer_id": "יוסי לוי", "responsible_id": "דנה כהן",
-                    "priority_id": "גבוהה"}  # fmt: skip
+                    "priority_id": "גבוה"}  # fmt: skip
     assert len(step_texts(dlg)) == 6 and not any(s["done"] for s in dlg.steps.steps())  # fresh default steps
     assert dlg.cancel_button.text() == "סגירה"
     assert people_items(dlg)["דנה כהן"].isHidden()  # the kept responsible person is not offered again
@@ -833,7 +955,7 @@ def test_a_form_changed_back_is_not_dirty(ctx, org, qtbot, dialogs):
     dlg = new_dialog(ctx, qtbot)
     dlg.title.setText("שינוי")
     dlg.title.setText("")
-    pick(dlg.combos["priority_id"], "גבוהה")
+    pick(dlg.combos["priority_id"], "גבוה")
     pick(dlg.combos["priority_id"], "ללא")
     with qtbot.waitSignal(dlg.rejected, timeout=1000):
         dlg.cancel_button.click()
@@ -963,9 +1085,10 @@ def test_the_essentials_fit_without_scrolling(ctx, org, qtbot):
     dlg.resize(dlg.minimumSizeHint().expandedTo(dlg.size()))
     dlg.show()
     qtbot.waitExposed(dlg)
-    assert dlg.height() < 640 and dlg.sizeHint().height() < 640
+    assert dlg.height() < 700 and dlg.sizeHint().height() < 700  # fits a 1366x768 screen with the taskbar
     essentials = [dlg.title, dlg.combos["type_id"], dlg.combos["responsible_id"], dlg.dates["current_due"],
-                  dlg.combos["priority_id"], dlg.combos["status_id"]]  # fmt: skip
+                  dlg.combos["priority_id"], dlg.combos["status_id"], dlg.folder, dlg.browse_button,
+                  dlg.open_button]  # fmt: skip
     tabs_top = dlg.tabs.mapTo(dlg, dlg.tabs.rect().topLeft()).y()
     for widget in essentials:
         rect = widget.rect()
@@ -1021,6 +1144,28 @@ def test_every_tab_fits_the_smallest_window_without_overlap(ctx, org, qtbot):
 # ------------------------------------------------------------------------------------------------ folder
 
 
+def test_the_folder_sits_at_the_top_under_the_status(ctx, org, qtbot):
+    dlg = new_dialog(ctx, qtbot)
+    dlg.resize(dlg.minimumSize())
+    dlg.show()
+    qtbot.waitExposed(dlg)
+    status = dlg.combos["status_id"]
+    status_bottom = status.mapTo(dlg, status.rect().bottomLeft()).y()
+    tabs_top = dlg.tabs.mapTo(dlg, dlg.tabs.rect().topLeft()).y()
+    for widget in (dlg.folder, dlg.browse_button, dlg.open_button):
+        assert widget.isVisible() and not dlg.tabs.isAncestorOf(widget)  # not inside a tab
+        assert status_bottom < widget.mapTo(dlg, QPoint(0, 0)).y() < tabs_top
+    caption = next(label for label in dlg.findChildren(QLabel) if label.buddy() is dlg.folder)
+    assert caption.text() == "תיקייה"
+    row = [dlg.folder, dlg.browse_button, dlg.open_button]  # right to left in this form
+    lefts = [widget.mapTo(dlg, QPoint(0, 0)).x() for widget in row]
+    assert lefts[0] > lefts[1] > lefts[2]
+    assert dlg.folder.width() > 200  # the path field takes the free width
+    notes_tab = dlg.tabs.widget(dlg.tabs.count() - 1)
+    assert notes_tab.isAncestorOf(dlg.notes) and not notes_tab.isAncestorOf(dlg.folder)
+    dlg.hide()
+
+
 def test_folder_is_saved_as_typed_and_never_checked(ctx, org, qtbot, monkeypatch, dialogs):
     typed = "Z:\\no\\such\\folder\\תיקייה"
     touched = []
@@ -1057,6 +1202,77 @@ def test_browse_puts_the_chosen_folder_in_the_field(ctx, org, qtbot, dialogs):
     assert dlg.folder.text() == "E:\\other"
     starts = [kw.get("start", args[1] if len(args) > 1 else None) for n, args, kw in dialogs.calls]
     assert starts == [None, "D:\\Data\\מחקר", "D:\\Data\\מחקר"]  # the dialog starts in the current folder
+
+
+def test_saving_without_a_folder_asks_and_can_save_without_one(ctx, org, qtbot, dialogs):
+    dlg = new_dialog(ctx, qtbot)
+    dlg.title.setText("בלי תיקייה")
+    dialogs.expect("choose", 1)  # "שמירה בלי תיקייה"
+    dlg.save_button.click()
+    [(name, args, _)] = dialogs.calls
+    assert name == "choose" and args[0] == "לא נבחרה תיקייה למשימה.\nלבחור תיקייה עכשיו?"
+    assert args[1] == ["בחירת תיקייה...", "שמירה בלי תיקייה"]
+    assert dlg.result() == dlg.DialogCode.Accepted
+    assert ctx.repo.get_task(dlg.saved_ids[0])["folder"] == ""
+
+
+def test_the_folder_question_can_choose_a_folder_and_then_saves(ctx, org, qtbot, dialogs):
+    dlg = new_dialog(ctx, qtbot)
+    dlg.title.setText("עם בחירה")
+    dialogs.expect("choose", 0)
+    dialogs.expect("pick_folder", "D:\\Data\\אלפא")
+    dlg.save_button.click()
+    assert [name for name, _, _ in dialogs.calls] == ["choose", "pick_folder"]
+    assert dlg.folder.text() == "D:\\Data\\אלפא"
+    assert ctx.repo.get_task(dlg.saved_ids[0])["folder"] == "D:\\Data\\אלפא"
+
+
+def test_a_cancelled_picker_or_escape_keeps_the_dialog_open(ctx, org, qtbot, dialogs):
+    dlg = new_dialog(ctx, qtbot)
+    dlg.show()
+    qtbot.waitExposed(dlg)
+    dlg.title.setText("נשארים בחלון")
+    dialogs.expect("choose", 0, None)  # first "בחירת תיקייה..." then Esc
+    dialogs.expect("pick_folder", None)  # the picker is cancelled
+    dlg.save_button.click()
+    assert dlg.isVisible() and dlg.saved_ids == [] and ctx.tasks() == []
+    assert dlg.focusWidget() is dlg.folder  # back in the form, on the missing folder
+    dlg.save_button.click()  # Esc on the question
+    assert dlg.isVisible() and dlg.saved_ids == [] and ctx.tasks() == []
+    dlg.hide()
+
+
+def test_there_is_no_folder_question_with_a_folder_or_without_a_title(ctx, org, qtbot, dialogs, folder_asked):
+    dlg = new_dialog(ctx, qtbot)
+    dlg.title.setText("עם תיקייה")
+    dlg.folder.setText("C:\\Work")
+    dlg.save_button.click()
+    assert dlg.saved_ids and dialogs.calls == [] and folder_asked == []
+    empty = new_dialog(ctx, qtbot)
+    empty.save_button.click()  # no title: the title error comes first, the folder is not asked about
+    assert empty.saved_ids == [] and folder_asked == [] and empty.message.text() == "שם המשימה הוא שדה חובה"
+
+
+def test_a_whitespace_folder_counts_as_no_folder(ctx, org, qtbot, folder_asked):
+    dlg = new_dialog(ctx, qtbot)
+    dlg.title.setText("רווחים")
+    dlg.folder.setText("   ")
+    dlg.save_button.click()
+    assert len(folder_asked) == 1
+    assert ctx.repo.get_task(dlg.saved_ids[0])["folder"] == ""
+
+
+def test_every_task_without_a_folder_is_asked_about(ctx, org, qtbot, folder_asked):
+    dlg = new_dialog(ctx, qtbot)
+    dlg.title.setText("הראשונה")
+    dlg.save_more_button.click()
+    dlg.title.setText("השנייה")
+    dlg.save_more_button.click()
+    assert len(folder_asked) == 2 and len(dlg.saved_ids) == 2
+    task_id = ctx.repo.save_task({"title": "ישנה"}, [], [])
+    edit = new_dialog(ctx, qtbot, task_id)  # editing a task that has no folder asks too
+    edit.save_button.click()
+    assert len(folder_asked) == 3
 
 
 def test_open_folder_button_uses_the_explorer_helper(ctx, org, qtbot, monkeypatch):

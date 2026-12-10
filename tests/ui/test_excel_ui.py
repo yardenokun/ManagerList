@@ -40,11 +40,11 @@ def make_book(path, sheets: dict[str, list[list]]) -> str:
 HEADERS = ["שם המשימה", "אחראי משימה", "מועד יעד נוכחי", "סטטוס", "עדיפות", "פרויקט", "הערות", "עמודה מיותרת"]
 SAMPLE = [
     HEADERS,
-    ["יישור קרן", "דנה אלון", datetime(2026, 12, 31), "בתהליך", "גבוהה", "פרויקט חומרים", "", "x"],  # row 2: duplicate
-    ["כיול מד הספק", "יואב ברק", "15/01/2027", "בתהליך", "גבוהה", "פרויקט חומרים", "", ""],  # row 3: ok
+    ["יישור קרן", "דנה אלון", datetime(2026, 12, 31), "בתהליך", "גבוה", "פרויקט חומרים", "", "x"],  # row 2: duplicate
+    ["כיול מד הספק", "יואב ברק", "15/01/2027", "בתהליך", "גבוה", "פרויקט חומרים", "", ""],  # row 3: ok
     ["", "דנה אלון", None, None, None, None, "אין שם", None],  # row 4: error
     ["משימה עם תאריך שגוי", None, "מחר", "בבדיקה", None, None, None, None],  # row 5: error, two problems
-    ["משימה תקינה אחרת", "נועה לוי", None, None, "רגילה", "פרויקט חדש", "הערה", None],  # row 6: ok
+    ["משימה תקינה אחרת", "נועה לוי", None, None, "בינוני", "פרויקט חדש", "הערה", None],  # row 6: ok
 ]
 
 
@@ -310,7 +310,7 @@ def test_save_template_lists_the_statuses_and_priorities_of_this_workspace(ctx, 
     book = load_workbook(target)
     assert book.sheetnames == ["הוראות", "פרויקט", "משימות"]
     text = "\n".join(str(c.value) for c in book["הוראות"]["A"] if c.value)
-    assert "ממתין לאישור יו״ר" in text and "קריטית" in text
+    assert "ממתין לאישור יו״ר" in text and "מיידי" in text
     assert dialogs.calls[0][1][2] == "תבנית ייבוא פרויקט.xlsx" and ltr(target) in dialogs.texts("say")[0]
 
 
@@ -394,7 +394,7 @@ def test_approving_and_importing_creates_the_tasks_in_one_step(sample_ctx, sampl
     assert "אנשים (2)" in message
     assert {p["name"] for p in sample_ctx.repo.list_people()} == {"דנה אלון", "יואב ברק", "נועה לוי"}
     imported = {t.title: t for t in sample_ctx.repo.all_tasks(date(2026, 12, 10))}["כיול מד הספק"]
-    assert (imported.current_due, imported.status_name, imported.priority_name) == ("2027-01-15", "בתהליך", "גבוהה")
+    assert (imported.current_due, imported.status_name, imported.priority_name) == ("2027-01-15", "בתהליך", "גבוה")
 
 
 def test_duplicates_can_be_imported_on_request_and_the_approval_is_asked_again(sample_ctx, sample_file, dialogs):

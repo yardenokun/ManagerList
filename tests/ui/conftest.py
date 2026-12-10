@@ -38,13 +38,14 @@ from manager_ist.ui import widgets  # noqa: E402
 from manager_ist.ui.app import apply_theme, configure_application  # noqa: E402
 from manager_ist.ui.context import AppContext  # noqa: E402
 
-HELPERS = ("say", "ask", "error", "choose", "pick_folder", "pick_open_file", "pick_save_file")
+HELPERS = ("say", "ask", "error", "choose", "ask_text", "pick_folder", "pick_open_file", "pick_save_file")
 
 
 class Dialogs:
     """Stands in for the message boxes and file pickers.
 
         dialogs.expect("ask", True)        # the next ask() answers True
+        dialogs.expect("ask_text", "דנה")  # the next ask_text() answers with that text (None = cancelled)
         dialogs.expect("pick_folder", r"C:\\x", None)   # two pickers: first a path, then "cancelled"
         dialogs.expect("say")              # say() / error() return nothing but must be allowed
         dialogs.calls                      # [(name, args, kwargs)] without the parent argument
@@ -59,6 +60,10 @@ class Dialogs:
 
     def expect(self, name: str, *answers) -> None:
         self._answers[name].extend(answers or [None])
+
+    def queued(self, name: str) -> int:
+        """How many answers of `name` are waiting to be used."""
+        return len(self._answers[name])
 
     def texts(self, name: str) -> list[str]:
         return [args[0] for n, args, _ in self.calls if n == name]
@@ -76,6 +81,26 @@ class Dialogs:
 @pytest.fixture(autouse=True)
 def dialogs(monkeypatch):
     return Dialogs(monkeypatch)
+
+
+FOLDER_QUESTION = "לא נבחרה תיקייה למשימה"
+
+
+@pytest.fixture(autouse=True)
+def folder_asked(dialogs, monkeypatch) -> list[str]:
+    """Most tests save a task without a folder. The task dialog then asks for one: the question answers "save
+    without a folder" and is listed here, unless the test queued its own answer with dialogs.expect("choose", ...)."""
+    asked: list[str] = []
+    recorded = widgets.choose
+
+    def choose(parent, text, *args, **kwargs):
+        if text.startswith(FOLDER_QUESTION) and not dialogs.queued("choose"):
+            asked.append(text)
+            return 1
+        return recorded(parent, text, *args, **kwargs)
+
+    monkeypatch.setattr(widgets, "choose", choose)
+    return asked
 
 
 @pytest.fixture(scope="session", autouse=True)
