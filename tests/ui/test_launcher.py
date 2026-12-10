@@ -16,12 +16,12 @@ from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QPushButton, QToolButton
 
-from researchmanager import db, excel, workspace
-from researchmanager.ui import widgets
-from researchmanager.ui.launcher import CreateDialog, LauncherWindow
-from researchmanager.ui.widgets import LtrLabel, ltr
+from manager_ist import db, excel, workspace
+from manager_ist.ui import widgets
+from manager_ist.ui.launcher import CreateDialog, LauncherWindow
+from manager_ist.ui.widgets import LtrLabel, ltr
 
-LAUNCHER_SOURCE = Path(__file__).resolve().parents[2] / "researchmanager" / "ui" / "launcher.py"
+LAUNCHER_SOURCE = Path(__file__).resolve().parents[2] / "manager_ist" / "ui" / "launcher.py"
 
 
 # ------------------------------------------------------------------------------------------ helpers
@@ -839,7 +839,7 @@ def test_a_database_that_fails_after_the_check_is_reported_in_hebrew(qtbot, laun
 
 
 def test_a_folder_that_changes_after_the_check_is_reported_not_crashed(qtbot, launcher, dialogs, monkeypatch, tmp_path):
-    from researchmanager.repo import UserError
+    from manager_ist.repo import UserError
 
     folder = make_workspace(tmp_path, "משתנה")
     monkeypatch.setattr(workspace, "open_workspace", lambda f: (_ for _ in ()).throw(UserError("מסד הנתונים נעול")))
@@ -886,10 +886,10 @@ def fake_excel_ui(monkeypatch):
 
     def install(result):
         calls = []
-        module = types.ModuleType("researchmanager.ui.excel_ui")
+        module = types.ModuleType("manager_ist.ui.excel_ui")
         module.import_project_from_launcher = lambda parent: (calls.append(parent), result)[1]
-        monkeypatch.setitem(sys.modules, "researchmanager.ui.excel_ui", module)
-        import researchmanager.ui as ui_package
+        monkeypatch.setitem(sys.modules, "manager_ist.ui.excel_ui", module)
+        import manager_ist.ui as ui_package
 
         monkeypatch.setattr(ui_package, "excel_ui", module, raising=False)
         return calls

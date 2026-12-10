@@ -1,4 +1,4 @@
-"""Tests of researchmanager/workspace.py: creating/opening, checks, preferences, backups, recents, path warnings."""
+"""Tests of manager_ist/workspace.py: creating/opening, checks, preferences, backups, recents, path warnings."""
 
 import json
 import os
@@ -11,10 +11,10 @@ from pathlib import Path
 
 import pytest
 
-from researchmanager import db
-from researchmanager import workspace as wsmod
-from researchmanager.repo import UserError
-from researchmanager.workspace import (
+from manager_ist import db
+from manager_ist import workspace as wsmod
+from manager_ist.repo import UserError
+from manager_ist.workspace import (
     add_recent,
     backup_now,
     check_workspace,

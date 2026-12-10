@@ -19,8 +19,8 @@ import sys
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
 
-from researchmanager import APP_NAME, db
-from researchmanager.repo import Repo, UserError
+from manager_ist import APP_NAME, db
+from manager_ist.repo import Repo, UserError
 
 DB_NAME = "workspace.db"
 PREFS_NAME = "workspace.json"

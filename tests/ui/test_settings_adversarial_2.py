@@ -24,9 +24,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from researchmanager.ui import settings_lists
-from researchmanager.ui.app import COLORS
-from researchmanager.ui.settings_page import SECTIONS, SettingsPage
+from manager_ist.ui import settings_lists
+from manager_ist.ui.app import COLORS
+from manager_ist.ui.settings_page import SECTIONS, SettingsPage
 
 PAGE_AT_MIN_WINDOW = (890, 615)  # a 1100x680 window minus the 210 px sidebar and the 65 px header
 SECTION = {title: row for row, (title, _icon, _hint) in enumerate(SECTIONS)}

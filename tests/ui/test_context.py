@@ -10,8 +10,8 @@ from datetime import date, timedelta
 import pytest
 from PySide6.QtWidgets import QDialog
 
-from researchmanager import logic
-from researchmanager.ui.context import AppContext, FilterState
+from manager_ist import logic
+from manager_ist.ui.context import AppContext, FilterState
 
 TODAY = date(2026, 12, 10)
 
@@ -194,7 +194,7 @@ def test_reads_do_not_signal(qtbot, ctx, signals):
 
 
 def test_failed_write_does_not_signal_or_mark_stale(qtbot, ctx, signals):
-    from researchmanager.repo import UserError
+    from manager_ist.repo import UserError
 
     ctx.workspace.prefs["workbook"]["stale"] = False
     with pytest.raises(UserError):
@@ -226,7 +226,7 @@ def test_a_write_marks_the_workbook_stale_and_remembers_it_on_disk(qtbot, ctx):
 
 
 def test_a_workbook_flag_that_cannot_be_saved_does_not_fail_the_committed_write(qtbot, ctx, signals, monkeypatch):
-    from researchmanager.repo import UserError
+    from manager_ist.repo import UserError
 
     def refuse() -> None:
         raise UserError("לא ניתן לשמור את העדפות סביבת העבודה")
@@ -240,7 +240,7 @@ def test_a_workbook_flag_that_cannot_be_saved_does_not_fail_the_committed_write(
 
 def test_rows_are_rebuilt_when_the_day_changes_without_the_midnight_timer(ctx, monkeypatch):
     """A laptop that sleeps through midnight never gets the timer event: old deadline states must not be served."""
-    from researchmanager.ui import context as context_module
+    from manager_ist.ui import context as context_module
 
     class FakeDate(date):
         current = TODAY
@@ -286,9 +286,9 @@ def fake_task_dialog(monkeypatch):
         def exec(self):
             return type(self).result
 
-    module = types.ModuleType("researchmanager.ui.task_dialog")
+    module = types.ModuleType("manager_ist.ui.task_dialog")
     module.TaskDialog = FakeTaskDialog
-    monkeypatch.setitem(sys.modules, "researchmanager.ui.task_dialog", module)
+    monkeypatch.setitem(sys.modules, "manager_ist.ui.task_dialog", module)
     return FakeTaskDialog, made
 
 

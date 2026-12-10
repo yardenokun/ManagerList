@@ -1,4 +1,4 @@
-"""Tests of researchmanager/db.py: schema, creating and opening a database, seeded defaults, header checks."""
+"""Tests of manager_ist/db.py: schema, creating and opening a database, seeded defaults, header checks."""
 
 import json
 import socket
@@ -6,7 +6,7 @@ import sqlite3
 
 import pytest
 
-from researchmanager import db, logic
+from manager_ist import db, logic
 
 TRICKY = "תיקייה עם רווחים # % & ; = + ו-Latin"
 
@@ -36,7 +36,7 @@ def test_network_is_blocked_during_tests():
 
 
 def test_app_data_is_redirected_away_from_the_real_profile(app_data):
-    from researchmanager.workspace import app_data_dir
+    from manager_ist.workspace import app_data_dir
 
     assert app_data_dir() == app_data / "ResearchManager"
 

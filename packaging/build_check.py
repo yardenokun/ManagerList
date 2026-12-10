@@ -23,9 +23,9 @@ REQUIRED = [
     ("SQLite module", "_sqlite3.pyd"),
     ("SQLite library", "sqlite3.dll"),
     ("Excel library", "openpyxl.cell.cell"),  # compiled Python modules are listed by their dotted name
-    ("Qt Hebrew translation", "researchmanager/resources/qt_translations/qtbase_he.qm"),
-    ("application icon", "researchmanager/resources/app.ico"),
-    ("icon set", "researchmanager/resources/icons/plus.svg"),
+    ("Qt Hebrew translation", "manager_ist/resources/qt_translations/qtbase_he.qm"),
+    ("application icon", "manager_ist/resources/app.ico"),
+    ("icon set", "manager_ist/resources/icons/plus.svg"),
 ]
 FORBIDDEN = [
     ("Qt network stack", "*Qt6Network*"),
@@ -43,7 +43,7 @@ FORBIDDEN = [
     ("pytest", "_pytest*"),
     ("Python ssl module", "ssl"),
     ("tkinter", "tkinter*"),
-    ("workspace data", "*/*.db"),  # a data file has a folder; the module researchmanager.db has none
+    ("workspace data", "*/*.db"),  # a data file has a folder; the module manager_ist.db has none
     ("workspace data", "*/*.sqlite*"),
 ]
 
@@ -70,7 +70,7 @@ def main() -> int:
         if found:
             print(f"  FORBIDDEN {label}: {found[0]}")
             problems.append(f"forbidden: {label}")
-    icons = [n for n in low if n.startswith("researchmanager/resources/icons/")]
+    icons = [n for n in low if n.startswith("manager_ist/resources/icons/")]
     print(f"  {len(icons)} icons bundled")
 
     digest = hashlib.sha256(EXE.read_bytes()).hexdigest()

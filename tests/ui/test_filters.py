@@ -10,9 +10,9 @@ import pytest
 from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import QComboBox, QDateEdit, QLabel, QToolButton, QVBoxLayout, QWidget
 
-from researchmanager.logic import Filters
-from researchmanager.ui.filters import ALL, ARCHIVED, ID_FIELDS, MONTHS, FilterPanel
-from researchmanager.ui.widgets import SearchBox
+from manager_ist.logic import Filters
+from manager_ist.ui.filters import ALL, ARCHIVED, ID_FIELDS, MONTHS, FilterPanel
+from manager_ist.ui.widgets import SearchBox
 
 TODAY = date(2026, 12, 10)
 LABELS = [

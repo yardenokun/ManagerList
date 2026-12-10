@@ -1,4 +1,4 @@
-# UTF-8 encoded. Read by PyInstaller (version=). Keep filevers/prodvers in step with researchmanager.VERSION.
+# UTF-8 encoded. Read by PyInstaller (version=). Keep filevers/prodvers in step with manager_ist.VERSION.
 VSVersionInfo(
   ffi=FixedFileInfo(
     filevers=(0, 1, 0, 0),

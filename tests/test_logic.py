@@ -1,11 +1,11 @@
-"""Tests of researchmanager/logic.py: deadlines, progress, summary, distribution, urgency, filters, search."""
+"""Tests of manager_ist/logic.py: deadlines, progress, summary, distribution, urgency, filters, search."""
 
 from datetime import date, datetime, timedelta
 
 import pytest
 
-from researchmanager import logic
-from researchmanager.logic import Filters, TaskRow
+from manager_ist import logic
+from manager_ist.logic import Filters, TaskRow
 
 TODAY = date(2026, 6, 15)
 

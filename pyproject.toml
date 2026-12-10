@@ -1,5 +1,5 @@
 [project]
-name = "researchmanager"
+name = "manager_ist"
 version = "0.1.0"
 description = "Manager-ist (מנהל-יסט) - local, offline Hebrew RTL task manager (Windows desktop)"
 requires-python = ">=3.12,<3.13"
@@ -37,5 +37,5 @@ ignore = ["S101", "S603", "S607", "E501", "S311", "B904"]
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S", "B"]
 # Identifiers are taken from fixed whitelists in this module; values are always bound parameters.
-"researchmanager/repo.py" = ["S608"]
-"researchmanager/db.py" = ["S608"]
+"manager_ist/repo.py" = ["S608"]
+"manager_ist/db.py" = ["S608"]

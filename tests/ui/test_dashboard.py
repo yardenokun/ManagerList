@@ -19,12 +19,12 @@ from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QLabel, QWidget
 
-from researchmanager import logic
-from researchmanager.repo import UserError
-from researchmanager.ui import dashboard
-from researchmanager.ui.context import AppContext
-from researchmanager.ui.dashboard import CARDS, URGENT_EMPTY, DashboardPage
-from researchmanager.ui.donut import ElidedLabel, clickable, count_text, slice_edges, tooltip_text
+from manager_ist import logic
+from manager_ist.repo import UserError
+from manager_ist.ui import dashboard
+from manager_ist.ui.context import AppContext
+from manager_ist.ui.dashboard import CARDS, URGENT_EMPTY, DashboardPage
+from manager_ist.ui.donut import ElidedLabel, clickable, count_text, slice_edges, tooltip_text
 
 FIELDS = [key for key, *_ in CARDS]  # total, done, in_progress, not_started, soon, overdue
 

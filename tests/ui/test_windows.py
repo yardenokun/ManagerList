@@ -9,12 +9,12 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QWidget
 
-from researchmanager.ui.context import AppContext
-from researchmanager.ui.launcher import CreateDialog, LauncherWindow
-from researchmanager.ui.main_window import MainWindow
-from researchmanager.ui.task_dialog import TaskDialog
+from manager_ist.ui.context import AppContext
+from manager_ist.ui.launcher import CreateDialog, LauncherWindow
+from manager_ist.ui.main_window import MainWindow
+from manager_ist.ui.task_dialog import TaskDialog
 
-SOURCES = sorted((Path(__file__).resolve().parents[2] / "researchmanager").rglob("*.py"))
+SOURCES = sorted((Path(__file__).resolve().parents[2] / "manager_ist").rglob("*.py"))
 WINDOW_BASES = {"QDialog", "QMainWindow", "QWidget"}
 SIZES = ((1100, 680), (1366, 768), (1920, 1080))
 UNBOUNDED = 16777215  # QWIDGETSIZE_MAX

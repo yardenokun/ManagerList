@@ -14,11 +14,11 @@ from urllib.parse import urlparse
 
 import pytest
 
-from researchmanager import db, logic
-from researchmanager import repo as repo_module
-from researchmanager import workspace as workspace_module
-from researchmanager.repo import UserError
-from researchmanager.workspace import (
+from manager_ist import db, logic
+from manager_ist import repo as repo_module
+from manager_ist import workspace as workspace_module
+from manager_ist.repo import UserError
+from manager_ist.workspace import (
     DEFAULT_PREFS,
     add_recent,
     backup_now,

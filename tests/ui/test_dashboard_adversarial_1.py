@@ -20,12 +20,12 @@ from PySide6.QtGui import QWheelEvent
 from PySide6.QtGui import Qt as GuiQt  # GuiQt.mightBeRichText lives in QtGui
 from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
-from researchmanager import logic
-from researchmanager.repo import UserError
-from researchmanager.ui import dashboard
-from researchmanager.ui.context import AppContext
-from researchmanager.ui.dashboard import CARDS, DashboardPage
-from researchmanager.ui.donut import ElidedLabel, count_text
+from manager_ist import logic
+from manager_ist.repo import UserError
+from manager_ist.ui import dashboard
+from manager_ist.ui.context import AppContext
+from manager_ist.ui.dashboard import CARDS, DashboardPage
+from manager_ist.ui.donut import ElidedLabel, count_text
 
 FIELDS = [key for key, *_ in CARDS]
 
@@ -667,7 +667,7 @@ def test_a_workspace_file_that_cannot_be_written_is_reported_once_per_change_and
 
 
 def test_the_dashboard_in_the_main_window_follows_changes_made_while_another_page_is_shown(tmp_path, qtbot):
-    from researchmanager.ui.main_window import MainWindow
+    from manager_ist.ui.main_window import MainWindow
     from tools.make_demo_workspace import build
 
     demo_ctx = AppContext(build(str(tmp_path)))

@@ -1,4 +1,4 @@
-"""Excel export, workbook refresh, template and import rules (researchmanager/excel.py). No Qt."""
+"""Excel export, workbook refresh, template and import rules (manager_ist/excel.py). No Qt."""
 
 from __future__ import annotations
 
@@ -12,9 +12,9 @@ from pathlib import Path
 import pytest
 from openpyxl import DEFUSEDXML, Workbook, load_workbook
 
-from researchmanager import excel, logic
-from researchmanager.repo import UserError
-from researchmanager.workspace import create_workspace
+from manager_ist import excel, logic
+from manager_ist.repo import UserError
+from manager_ist.workspace import create_workspace
 
 TODAY = date(2026, 12, 10)
 HEADERS = [header for _, header in excel.IMPORT_FIELDS]

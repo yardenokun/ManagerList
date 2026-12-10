@@ -33,9 +33,9 @@ from PySide6.QtWidgets import (
     QToolTip,
 )
 
-from researchmanager.logic import DEADLINE_CLOSED, TaskRow, fmt_date, parse_date
-from researchmanager.ui.app import COLORS, DEADLINE_COLORS
-from researchmanager.ui.widgets import ltr, one_line
+from manager_ist.logic import DEADLINE_CLOSED, TaskRow, fmt_date, parse_date
+from manager_ist.ui.app import COLORS, DEADLINE_COLORS
+from manager_ist.ui.widgets import ltr, one_line
 
 # (key, Hebrew title, visible by default in the full table, visible by default in the compact table).
 # The order of this list is the order of the columns. The default columns of the full table are the ones that fit

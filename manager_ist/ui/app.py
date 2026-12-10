@@ -15,7 +15,7 @@ from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication
 
-from researchmanager import APP_NAME, logic
+from manager_ist import APP_NAME, logic
 
 HEBREW = QLocale(QLocale.Language.Hebrew, QLocale.Country.Israel)
 
@@ -51,12 +51,12 @@ DEADLINE_COLORS = {
 
 
 def resource_path(name: str) -> Path:
-    """A file in researchmanager/resources, both when run from source and inside a PyInstaller bundle."""
+    """A file in manager_ist/resources, both when run from source and inside a PyInstaller bundle."""
     if hasattr(sys, "_MEIPASS"):
         base = Path(sys._MEIPASS)
     else:
         base = Path(__file__).resolve().parents[2]
-    return base / "researchmanager" / "resources" / name
+    return base / "manager_ist" / "resources" / name
 
 
 # ------------------------------------------------------------------------------------------------ Qt strings

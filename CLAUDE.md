@@ -1,7 +1,7 @@
 # מנהל-יסט (Manager-ist) — working conventions
 
 Small, local, offline, **Hebrew-only RTL** Windows desktop app for GENERAL task and project management (not only research),
-PySide6 + SQLite, shipped as one `Manager-ist.exe`. Its name for users is **מנהל-יסט** (`researchmanager.APP_NAME`).
+PySide6 + SQLite, shipped as one `Manager-ist.exe`. Its name for users is **מנהל-יסט** (`manager_ist.APP_NAME`).
 This is a **clean restart**: the first implementation is archived (git tag `legacy-v1`, reference copy in
 `..\TheTaskManager_legacy_v1`). Requirements: `docs/PHASE1_SPEC.md` (the user's words win). Design/contract:
 `docs/DESIGN.md`. **Implement Phase 1 only; stop and wait for the user's approval before anything else.**

@@ -8,8 +8,8 @@ from datetime import date, datetime, time, timedelta
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QDialog
 
-from researchmanager import logic
-from researchmanager.repo import UserError
+from manager_ist import logic
+from manager_ist.repo import UserError
 
 
 class FilterState(QObject):
@@ -101,7 +101,7 @@ class AppContext(QObject):
 
     def edit_task(self, task_id: int | None = None, parent=None) -> bool:
         """Opens the task dialog (new task when task_id is None). True when the task was saved."""
-        from researchmanager.ui.task_dialog import TaskDialog
+        from manager_ist.ui.task_dialog import TaskDialog
 
         return TaskDialog(self, task_id, parent).exec() == QDialog.DialogCode.Accepted
 

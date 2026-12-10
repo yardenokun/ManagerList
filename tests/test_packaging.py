@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from researchmanager import APP_NAME, VERSION
+from manager_ist import APP_NAME, VERSION
 
 ROOT = Path(__file__).resolve().parent.parent
 EXE = "Manager-ist.exe"

@@ -15,14 +15,14 @@ import traceback
 from datetime import date
 from pathlib import Path
 
-from researchmanager import logic
+from manager_ist import logic
 
 _REQUIRED_SQLITE = (3, 37, 0)  # STRICT tables
 
 
 def _build_workspace(parent: str):
     """A small workspace made only through the repository (Hebrew text included)."""
-    from researchmanager.workspace import create_workspace
+    from manager_ist.workspace import create_workspace
 
     ws = create_workspace(parent, "בדיקה עצמית")
     repo = ws.repo
@@ -59,7 +59,7 @@ def _check_qt_and_icons(ctx) -> str:
     from PySide6.QtGui import QIcon, QImageReader
     from PySide6.QtWidgets import QApplication
 
-    from researchmanager.ui.app import configure_application, icon, resource_path
+    from manager_ist.ui.app import configure_application, icon, resource_path
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
     configure_application(app)
@@ -74,8 +74,8 @@ def _check_qt_and_icons(ctx) -> str:
 
 
 def _check_excel(ctx) -> str:
-    from researchmanager import excel
-    from researchmanager.workspace import create_workspace
+    from manager_ist import excel
+    from manager_ist.workspace import create_workspace
 
     ws = ctx["ws"]
     rows = ws.repo.all_tasks(date.today())
@@ -95,7 +95,7 @@ def _check_excel(ctx) -> str:
 
 
 def _check_backup_and_reopen(ctx) -> str:
-    from researchmanager.workspace import backup_now, check_workspace, open_workspace
+    from manager_ist.workspace import backup_now, check_workspace, open_workspace
 
     ws = ctx["ws"]
     backup = backup_now(ws)
@@ -114,8 +114,8 @@ def _check_backup_and_reopen(ctx) -> str:
 def _check_main_window(ctx) -> str:
     from PySide6.QtCore import Qt
 
-    from researchmanager.ui.context import AppContext
-    from researchmanager.ui.main_window import MainWindow
+    from manager_ist.ui.context import AppContext
+    from manager_ist.ui.main_window import MainWindow
 
     app = ctx["app"]
     window = MainWindow(AppContext(ctx["ws"]))

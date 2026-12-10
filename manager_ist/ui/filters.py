@@ -27,9 +27,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from researchmanager.logic import parse_date
-from researchmanager.ui.app import icon
-from researchmanager.ui.widgets import NullableDateEdit
+from manager_ist.logic import parse_date
+from manager_ist.ui.app import icon
+from manager_ist.ui.widgets import NullableDateEdit
 
 # (filter field, Hebrew label, where the choices come from: a lookup table of the repo, "person" or "subtopic")
 ID_FIELDS = [

@@ -12,7 +12,7 @@ import sqlite3
 import struct
 from pathlib import Path
 
-from researchmanager import logic
+from manager_ist import logic
 
 APPLICATION_ID = 0x52444D31  # "RDM1": tells our workspace databases apart from every other SQLite file
 USER_VERSION = 1

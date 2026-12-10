@@ -15,8 +15,8 @@ from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QCalendarWidget, QDateEdit, QLabel, QToolButton, QWidget
 
-from researchmanager.ui import widgets
-from researchmanager.ui.widgets import LtrLabel, LtrLineEdit, NullableDateEdit, SearchBox, ltr
+from manager_ist.ui import widgets
+from manager_ist.ui.widgets import LtrLabel, LtrLineEdit, NullableDateEdit, SearchBox, ltr
 
 # The real helpers: the autouse `dialogs` fixture replaces the module attributes during every test.
 real_say, real_ask, real_error, real_choose = widgets.say, widgets.ask, widgets.error, widgets.choose

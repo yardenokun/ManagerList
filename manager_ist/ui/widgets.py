@@ -29,9 +29,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from researchmanager import APP_NAME, logic, workspace
-from researchmanager.repo import UserError
-from researchmanager.ui.app import icon
+from manager_ist import APP_NAME, logic, workspace
+from manager_ist.repo import UserError
+from manager_ist.ui.app import icon
 
 # ------------------------------------------------------------------------------------------------ LTR text
 

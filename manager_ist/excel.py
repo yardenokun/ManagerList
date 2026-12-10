@@ -24,9 +24,9 @@ from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-from researchmanager import APP_NAME, logic
-from researchmanager.repo import LOOKUPS, Repo, UserError
-from researchmanager.workspace import Workspace
+from manager_ist import APP_NAME, logic
+from manager_ist.repo import LOOKUPS, Repo, UserError
+from manager_ist.workspace import Workspace
 
 TASKS_SHEET, SUMMARY_SHEET = "משימות", "סיכום"
 PROJECT_SHEET, INSTRUCTIONS_SHEET = "פרויקט", "הוראות"

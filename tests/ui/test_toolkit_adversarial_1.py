@@ -28,10 +28,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from researchmanager.logic import TaskRow
-from researchmanager.ui.app import COLORS
-from researchmanager.ui.filters import ALL, FilterPanel
-from researchmanager.ui.task_table import COLUMNS, TaskTable
+from manager_ist.logic import TaskRow
+from manager_ist.ui.app import COLORS
+from manager_ist.ui.filters import ALL, FilterPanel
+from manager_ist.ui.task_table import COLUMNS, TaskTable
 
 TODAY = date(2026, 12, 10)
 KEYS = [c[0] for c in COLUMNS]

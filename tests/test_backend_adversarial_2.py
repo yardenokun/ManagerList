@@ -20,10 +20,10 @@ from pathlib import Path
 
 import pytest
 
-from researchmanager import db
-from researchmanager import workspace as wsmod
-from researchmanager.repo import UserError
-from researchmanager.workspace import (
+from manager_ist import db
+from manager_ist import workspace as wsmod
+from manager_ist.repo import UserError
+from manager_ist.workspace import (
     add_recent,
     backup_now,
     check_workspace,
@@ -395,7 +395,7 @@ def test_dates_with_trailing_garbage_are_refused(ws, value):
 def test_backend_modules_import_no_qt_and_no_network_library():
     code = (
         "import sys; sys.path.insert(0, sys.argv[1]);"
-        "import researchmanager.db, researchmanager.repo, researchmanager.workspace, researchmanager.logic;"
+        "import manager_ist.db, manager_ist.repo, manager_ist.workspace, manager_ist.logic;"
         "banned = ('PySide6', 'shiboken6', 'socket', 'ssl', 'http.client', 'urllib.request', 'ftplib', "
         "'smtplib', 'xmlrpc.client');"
         "print(sorted(m for m in banned if m in sys.modules))"
@@ -508,7 +508,7 @@ _NO_FILESYSTEM_ACCESS = {
     ],
 )
 def test_functions_that_see_remembered_paths_contain_no_filesystem_call(function):
-    tree_ = ast.parse((ROOT / "researchmanager" / "workspace.py").read_text(encoding="utf-8"))
+    tree_ = ast.parse((ROOT / "manager_ist" / "workspace.py").read_text(encoding="utf-8"))
     node = next(n for n in tree_.body if isinstance(n, ast.FunctionDef) and n.name == function)
     used = {n.attr for n in ast.walk(node) if isinstance(n, ast.Attribute)}
     used |= {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}

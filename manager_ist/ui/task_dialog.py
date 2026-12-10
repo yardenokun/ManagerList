@@ -27,11 +27,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from researchmanager import logic
-from researchmanager.repo import UserError
-from researchmanager.ui import widgets
-from researchmanager.ui.app import COLORS, DEADLINE_COLORS, icon
-from researchmanager.ui.widgets import LtrLineEdit, NullableDateEdit, SearchBox, ltr
+from manager_ist import logic
+from manager_ist.repo import UserError
+from manager_ist.ui import widgets
+from manager_ist.ui.app import COLORS, DEADLINE_COLORS, icon
+from manager_ist.ui.widgets import LtrLineEdit, NullableDateEdit, SearchBox, ltr
 
 ARCHIVED = " (בארכיון)"
 SAVED = "המשימה נשמרה"

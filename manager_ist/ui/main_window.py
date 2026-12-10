@@ -19,15 +19,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from researchmanager import APP_NAME, logic
-from researchmanager.repo import UserError
-from researchmanager.ui import excel_ui
-from researchmanager.ui.app import COLORS, icon, resource_path
-from researchmanager.ui.context import AppContext
-from researchmanager.ui.dashboard import DashboardPage
-from researchmanager.ui.settings_page import SettingsPage
-from researchmanager.ui.tasks_page import TasksPage
-from researchmanager.ui.widgets import SearchBox, error
+from manager_ist import APP_NAME, logic
+from manager_ist.repo import UserError
+from manager_ist.ui import excel_ui
+from manager_ist.ui.app import COLORS, icon, resource_path
+from manager_ist.ui.context import AppContext
+from manager_ist.ui.dashboard import DashboardPage
+from manager_ist.ui.settings_page import SettingsPage
+from manager_ist.ui.tasks_page import TasksPage
+from manager_ist.ui.widgets import SearchBox, error
 
 _NAV_STYLE = f"""
 QFrame#sidebar {{ background: {COLORS["surface"]}; border-left: 1px solid {COLORS["border"]}; }}

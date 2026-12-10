@@ -35,9 +35,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from researchmanager.repo import UserError
-from researchmanager.ui import widgets
-from researchmanager.ui.app import COLORS, icon
+from manager_ist.repo import UserError
+from manager_ist.ui import widgets
+from manager_ist.ui.app import COLORS, icon
 
 START = Qt.AlignmentFlag.AlignLeading | Qt.AlignmentFlag.AlignVCenter  # the right edge in this RTL application
 ROW_HEIGHT = 36

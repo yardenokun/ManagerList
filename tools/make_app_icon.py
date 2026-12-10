@@ -1,4 +1,4 @@
-"""Developer tool (not part of the program): builds researchmanager/resources/app.ico from the supplied figure.
+"""Developer tool (not part of the program): builds manager_ist/resources/app.ico from the supplied figure.
 
     uv run python tools/make_app_icon.py [output.ico]
 
@@ -21,7 +21,7 @@ from PySide6.QtGui import QColor, QGuiApplication, QImage, QPainter  # noqa: E40
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = ROOT / "packaging" / "app_icon_source.png"
-TARGET = ROOT / "researchmanager" / "resources" / "app.ico"
+TARGET = ROOT / "manager_ist" / "resources" / "app.ico"
 BACKGROUND = "#4338CA"  # the accent colour of the program
 SIZES = (16, 24, 32, 48, 64, 128, 256)
 CLOSE_UP_UP_TO = 64  # sizes up to this one use the close-up

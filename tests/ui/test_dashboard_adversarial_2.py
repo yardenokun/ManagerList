@@ -1,7 +1,7 @@
 """Adversarial tests, lens 2 (visual, Hebrew, accessibility, keyboard) for the dashboard page.
 
-Written by an independent reviewer. Tests that FAIL point at real defects of researchmanager/ui/dashboard.py,
-researchmanager/ui/donut.py or of the filter panel as it behaves inside the dashboard; the passing ones pin
+Written by an independent reviewer. Tests that FAIL point at real defects of manager_ist/ui/dashboard.py,
+manager_ist/ui/donut.py or of the filter panel as it behaves inside the dashboard; the passing ones pin
 behaviour that was checked and found good (hit targets, visible focus, contrast, re-entrancy).
 """
 
@@ -14,10 +14,10 @@ from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
-from researchmanager import logic
-from researchmanager.ui.app import COLORS, DEADLINE_COLORS
-from researchmanager.ui.dashboard import DashboardPage, _UrgentItem
-from researchmanager.ui.donut import _Row
+from manager_ist import logic
+from manager_ist.ui.app import COLORS, DEADLINE_COLORS
+from manager_ist.ui.dashboard import DashboardPage, _UrgentItem
+from manager_ist.ui.donut import _Row
 
 
 def make_page(ctx, qtbot, width: int = 1366, height: int = 768) -> DashboardPage:

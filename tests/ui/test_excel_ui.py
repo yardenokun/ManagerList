@@ -1,4 +1,4 @@
-"""The Excel dialogs and the import wizard (researchmanager/ui/excel_ui.py).
+"""The Excel dialogs and the import wizard (manager_ist/ui/excel_ui.py).
 
 Message boxes and file pickers are replaced by the `dialogs` fixture (a real modal box would hang the run).
 """
@@ -16,12 +16,12 @@ from openpyxl import Workbook, load_workbook
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QDialog, QWidget
 
-from researchmanager import excel, workspace
-from researchmanager.repo import UserError
-from researchmanager.ui import excel_ui
-from researchmanager.ui import widgets
-from researchmanager.ui.widgets import ltr
-from researchmanager.workspace import create_workspace
+from manager_ist import excel, workspace
+from manager_ist.repo import UserError
+from manager_ist.ui import excel_ui
+from manager_ist.ui import widgets
+from manager_ist.ui.widgets import ltr
+from manager_ist.workspace import create_workspace
 
 MAIN_THREAD = threading.main_thread()
 HEBREW_RE = re.compile("[א-ת]")

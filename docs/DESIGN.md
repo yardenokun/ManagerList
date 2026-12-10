@@ -18,8 +18,8 @@ Requirements: `docs/PHASE1_SPEC.md` (the user's words; they win over this file).
 
 ## 1. Module map and owners
 ```
-main.py                       entry point; `--self-test` runs researchmanager/selftest.py (used on the built EXE)
-researchmanager/
+main.py                       entry point; `--self-test` runs manager_ist/selftest.py (used on the built EXE)
+manager_ist/
   selftest.py                 checks of the packaged exe: SQLite, Qt plugins, icons, Excel, backup, main window
   logic.py                    DONE. Pure rules + TaskRow/Filters dataclasses (read it first)
   db.py                       schema, create/connect/header check, default data      (backend)

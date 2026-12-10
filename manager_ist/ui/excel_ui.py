@@ -32,13 +32,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from researchmanager import excel, logic, workspace
-from researchmanager.repo import Repo, UserError
-from researchmanager.ui import widgets
-from researchmanager.ui.app import COLORS, DEADLINE_COLORS
-from researchmanager.ui.context import AppContext
-from researchmanager.ui.launcher import CreateDialog
-from researchmanager.ui.widgets import LtrLabel, ltr
+from manager_ist import excel, logic, workspace
+from manager_ist.repo import Repo, UserError
+from manager_ist.ui import widgets
+from manager_ist.ui.app import COLORS, DEADLINE_COLORS
+from manager_ist.ui.context import AppContext
+from manager_ist.ui.launcher import CreateDialog
+from manager_ist.ui.widgets import LtrLabel, ltr
 
 EXCEL_FILTER = "קובצי Excel (*.xlsx)"
 ROW_STATUS_TEXT = {"ok": "תקין", "error": "שגיאה", "duplicate": "כפילות"}

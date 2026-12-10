@@ -14,9 +14,9 @@ from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QToolTip, QVBoxLayout, QWidget
 
-from researchmanager.logic import Slice
-from researchmanager.ui.app import COLORS
-from researchmanager.ui.widgets import ltr, one_line
+from manager_ist.logic import Slice
+from manager_ist.ui.app import COLORS
+from manager_ist.ui.widgets import ltr, one_line
 
 PALETTE = [
     "#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9",

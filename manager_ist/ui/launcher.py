@@ -31,11 +31,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from researchmanager import APP_NAME, excel, workspace
-from researchmanager.repo import UserError
-from researchmanager.ui import widgets
-from researchmanager.ui.app import COLORS, icon, resource_path
-from researchmanager.ui.widgets import LtrLabel, LtrLineEdit, ltr
+from manager_ist import APP_NAME, excel, workspace
+from manager_ist.repo import UserError
+from manager_ist.ui import widgets
+from manager_ist.ui.app import COLORS, icon, resource_path
+from manager_ist.ui.widgets import LtrLabel, LtrLineEdit, ltr
 
 PATH_ROLE = Qt.ItemDataRole.UserRole
 
@@ -369,7 +369,7 @@ class LauncherWindow(QWidget):
             self._open_folder(folder)
 
     def import_project(self) -> None:
-        from researchmanager.ui import excel_ui  # written separately; loaded only when used
+        from manager_ist.ui import excel_ui  # written separately; loaded only when used
 
         opened = excel_ui.import_project_from_launcher(self)
         if opened is not None:

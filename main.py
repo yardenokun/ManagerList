@@ -6,10 +6,10 @@ import traceback
 
 from PySide6.QtWidgets import QApplication
 
-from researchmanager.ui import widgets
-from researchmanager.ui.app import configure_application
-from researchmanager.ui.context import AppContext
-from researchmanager.ui.launcher import LauncherWindow
+from manager_ist.ui import widgets
+from manager_ist.ui.app import configure_application
+from manager_ist.ui.context import AppContext
+from manager_ist.ui.launcher import LauncherWindow
 
 _open_windows = []  # a top-level widget is deleted as soon as Python forgets it
 _reporting = False  # an error box is open
@@ -17,7 +17,7 @@ _reporting = False  # an error box is open
 
 def open_main_window(launcher, workspace) -> None:
     """Swaps the launcher for the maximized main window; a window that cannot be built closes the workspace."""
-    from researchmanager.ui.main_window import MainWindow  # loaded when the first workspace is opened
+    from manager_ist.ui.main_window import MainWindow  # loaded when the first workspace is opened
     try:
         window = MainWindow(AppContext(workspace))
     except Exception:
@@ -52,7 +52,7 @@ def show_unexpected_error(kind, value, tb) -> None:
 def main() -> int:
     args = sys.argv[1:]
     if "--self-test" in args:  # headless check of the built EXE, before any window exists
-        from researchmanager.selftest import run
+        from manager_ist.selftest import run
 
         out = args.index("--self-test-out") + 1 if "--self-test-out" in args else len(args)
         return run(args[out] if out < len(args) else None)

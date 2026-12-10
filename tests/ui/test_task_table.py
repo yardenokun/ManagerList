@@ -13,10 +13,10 @@ from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QColor, QContextMenuEvent, QHelpEvent
 from PySide6.QtWidgets import QApplication, QStyleOptionViewItem, QToolTip
 
-from researchmanager.logic import TaskRow
-from researchmanager.ui import task_table
-from researchmanager.ui.app import COLORS, DEADLINE_COLORS
-from researchmanager.ui.task_table import COLUMNS, EMPTY_TEXT, TaskTable
+from manager_ist.logic import TaskRow
+from manager_ist.ui import task_table
+from manager_ist.ui.app import COLORS, DEADLINE_COLORS
+from manager_ist.ui.task_table import COLUMNS, EMPTY_TEXT, TaskTable
 
 TODAY = date(2026, 12, 10)
 SPEC_COLUMNS = [

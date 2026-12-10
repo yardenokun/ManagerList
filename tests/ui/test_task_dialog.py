@@ -22,9 +22,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from researchmanager.ui import task_dialog, widgets
-from researchmanager.ui.app import COLORS
-from researchmanager.ui.task_dialog import TaskDialog
+from manager_ist.ui import task_dialog, widgets
+from manager_ist.ui.app import COLORS
+from manager_ist.ui.task_dialog import TaskDialog
 
 ARCHIVED = " (בארכיון)"
 TODAY = date(2026, 12, 10)

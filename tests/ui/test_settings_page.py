@@ -20,12 +20,12 @@ from PySide6.QtWidgets import (
     QTabBar,
 )
 
-from researchmanager import db, logic, workspace
-from researchmanager.repo import UserError
-from researchmanager.ui import settings_page, widgets
-from researchmanager.ui.context import AppContext
-from researchmanager.ui.settings_page import SettingsPage
-from researchmanager.ui.task_table import COLUMNS
+from manager_ist import db, logic, workspace
+from manager_ist.repo import UserError
+from manager_ist.ui import settings_page, widgets
+from manager_ist.ui.context import AppContext
+from manager_ist.ui.settings_page import SettingsPage
+from manager_ist.ui.task_table import COLUMNS
 
 TITLES = [
     "מבנה ארגוני",
@@ -918,10 +918,10 @@ def test_completed_and_cancelled_tasks_never_warn(ctx):
 
 
 def fake_excel_ui(monkeypatch, calls):
-    module = types.ModuleType("researchmanager.ui.excel_ui")
+    module = types.ModuleType("manager_ist.ui.excel_ui")
     module.refresh_workbook_dialog = lambda ctx, parent: calls.append((ctx, parent))
-    monkeypatch.setitem(sys.modules, "researchmanager.ui.excel_ui", module)
-    monkeypatch.setattr(sys.modules["researchmanager.ui"], "excel_ui", module, raising=False)
+    monkeypatch.setitem(sys.modules, "manager_ist.ui.excel_ui", module)
+    monkeypatch.setattr(sys.modules["manager_ist.ui"], "excel_ui", module, raising=False)
 
 
 def test_paths_are_shown_left_to_right(page, ctx):
@@ -969,10 +969,10 @@ def test_refresh_button_redraws_the_state_after_the_dialog(page, ctx, monkeypatc
     def refreshed(context, parent):
         context.workspace.prefs["workbook"] = {"signature": "y", "refreshed_at": "2026-12-11T09:05:00", "stale": False}
 
-    module = types.ModuleType("researchmanager.ui.excel_ui")
+    module = types.ModuleType("manager_ist.ui.excel_ui")
     module.refresh_workbook_dialog = refreshed
-    monkeypatch.setitem(sys.modules, "researchmanager.ui.excel_ui", module)
-    monkeypatch.setattr(sys.modules["researchmanager.ui"], "excel_ui", module, raising=False)
+    monkeypatch.setitem(sys.modules, "manager_ist.ui.excel_ui", module)
+    monkeypatch.setattr(sys.modules["manager_ist.ui"], "excel_ui", module, raising=False)
     paths = open_section(page, "נתיבים ותיקיות")
     paths.workbook_button.click()
     assert paths.workbook_status.text().startswith("חוברת העבודה מעודכנת") and "11/12/2026 09:05" in paths.workbook_status.text()
@@ -1069,8 +1069,8 @@ def test_at_least_one_column_stays_visible(page, ctx, qtbot):
 def test_display_settings_and_the_pages_stay_in_step(ctx):
     """Found by the QA pass: Settings > Display changed nothing live and the two column choosers overwrote each
     other. Now one preference store tells every page (AppContext.set_pref)."""
-    from researchmanager.ui.dashboard import DashboardPage
-    from researchmanager.ui.tasks_page import TasksPage
+    from manager_ist.ui.dashboard import DashboardPage
+    from manager_ist.ui.tasks_page import TasksPage
 
     page, tasks, dashboard = SettingsPage(ctx), TasksPage(ctx), DashboardPage(ctx)
     display = open_section(page, "תצוגה")

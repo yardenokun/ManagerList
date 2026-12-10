@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import date, datetime
 
-from researchmanager import logic
+from manager_ist import logic
 
 
 class UserError(Exception):

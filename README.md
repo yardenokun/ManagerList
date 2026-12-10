@@ -2,9 +2,9 @@
 
 **מנהל-יסט** (manager + list) is a small, local, offline task and project manager for general use, not only for research.
 Hebrew-only, right-to-left, Windows desktop. Its data stays on this computer and it never connects to the internet.
-One program file (`Manager-ist.exe`), no installation, no Python, no database software. (The package in the source is
-called `researchmanager` and the list of recent workspaces lives in `%LOCALAPPDATA%\ResearchManager`; these technical
-names were kept.)
+One program file (`Manager-ist.exe`), no installation, no Python, no database software. (The Python package in the source is
+`manager_ist`. Only the list of recent workspaces still lives in `%LOCALAPPDATA%\ResearchManager`; that technical
+name was kept so that existing recent lists are not lost.)
 
 **Status: Phase 1 (clean restart) is implemented and waits for approval. Nothing beyond Phase 1 exists.**
 Requirements: [docs/PHASE1_SPEC.md](docs/PHASE1_SPEC.md) (the user's words). Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
@@ -36,10 +36,10 @@ All of this ran on one machine: Windows 11 Home x64, 16 GB, 10 December 2026.
 |---|---|
 | `uv run pytest -q` (offscreen Qt) | 1619 tests, all passed, 0 failed, 0 skipped |
 | `uv run ruff check .` | clean |
-| `dist\Manager-ist.exe` | one file, 37.4 MB (37,409,687 bytes), SHA-256 in `dist\SHA256SUMS.txt` |
+| `dist\Manager-ist.exe` | one file, 37.4 MB (37,409,916 bytes), SHA-256 in `dist\SHA256SUMS.txt` |
 | Bundle audit (`packaging\build_check.py`) | OK: Qt Windows plugin, SVG, SQLite, Excel library, Hebrew translation, icon set present; no test code, no database files, no ssl / tkinter |
 | `Manager-ist.exe --self-test` | passed (7 checks: SQLite, rules, Qt and icons, Excel round trip, backup and reopen, main window painting, no network modules loaded) |
-| Start-up to first window (the exe, three runs) | 2.38 / 2.47 / 2.33 s |
+| Start-up to first window (the exe, three runs) | 2.20 / 2.12 / 2.18 s |
 | Name of the exe | Windows shows the Hebrew product name in the file properties and `Manager-ist.exe` as the original file name; the launcher window title is "מנהל-יסט"; a copy renamed to `מנהל-יסט.exe` also ran and passed its self-test (checked on the previous build; the file name does not matter to the program) |
 
 **Not verified:** Windows 10 on a clean machine, native file dialogs (tests replace them), opening the exported
@@ -65,18 +65,18 @@ Runtime dependencies: PySide6-Essentials, openpyxl, defusedxml. Nothing else is 
 ## Layout
 
 ```
-main.py                    start-up: launcher -> main window; --self-test
-researchmanager/logic.py   pure rules (deadline states, progress, summaries, filters, grouping, urgency order)
-researchmanager/db.py      SQLite schema and connection
-researchmanager/repo.py    all reads and writes; Hebrew UserError messages
-researchmanager/workspace.py   workspace folder, backups, recents, path warnings
-researchmanager/excel.py   workbook export / import (no Qt)
-researchmanager/selftest.py    what the exe checks about itself
-researchmanager/ui/        Qt screens (one module per screen or toolkit part)
-tests/                     pytest; tests/ui needs no display
+main.py                        start-up: launcher -> main window; --self-test
+manager_ist/logic.py           pure rules (deadline states, progress, summaries, filters, grouping, urgency order)
+manager_ist/db.py              SQLite schema and connection
+manager_ist/repo.py            all reads and writes; Hebrew UserError messages
+manager_ist/workspace.py       workspace folder, backups, recents, path warnings
+manager_ist/excel.py           workbook export / import (no Qt)
+manager_ist/selftest.py        what the exe checks about itself
+manager_ist/ui/                Qt screens (one module per screen or toolkit part)
+tests/                         pytest; tests/ui needs no display
 tools/make_demo_workspace.py   developer tool, not part of the program
 tools/make_app_icon.py         developer tool: rebuilds resources/app.ico from packaging/app_icon_source.png
-packaging/                 PyInstaller spec, bundle audit, version resource, licenses
+packaging/                     PyInstaller spec, bundle audit, version resource, licenses
 ```
 
 ## Restoring a backup

@@ -14,9 +14,9 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QColor, QEnterEvent, QFocusEvent, QHelpEvent, QImage, QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import QApplication, QLabel, QToolTip
 
-from researchmanager import logic
-from researchmanager.ui import donut
-from researchmanager.ui.donut import (
+from manager_ist import logic
+from manager_ist.ui import donut
+from manager_ist.ui.donut import (
     EMPTY_TEXT,
     GREY,
     PALETTE,
@@ -30,7 +30,7 @@ from researchmanager.ui.donut import (
     slice_edges,
     tooltip_text,
 )
-from researchmanager.ui.widgets import ltr
+from manager_ist.ui.widgets import ltr
 
 
 def make_slices(counts: list[int], labels: list[str] | None = None) -> list[logic.Slice]:

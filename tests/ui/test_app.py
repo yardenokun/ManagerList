@@ -23,9 +23,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from researchmanager import logic
-from researchmanager.ui import app, widgets
-from researchmanager.ui.app import COLORS, DEADLINE_COLORS, configure_application, icon, resource_path, stylesheet
+from manager_ist import logic
+from manager_ist.ui import app, widgets
+from manager_ist.ui.app import COLORS, DEADLINE_COLORS, configure_application, icon, resource_path, stylesheet
 
 ROOT = Path(__file__).resolve().parents[2]
 HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
@@ -93,12 +93,12 @@ def test_garbage_collection_runs_on_the_gui_thread_only(qapp):
 def test_resource_paths_from_source():
     for name in ("qt_translations/qtbase_he.qm", "theme/arrow-down-light.svg", "icons/search.svg", "app.ico"):
         assert resource_path(name).is_file(), name
-    assert resource_path("icons") == ROOT / "researchmanager" / "resources" / "icons"
+    assert resource_path("icons") == ROOT / "manager_ist" / "resources" / "icons"
 
 
 def test_resource_paths_in_a_pyinstaller_bundle(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
-    assert resource_path("icons/x.svg") == tmp_path / "researchmanager" / "resources" / "icons" / "x.svg"
+    assert resource_path("icons/x.svg") == tmp_path / "manager_ist" / "resources" / "icons" / "x.svg"
 
 
 # ------------------------------------------------------------------------------------------ colours
@@ -187,7 +187,7 @@ def test_icon_is_tinted_and_cached(qapp):
 
 
 def test_every_bundled_icon_renders(qapp):
-    names = sorted(p.stem for p in (ROOT / "researchmanager" / "resources" / "icons").glob("*.svg"))
+    names = sorted(p.stem for p in (ROOT / "manager_ist" / "resources" / "icons").glob("*.svg"))
     assert names
     for name in names:
         assert any(
@@ -199,7 +199,7 @@ def test_every_bundled_icon_renders(qapp):
 
 def test_every_icon_used_by_the_ui_exists():
     used = set()
-    for path in (ROOT / "researchmanager" / "ui").glob("*.py"):
+    for path in (ROOT / "manager_ist" / "ui").glob("*.py"):
         used |= set(re.findall(r"""\bicon\(\s*["']([a-z0-9-]+)["']""", path.read_text(encoding="utf-8")))
     assert used, "no icon() calls found"
     missing = sorted(name for name in used if not resource_path(f"icons/{name}.svg").is_file())
@@ -228,9 +228,9 @@ def fake_main_window(monkeypatch):
             super().__init__()
             self.ctx = ctx
 
-    module = types.ModuleType("researchmanager.ui.main_window")
+    module = types.ModuleType("manager_ist.ui.main_window")
     module.MainWindow = FakeMainWindow
-    monkeypatch.setitem(sys.modules, "researchmanager.ui.main_window", module)
+    monkeypatch.setitem(sys.modules, "manager_ist.ui.main_window", module)
     return FakeMainWindow
 
 
@@ -259,9 +259,9 @@ def test_a_window_that_cannot_be_built_closes_the_workspace_and_keeps_the_launch
         def __init__(self, ctx):
             raise RuntimeError("cannot build the pages")
 
-    module = types.ModuleType("researchmanager.ui.main_window")
+    module = types.ModuleType("manager_ist.ui.main_window")
     module.MainWindow = Broken
-    monkeypatch.setitem(sys.modules, "researchmanager.ui.main_window", module)
+    monkeypatch.setitem(sys.modules, "manager_ist.ui.main_window", module)
     launcher = QWidget()
     qtbot.addWidget(launcher)
     launcher.show()
@@ -358,9 +358,9 @@ def test_main_opens_the_main_window_when_the_launcher_reports_a_workspace(
 
 def test_self_test_flag_hands_over_to_the_selftest_module(monkeypatch, main_module, gui_stubs):
     calls = []
-    module = types.ModuleType("researchmanager.selftest")
+    module = types.ModuleType("manager_ist.selftest")
     module.run = lambda out: (calls.append(out), 3)[1]
-    monkeypatch.setitem(sys.modules, "researchmanager.selftest", module)
+    monkeypatch.setitem(sys.modules, "manager_ist.selftest", module)
     monkeypatch.setattr(sys, "argv", ["main.py", "--self-test", "--self-test-out", "report.txt"])
     assert main_module.main() == 3 and calls == ["report.txt"] and not gui_stubs  # no window was created
     monkeypatch.setattr(sys, "argv", ["main.py", "--self-test"])

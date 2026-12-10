@@ -19,11 +19,11 @@ from PySide6.QtGui import QContextMenuEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QAbstractButton, QApplication, QLabel, QMenu
 
-from researchmanager import workspace
-from researchmanager.repo import UserError
-from researchmanager.ui import widgets
-from researchmanager.ui.task_table import COLUMNS
-from researchmanager.ui.tasks_page import TasksPage
+from manager_ist import workspace
+from manager_ist.repo import UserError
+from manager_ist.ui import widgets
+from manager_ist.ui.task_table import COLUMNS
+from manager_ist.ui.tasks_page import TasksPage
 
 ROOT = Path(__file__).resolve().parents[2]
 NIQQUD_TITLE = "בדיקת איכות של מסמך סופי"
@@ -574,9 +574,9 @@ def test_a_failure_to_save_the_columns_is_reported(ctx, three, qtbot, dialogs, m
 
 def test_export_button_exports_the_filtered_tasks(ctx, three, qtbot, monkeypatch):
     calls = []
-    fake = types.ModuleType("researchmanager.ui.excel_ui")
+    fake = types.ModuleType("manager_ist.ui.excel_ui")
     fake.export_tasks_dialog = lambda c, parent, filtered: calls.append((c, parent, filtered))
-    monkeypatch.setitem(sys.modules, "researchmanager.ui.excel_ui", fake)
+    monkeypatch.setitem(sys.modules, "manager_ist.ui.excel_ui", fake)
     page = make_page(ctx, qtbot)
     page.export_button.click()
     assert calls == [(ctx, page, True)]
@@ -584,8 +584,8 @@ def test_export_button_exports_the_filtered_tasks(ctx, three, qtbot, monkeypatch
 
 def test_the_page_does_not_load_the_excel_code_until_it_is_needed():
     code = (
-        "import sys, researchmanager.ui.tasks_page\n"
-        "assert 'researchmanager.ui.excel_ui' not in sys.modules and 'openpyxl' not in sys.modules"
+        "import sys, manager_ist.ui.tasks_page\n"
+        "assert 'manager_ist.ui.excel_ui' not in sys.modules and 'openpyxl' not in sys.modules"
     )
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "PYTHONPATH": str(ROOT)}
     subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, check=True, capture_output=True, timeout=60)
@@ -698,7 +698,7 @@ def test_buttons_under_the_table_act_on_the_selected_tasks(ctx, three, qtbot, di
 
 
 def test_an_empty_workspace_says_how_to_start(ctx, qtbot):
-    from researchmanager.ui.task_table import EMPTY_TEXT, FIRST_USE_TEXT
+    from manager_ist.ui.task_table import EMPTY_TEXT, FIRST_USE_TEXT
 
     page = make_page(ctx, qtbot)
     assert page.table.empty_label.text() == FIRST_USE_TEXT

@@ -24,13 +24,13 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDateEdit, QDialog, QLabel
 
 import main as main_module
-from researchmanager import workspace
-from researchmanager.repo import UserError
-from researchmanager.ui import context as context_module
-from researchmanager.ui import widgets
-from researchmanager.ui.context import AppContext
-from researchmanager.ui.launcher import CreateDialog, LauncherWindow
-from researchmanager.ui.widgets import LtrLabel, NullableDateEdit, SearchBox, ltr
+from manager_ist import workspace
+from manager_ist.repo import UserError
+from manager_ist.ui import context as context_module
+from manager_ist.ui import widgets
+from manager_ist.ui.context import AppContext
+from manager_ist.ui.launcher import CreateDialog, LauncherWindow
+from manager_ist.ui.widgets import LtrLabel, NullableDateEdit, SearchBox, ltr
 
 # The real helpers: the autouse `dialogs` fixture replaces the module attributes during every test.
 real_say, real_error, real_choose = widgets.say, widgets.error, widgets.choose
@@ -76,7 +76,7 @@ def test_theme_resources_load_from_an_install_folder_with_odd_characters(qapp, m
 
     from PySide6.QtWidgets import QComboBox
 
-    from researchmanager.ui import app as app_module
+    from manager_ist.ui import app as app_module
 
     def render():
         box = QComboBox()
@@ -90,7 +90,7 @@ def test_theme_resources_load_from_an_install_folder_with_odd_characters(qapp, m
 
     reference = render()
     root = tmp_path / "תיקייה # % & ' x"
-    shutil.copytree(app_module.resource_path(""), root / "researchmanager" / "resources")
+    shutil.copytree(app_module.resource_path(""), root / "manager_ist" / "resources")
     monkeypatch.setattr(sys, "_MEIPASS", str(root), raising=False)
     try:
         qapp.setStyleSheet(app_module.stylesheet())
@@ -103,7 +103,7 @@ def test_theme_resources_load_from_an_install_folder_with_odd_characters(qapp, m
 def test_configuring_the_application_twice_keeps_one_gc_timer(qapp):
     from PySide6.QtCore import QTimer
 
-    from researchmanager.ui.app import configure_application
+    from manager_ist.ui.app import configure_application
 
     def timers() -> int:
         return len([t for t in qapp.findChildren(QTimer) if t.interval() == 2000])
@@ -140,7 +140,7 @@ def test_a_workbook_flag_that_cannot_be_saved_does_not_make_a_committed_write_fa
 def test_a_task_saved_while_the_workbook_flag_cannot_be_written_closes_the_dialog(ctx, monkeypatch):
     """The task dialog treats a UserError from save_task as "not saved" and stays open: after the task WAS
     committed the user would press save again and get a duplicate."""
-    from researchmanager.ui.task_dialog import TaskDialog
+    from manager_ist.ui.task_dialog import TaskDialog
 
     ctx.workspace.prefs["workbook"]["stale"] = False
     monkeypatch.setattr(ctx.workspace, "save_prefs", lambda: (_ for _ in ()).throw(UserError("לא ניתן לשמור")))
@@ -705,17 +705,17 @@ def test_an_error_while_the_error_box_is_open_does_not_pile_up_dialogs(monkeypat
 def test_self_test_out_without_a_file_name_does_not_crash(monkeypatch):
     import importlib.machinery
 
-    fake = types.ModuleType("researchmanager.selftest")
+    fake = types.ModuleType("manager_ist.selftest")
     fake.run = lambda out: 0
-    fake.__spec__ = importlib.machinery.ModuleSpec("researchmanager.selftest", None)
-    monkeypatch.setitem(sys.modules, "researchmanager.selftest", fake)
+    fake.__spec__ = importlib.machinery.ModuleSpec("manager_ist.selftest", None)
+    monkeypatch.setitem(sys.modules, "manager_ist.selftest", fake)
     monkeypatch.setattr(sys, "argv", ["main.py", "--self-test", "--self-test-out"])
     assert isinstance(main_module.main(), int)
 
 
 def test_a_failing_main_window_leaves_the_launcher_and_closes_the_workspace(qtbot, ws, monkeypatch):
     """If the main window cannot be built the workspace must not stay open behind the launcher."""
-    import researchmanager.ui.main_window as mw
+    import manager_ist.ui.main_window as mw
 
     class Broken:
         def __init__(self, ctx):
@@ -738,7 +738,7 @@ def test_a_failing_main_window_leaves_the_launcher_and_closes_the_workspace(qtbo
 def test_opening_and_saving_a_task_never_loses_a_far_date(ctx):
     """Spreadsheets often use 31/12/9999 (or a year before 1900) as "no real deadline". The database accepts such a
     date, so the date field must show it and give it back: a save without any change must not null it."""
-    from researchmanager.ui.task_dialog import TaskDialog
+    from manager_ist.ui.task_dialog import TaskDialog
 
     task_id = ctx.repo.save_task({"title": "משימה", "current_due": "9999-12-31"}, [], [])
     assert ctx.repo.get_task(task_id)["current_due"] == "9999-12-31"

@@ -4,7 +4,7 @@
 from pathlib import Path
 
 ROOT = Path(SPECPATH).resolve().parent
-RES = ROOT / "researchmanager" / "resources"
+RES = ROOT / "manager_ist" / "resources"
 
 # Qt modules and stdlib packages the product must never ship: no network/web/QML stack, no GUI toolkit
 # alternatives, no TLS.
@@ -24,7 +24,7 @@ a = Analysis(
     [str(ROOT / "main.py")],
     pathex=[str(ROOT)],
     binaries=[],
-    datas=[(str(RES), "researchmanager/resources")],
+    datas=[(str(RES), "manager_ist/resources")],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

@@ -27,11 +27,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from researchmanager import logic, workspace
-from researchmanager.repo import UserError
-from researchmanager.ui import widgets
-from researchmanager.ui.app import DEADLINE_COLORS, icon
-from researchmanager.ui.settings_lists import (
+from manager_ist import logic, workspace
+from manager_ist.repo import UserError
+from manager_ist.ui import widgets
+from manager_ist.ui.app import DEADLINE_COLORS, icon
+from manager_ist.ui.settings_lists import (
     Column,
     ErrorLine,
     ListEditor,
@@ -43,7 +43,7 @@ from researchmanager.ui.settings_lists import (
     make_cell,
     make_table,
 )
-from researchmanager.ui.task_table import COLUMNS
+from manager_ist.ui.task_table import COLUMNS
 
 URGENT_LIMITS = (3, 30)
 MAX_WARN_DAYS = 60
@@ -405,7 +405,7 @@ class PathsSection(QWidget):
                 self.ctx.repo.set_workspace_name(self.name_edit.text())
 
     def _refresh_workbook(self) -> None:
-        from researchmanager.ui import excel_ui  # only needed when the user asks for it
+        from manager_ist.ui import excel_ui  # only needed when the user asks for it
 
         excel_ui.refresh_workbook_dialog(self.ctx, self)
         self.reload()

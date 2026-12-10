@@ -8,13 +8,13 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QMenu, QPushButton, QVBoxLayout, QWidget
 
-from researchmanager.logic import TaskRow
-from researchmanager.repo import UserError
-from researchmanager.ui import widgets
-from researchmanager.ui.app import COLORS, icon
-from researchmanager.ui.filters import FilterPanel
-from researchmanager.ui.task_table import COLUMNS, EMPTY_TEXT, FIRST_USE_TEXT, TaskTable
-from researchmanager.ui.widgets import SearchBox
+from manager_ist.logic import TaskRow
+from manager_ist.repo import UserError
+from manager_ist.ui import widgets
+from manager_ist.ui.app import COLORS, icon
+from manager_ist.ui.filters import FilterPanel
+from manager_ist.ui.task_table import COLUMNS, EMPTY_TEXT, FIRST_USE_TEXT, TaskTable
+from manager_ist.ui.widgets import SearchBox
 
 
 class _ColumnMenu(QMenu):
@@ -184,7 +184,7 @@ class TasksPage(QWidget):
 
     def _export(self) -> None:
         # imported when needed: the Excel code (openpyxl) is not loaded until the first export
-        excel_ui = importlib.import_module("researchmanager.ui.excel_ui")
+        excel_ui = importlib.import_module("manager_ist.ui.excel_ui")
         excel_ui.export_tasks_dialog(self.ctx, self, filtered=True)
 
     def mark_done(self, ids: list[int]) -> None:

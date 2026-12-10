@@ -1,4 +1,4 @@
-"""Tests of researchmanager/repo.py (all SQL and every save rule) and of the demo-workspace tool."""
+"""Tests of manager_ist/repo.py (all SQL and every save rule) and of the demo-workspace tool."""
 
 import json
 import re
@@ -9,10 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from researchmanager import logic
-from researchmanager import repo as repo_module
-from researchmanager.repo import LOOKUPS, UserError
-from researchmanager.workspace import check_workspace, open_workspace
+from manager_ist import logic
+from manager_ist import repo as repo_module
+from manager_ist.repo import LOOKUPS, UserError
+from manager_ist.workspace import check_workspace, open_workspace
 
 TODAY = date(2026, 6, 15)
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -1557,7 +1557,7 @@ def test_demo_command_line(tmp_path, capsys):
 
 
 def test_the_application_never_imports_the_demo_tool():
-    sources = [*(REPO_ROOT / "researchmanager").rglob("*.py"), REPO_ROOT / "main.py"]
+    sources = [*(REPO_ROOT / "manager_ist").rglob("*.py"), REPO_ROOT / "main.py"]
     assert sources
     for source in sources:
         if source.exists():

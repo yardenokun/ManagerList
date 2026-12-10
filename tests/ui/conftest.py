@@ -2,7 +2,7 @@
 never block the test run.
 
 Run with QT_QPA_PLATFORM=offscreen (set here as a default). A real modal box or native file dialog waits for a
-human forever, so `dialogs` (autouse) replaces every helper of researchmanager.ui.widgets by a recorder that
+human forever, so `dialogs` (autouse) replaces every helper of manager_ist.ui.widgets by a recorder that
 FAILS the test unless the test said what to answer.
 """
 
@@ -33,10 +33,10 @@ from PySide6.QtWidgets import (  # noqa: E402
     QWidget,
 )
 
-from researchmanager import APP_NAME  # noqa: E402
-from researchmanager.ui import widgets  # noqa: E402
-from researchmanager.ui.app import configure_application  # noqa: E402
-from researchmanager.ui.context import AppContext  # noqa: E402
+from manager_ist import APP_NAME  # noqa: E402
+from manager_ist.ui import widgets  # noqa: E402
+from manager_ist.ui.app import configure_application  # noqa: E402
+from manager_ist.ui.context import AppContext  # noqa: E402
 
 HELPERS = ("say", "ask", "error", "choose", "pick_folder", "pick_open_file", "pick_save_file")
 
