@@ -11,7 +11,7 @@ from datetime import date
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QColor, QEnterEvent, QFocusEvent, QHelpEvent, QImage, QMouseEvent
+from PySide6.QtGui import QColor, QEnterEvent, QFocusEvent, QHelpEvent, QImage, QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import QApplication, QLabel, QToolTip
 
 from researchmanager import logic
@@ -436,3 +436,82 @@ def test_with_real_distribution_of_a_week(chart):
     chart.set_slices(slices, len(rows))
     assert [s.count for s in slices] == [10, 10, 10]
     assert slice_at_angle([s.count for s in slices], 60) == 0
+
+
+# ------------------------------------------------------------------------------------------------ clicking
+
+
+def click(widget, point: QPoint, button=Qt.MouseButton.LeftButton) -> None:
+    """A real press and release of a mouse button at a point of the widget."""
+    for kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease):
+        QApplication.sendEvent(
+            widget,
+            QMouseEvent(
+                kind, QPointF(point), QPointF(widget.mapToGlobal(point)), button, button,
+                Qt.KeyboardModifier.NoModifier,
+            ),
+        )  # fmt: skip
+
+
+def press_key(widget, key) -> None:
+    for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+        QApplication.sendEvent(widget, QKeyEvent(kind, key, Qt.KeyboardModifier.NoModifier))
+
+
+def test_clicking_a_slice_reports_that_slice(chart):
+    slices = show(chart, [3, 1])
+    chosen = []
+    chart.slice_activated.connect(chosen.append)
+    click(chart.ring, ring_point(chart, 45).toPoint())
+    click(chart.ring, ring_point(chart, 300).toPoint())
+    assert chosen == [slices[0], slices[1]]
+
+
+def test_clicks_that_do_not_hit_a_slice_or_use_another_button_do_nothing(chart):
+    show(chart, [3, 1])
+    chosen = []
+    chart.slice_activated.connect(chosen.append)
+    click(chart.ring, chart.ring.geometry_of_ring()[0].toPoint())  # the hole
+    click(chart.ring, QPoint(1, 1))  # a corner of the widget
+    click(chart.ring, ring_point(chart, 45).toPoint(), Qt.MouseButton.RightButton)
+    assert chosen == []
+
+
+def test_unassigned_and_merged_slices_cannot_be_chosen(chart):
+    slices = [logic.Slice(4, "דנה", 5, 50.0), logic.Slice(None, logic.UNASSIGNED_LABEL, 3, 30.0),
+              logic.Slice("others", logic.OTHERS_LABEL, 2, 20.0)]  # fmt: skip
+    chart.set_slices(slices, 10)
+    chosen = []
+    chart.slice_activated.connect(chosen.append)
+    angles = middle_angles([5, 3, 2])
+    for angle in angles[1:]:
+        click(chart.ring, ring_point(chart, angle).toPoint())
+    for row in chart.rows[1:]:
+        click(row, QPoint(5, 5))
+        press_key(row, Qt.Key.Key_Return)
+    assert chosen == []
+    click(chart.ring, ring_point(chart, angles[0]).toPoint())
+    assert chosen == [slices[0]]
+
+
+def test_a_legend_row_is_chosen_by_click_enter_and_space(chart):
+    slices = show(chart, [3, 2, 1])
+    chosen = []
+    chart.slice_activated.connect(chosen.append)
+    click(chart.rows[0], QPoint(5, 5))
+    press_key(chart.rows[1], Qt.Key.Key_Return)
+    press_key(chart.rows[2], Qt.Key.Key_Space)
+    press_key(chart.rows[2], Qt.Key.Key_A)  # other keys do nothing
+    assert chosen == slices
+
+
+def test_the_pointer_is_a_hand_only_over_what_can_be_chosen(chart):
+    slices = [logic.Slice(4, "דנה", 6, 60.0), logic.Slice(None, logic.UNASSIGNED_LABEL, 4, 40.0)]
+    chart.set_slices(slices, 10)
+    angles = middle_angles([6, 4])
+    move_mouse(chart.ring, ring_point(chart, angles[0]).toPoint())
+    assert chart.ring.cursor().shape() == Qt.CursorShape.PointingHandCursor
+    move_mouse(chart.ring, ring_point(chart, angles[1]).toPoint())
+    assert chart.ring.cursor().shape() == Qt.CursorShape.ArrowCursor
+    assert chart.rows[0].cursor().shape() == Qt.CursorShape.PointingHandCursor
+    assert chart.rows[1].cursor().shape() == Qt.CursorShape.ArrowCursor

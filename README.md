@@ -10,9 +10,9 @@ Requirements: [docs/PHASE1_SPEC.md](docs/PHASE1_SPEC.md) (the user's words). Des
 
 - **Launcher:** create a workspace, open one, import a project from the Excel template, recent workspaces
   (kept as plain text; never opened or checked at start-up).
-- **Workspace folder:** `workspace.db` (SQLite, the source of truth), `ResearchManager.xlsx` (refreshed on request),
+- **Workspace folder:** `workspace.db` (SQLite, the source of truth), `ResearchManager.xlsx` (created empty with the workspace, refreshed on request),
   `workspace.json` (view settings), `backups\` (the newest 10, made when a workspace with changes is closed).
-- **Three pages:** dashboard (13 filters, 7 summary cards, interactive donut with 11 groupings, urgent tasks with
+- **Three pages:** dashboard (13 filters, 7 summary cards, interactive donut with 11 groupings (a click on a slice filters the page, a back button takes the last chart click back), urgent tasks with
   configurable ordering, compact task table), tasks (sortable, searchable, filterable, configurable columns, mark done,
   archive, open the linked folder, export the filtered tasks) and settings (12 sections: organisational structure,
   people, projects, task types, default steps, subjects and subtopics, statuses, priority orders, urgency rules,
@@ -31,16 +31,15 @@ All of this ran on one machine: Windows 11 Home x64, 16 GB, 10 December 2026.
 
 | Check | Result |
 |---|---|
-| `uv run pytest -q` (offscreen Qt) | 1595 tests, all passed, 0 failed, 0 skipped |
+| `uv run pytest -q` (offscreen Qt) | 1616 tests, all passed, 0 failed, 0 skipped |
 | `uv run ruff check .` | clean |
-| `dist\ResearchManager.exe` | one file, 37.4 MB (37,390,918 bytes), SHA-256 in `dist\SHA256SUMS.txt` |
+| `dist\ResearchManager.exe` | one file, 37.4 MB (37,409,683 bytes), SHA-256 in `dist\SHA256SUMS.txt` |
 | Bundle audit (`packaging\build_check.py`) | OK: Qt Windows plugin, SVG, SQLite, Excel library, Hebrew translation, icon set present; no test code, no database files, no ssl / tkinter |
 | `ResearchManager.exe --self-test` | passed (7 checks: SQLite, rules, Qt and icons, Excel round trip, backup and reopen, main window painting, no network modules loaded) |
-| Start-up to first window (the exe, three runs) | 2.05 / 2.11 / 2.09 s |
+| Start-up to first window (the exe, three runs) | 2.32 / 2.24 / 2.36 s |
 
 **Not verified:** Windows 10 on a clean machine, native file dialogs (tests replace them), opening the exported
-files in real Microsoft Excel, high-DPI scaling, a really unreachable network share, emoji rendering, a native Hebrew
-speaker's review of the wording. The tests drive real Qt widgets without a display; a person has not yet clicked
+files in real Microsoft Excel, high-DPI scaling, a really unreachable network share, emoji rendering. The tests drive real Qt widgets without a display; a person has not yet clicked
 through the finished exe.
 
 ## Run, test, build (developer machine)
@@ -72,6 +71,7 @@ researchmanager/selftest.py    what the exe checks about itself
 researchmanager/ui/        Qt screens (one module per screen or toolkit part)
 tests/                     pytest; tests/ui needs no display
 tools/make_demo_workspace.py   developer tool, not part of the program
+tools/make_app_icon.py         developer tool: rebuilds resources/app.ico from packaging/app_icon_source.png
 packaging/                 PyInstaller spec, bundle audit, version resource, licenses
 ```
 
@@ -83,10 +83,10 @@ folder, copy the backup file into it, rename the copy to `workspace.db`, then op
 
 ## Known limitations (Phase 1)
 
-- The distribution chart reacts to the grouping selector and the filters, and shows details on hover; clicking a
-  slice does not filter (the spec does not ask for it; easy to add if wanted).
-- The Excel workbook is not created together with the workspace: it appears on the first export / "refresh workbook"
-  (so that an existing file is never silently overwritten).
+- Clicking a slice (or its legend row) filters the page by that category. "לא מוגדר" (tasks without a value) and
+  "אחרים" (the smallest categories merged) cannot be clicked: the filters have no way to say "empty" or "these
+  several". "Back one step" undoes only the last chart click; a filter changed by hand in the filter panel can no
+  longer be taken back by it.
 - Cancelled tasks are counted in "total tasks" but in none of the other cards (a tooltip says so), so the cards do
   not always add up to the total.
 - A workspace whose `workspace.db` is write-protected opens without a message; the first save reports the problem.
@@ -97,7 +97,8 @@ folder, copy the backup file into it, rename the copy to `workspace.db`, then op
 - The tasks page has its own search box next to the one in the window header; both edit the same search text.
 
 - **Windows 10 on a clean machine is UNTESTED.** Development and all tests ran on Windows 11 x64 only.
-- Hebrew texts were written by Claude and have not been reviewed by a native speaker.
+- Hebrew texts were written by Claude. The owner (a native Hebrew speaker) reports wording problems as they
+  are found; there has been no other review.
 - The `בארכיון` column of an exported workbook is not read back: archived tasks come in as active tasks when the
   workbook is imported into a *new* workspace. Re-importing into the same workspace skips them as duplicates.
 - Importing never updates existing tasks (by design); duplicates are skipped unless the user chooses otherwise.

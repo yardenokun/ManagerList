@@ -56,6 +56,9 @@ RATE_LABEL = "שיעור השלמה"
 RATE_NOTE = "ללא משימות שבוטלו"
 RATE_TIP = "אחוז המשימות שהושלמו מתוך כל המשימות שלא בוטלו."
 URGENT_EMPTY = "אין משימות דחופות"
+DRILL_HINT = "לחיצה על פרוסה בתרשים (או על שורה במקרא) מסננת את המשימות"
+BACK_TEXT = "חזרה צעד אחורה"
+_FILTER_NAMES = {id_attr: label for label, id_attr, _name in logic.GROUPINGS.values()}  # filter field -> Hebrew name
 _ITEM_HEIGHT = 48
 _ITEM_SPACING = 2
 _VISIBLE_ITEMS = 8  # a longer urgent list scrolls inside its card instead of stretching the page
@@ -232,6 +235,7 @@ class DashboardPage(QScrollArea):
         super().__init__(parent)
         self.ctx = ctx
         self.urgent_items: list[_UrgentItem] = []
+        self._drill_steps: list[tuple[str, int | None, int]] = []  # (filter field, value before, value the click set)
         self._pending = QTimer(self)  # one redraw per event-loop turn, however many changes arrive
         self._pending.setSingleShot(True)
         self._pending.timeout.connect(self.refresh)
@@ -242,6 +246,7 @@ class DashboardPage(QScrollArea):
         self.cards["rate"] = self._rate_card()
         self.group_combo = self._group_combo()
         self.donut = DonutChart()
+        self.back_button = QPushButton(BACK_TEXT)
         self.urgent_empty = QLabel(URGENT_EMPTY)
         self.urgent_scroll = QScrollArea()
         self._urgent_list = QWidget()
@@ -266,6 +271,9 @@ class DashboardPage(QScrollArea):
 
         ctx.data_changed.connect(self._schedule)
         ctx.filters.changed.connect(self._schedule)
+        ctx.filters.changed.connect(self._forget_stale_steps)
+        self.donut.slice_activated.connect(self._slice_chosen)
+        self.back_button.clicked.connect(self._back)
         self.table.task_activated.connect(self._open_task)
         self.open_button.clicked.connect(self.open_tasks_requested)
         self.refresh()
@@ -311,7 +319,17 @@ class DashboardPage(QScrollArea):
         distribution, header, body = _titled_card("התפלגות לפי")
         header.addWidget(self.group_combo)
         header.addStretch(1)
+        self.back_button.setObjectName("flat")
+        self.back_button.setIcon(icon("arrow-right", COLORS["accent"]))  # "back" points right in an RTL page
+        self.back_button.setAutoDefault(True)  # Enter works like Space on the focused button
+        header.addWidget(self.back_button)
+        hint = QLabel(DRILL_HINT)
+        hint.setObjectName("muted")
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hint.setWordWrap(True)
+        body.addWidget(hint)  # above the chart: below it, the hint would be out of sight on a short window
         body.addWidget(self.donut, 1)
+        self._update_back_button()
 
         urgent, _header, body = _titled_card("משימות דחופות")
         self.urgent_empty.setObjectName("muted")
@@ -376,7 +394,9 @@ class DashboardPage(QScrollArea):
     def _set_tab_order(self) -> None:
         """Tab follows the reading order of the page: grouping, legend, urgent tasks, then the table card. The
         legend rows and urgent items are new widgets after every redraw and would otherwise be visited last."""
-        chain = [self.group_combo, *self.donut.rows, *self.urgent_items, self.open_button, self.table]
+        chain = [
+            self.group_combo, self.back_button, *self.donut.rows, *self.urgent_items, self.open_button, self.table,
+        ]  # fmt: skip
         for before, after in pairwise(chain):
             self.setTabOrder(before, after)
 
@@ -425,6 +445,37 @@ class DashboardPage(QScrollArea):
         index = self.group_combo.findData(self.ctx.workspace.prefs.get("group_by"))
         if index >= 0 and index != self.group_combo.currentIndex():
             self.group_combo.setCurrentIndex(index)  # fires _group_changed, which redraws
+
+    def _slice_chosen(self, piece: logic.Slice) -> None:
+        """A slice (or its legend row) was clicked: filter the page by that category, and remember the step."""
+        field = logic.GROUPINGS[self.group_combo.currentData()][1]
+        before = getattr(self.ctx.filters.value, field)
+        if before == piece.key:
+            return  # already filtered by it
+        self.ctx.filters.set(**{field: piece.key})
+        self._drill_steps.append((field, before, piece.key))
+        self._update_back_button()
+
+    def _back(self) -> None:
+        """Undo the last chart click: only the filter it set goes back to what it was; the others stay."""
+        if self._drill_steps:
+            field, before, _chosen = self._drill_steps.pop()
+            self.ctx.filters.set(**{field: before})
+        self._update_back_button()
+
+    def _forget_stale_steps(self) -> None:
+        """A filter that was changed or reset elsewhere can no longer be taken back by its chart click."""
+        f = self.ctx.filters.value
+        self._drill_steps = [step for step in self._drill_steps if getattr(f, step[0]) == step[2]]
+        self._update_back_button()
+
+    def _update_back_button(self) -> None:
+        self.back_button.setEnabled(bool(self._drill_steps))
+        if self._drill_steps:
+            name = _FILTER_NAMES[self._drill_steps[-1][0]]
+            self.back_button.setToolTip(f"ביטול הסינון האחרון שנעשה בתרשים (לפי {name})")
+        else:
+            self.back_button.setToolTip("אין סינון מהתרשים לבטל")
 
     def _open_task(self, task_id: int) -> None:
         self.ctx.edit_task(task_id, parent=self)

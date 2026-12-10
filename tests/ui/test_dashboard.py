@@ -7,6 +7,7 @@ table must always describe the same filtered rows. Dialogs are patched by tests/
 from __future__ import annotations
 
 import json
+import math
 import re
 import time
 from collections import Counter
@@ -15,6 +16,7 @@ from datetime import date, timedelta
 import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QWheelEvent
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QLabel, QWidget
 
 from researchmanager import logic
@@ -22,7 +24,7 @@ from researchmanager.repo import UserError
 from researchmanager.ui import dashboard
 from researchmanager.ui.context import AppContext
 from researchmanager.ui.dashboard import CARDS, URGENT_EMPTY, DashboardPage
-from researchmanager.ui.donut import ElidedLabel, count_text, tooltip_text
+from researchmanager.ui.donut import ElidedLabel, clickable, count_text, slice_edges, tooltip_text
 
 FIELDS = [key for key, *_ in CARDS]  # total, done, in_progress, not_started, soon, overdue
 
@@ -848,3 +850,167 @@ def test_five_thousand_tasks_stay_responsive(ws, qtbot, capsys):
     assert len(page.findChildren(QWidget)) < 400  # no widget per task anywhere on the page
     assert_consistent(page, ctx)
     ctx.deleteLater()
+
+
+# ------------------------------------------------------------------------------------------------ chart clicks
+
+
+def click_slice(page: DashboardPage, index: int) -> None:
+    """A real mouse click in the middle of one slice of the ring."""
+    ring = page.donut.ring
+    edges = slice_edges([s.count for s in ring.slices])
+    angle = math.radians(([0.0, *edges][index] + edges[index]) / 2)
+    centre, outer, thickness = ring.geometry_of_ring()
+    radius = outer - thickness / 2
+    point = QPoint(round(centre.x() + radius * math.sin(angle)), round(centre.y() - radius * math.cos(angle)))
+    QTest.mouseClick(ring, Qt.MouseButton.LeftButton, pos=point)
+
+
+def first_clickable(page: DashboardPage) -> int:
+    """Index of the largest slice that stands for one category."""
+    return next(i for i, piece in enumerate(page.donut.ring.slices) if clickable(piece))
+
+
+def test_clicking_a_slice_filters_the_whole_page_by_that_category(page, demo_ctx, qtbot):
+    group_by(page, "department")
+    settle(qtbot, page)
+    index = first_clickable(page)
+    piece = page.donut.ring.slices[index]
+    click_slice(page, index)
+    settle(qtbot, page)
+    assert demo_ctx.filters.value.department_id == piece.key
+    assert demo_ctx.filters.value.copy(department_id=None) == logic.Filters()  # nothing else was touched
+    assert_consistent(page, demo_ctx)
+    assert slices_of(page) == [(piece.label, piece.count)]
+    assert page.table.model().rowCount() == piece.count == len(demo_ctx.filtered())
+    assert page.filter_panel.combos["department_id"].currentData() == piece.key  # the filter panel shows it too
+
+
+def test_every_grouping_turns_a_click_into_its_own_filter(page, demo_ctx, qtbot):
+    for key, (_label, id_attr, _name) in logic.GROUPINGS.items():
+        demo_ctx.filters.reset()
+        group_by(page, key)
+        settle(qtbot, page)
+        pieces = page.donut.ring.slices
+        if not any(clickable(piece) for piece in pieces):
+            continue  # the demo has nothing but unassigned tasks for this grouping
+        index = first_clickable(page)
+        click_slice(page, index)
+        settle(qtbot, page)
+        assert getattr(demo_ctx.filters.value, id_attr) == pieces[index].key, key
+        assert_consistent(page, demo_ctx)
+
+
+def test_a_legend_row_filters_like_its_slice(page, demo_ctx, qtbot):
+    group_by(page, "status")
+    settle(qtbot, page)
+    index = first_clickable(page)
+    piece = page.donut.ring.slices[index]
+    QTest.mouseClick(page.donut.rows[index], Qt.MouseButton.LeftButton)
+    settle(qtbot, page)
+    assert demo_ctx.filters.value.status_id == piece.key
+    assert page.back_button.isEnabled()
+
+
+def test_unassigned_and_merged_slices_do_not_filter(page, demo_ctx, qtbot):
+    group_by(page, "department")
+    settle(qtbot, page)
+    index = next(i for i, piece in enumerate(page.donut.ring.slices) if piece.key is None)  # "לא מוגדר"
+    click_slice(page, index)
+    QTest.mouseClick(page.donut.rows[index], Qt.MouseButton.LeftButton)
+    settle(qtbot, page)
+    assert demo_ctx.filters.value == logic.Filters()
+    assert not page.back_button.isEnabled()
+
+
+def test_back_starts_disabled_and_has_a_hebrew_name(page):
+    assert page.back_button.text() == dashboard.BACK_TEXT == "חזרה צעד אחורה"
+    assert not page.back_button.isEnabled()
+
+
+def test_back_takes_the_chart_click_back_and_the_page_returns_to_how_it_was(page, demo_ctx, qtbot):
+    before = [(s.key, s.count) for s in page.donut.ring.slices]
+    everything = len(demo_ctx.filtered())
+    click_slice(page, first_clickable(page))
+    settle(qtbot, page)
+    assert page.back_button.isEnabled() and len(demo_ctx.filtered()) < everything
+    assert "מחלקה" in page.back_button.toolTip()
+    page.back_button.click()
+    settle(qtbot, page)
+    assert demo_ctx.filters.value == logic.Filters()
+    assert [(s.key, s.count) for s in page.donut.ring.slices] == before
+    assert len(demo_ctx.filtered()) == everything
+    assert not page.back_button.isEnabled()
+    assert_consistent(page, demo_ctx)
+
+
+def test_two_chart_clicks_are_taken_back_one_at_a_time(page, demo_ctx, qtbot):
+    group_by(page, "department")
+    settle(qtbot, page)
+    click_slice(page, first_clickable(page))
+    department = demo_ctx.filters.value.department_id
+    group_by(page, "responsible")
+    settle(qtbot, page)
+    click_slice(page, first_clickable(page))
+    settle(qtbot, page)
+    person = demo_ctx.filters.value.responsible_id
+    assert department is not None and person is not None
+    assert_consistent(page, demo_ctx)
+    page.back_button.click()  # the person goes, the department stays
+    settle(qtbot, page)
+    assert demo_ctx.filters.value.responsible_id is None and demo_ctx.filters.value.department_id == department
+    assert page.back_button.isEnabled()
+    assert "מחלקה" in page.back_button.toolTip()
+    page.back_button.click()
+    settle(qtbot, page)
+    assert demo_ctx.filters.value == logic.Filters()
+    assert not page.back_button.isEnabled()
+    assert_consistent(page, demo_ctx)
+
+
+def test_back_only_undoes_the_chart_click_not_other_filters(page, demo_ctx, qtbot):
+    click_slice(page, first_clickable(page))
+    demo_ctx.filters.set(year=date.today().year, text="א")  # changed by hand afterwards
+    settle(qtbot, page)
+    page.back_button.click()
+    settle(qtbot, page)
+    f = demo_ctx.filters.value
+    assert f.department_id is None and f.year == date.today().year and f.text == "א"
+
+
+def test_a_filter_changed_or_reset_elsewhere_can_no_longer_be_taken_back(page, demo_ctx, qtbot):
+    click_slice(page, first_clickable(page))
+    assert page.back_button.isEnabled()
+    demo_ctx.filters.reset()  # the reset button of the filter panel
+    assert not page.back_button.isEnabled()
+    click_slice(page, first_clickable(page))
+    chosen = demo_ctx.filters.value.department_id
+    other = sorted({r.department_id for r in demo_ctx.tasks() if r.department_id not in (None, chosen)})
+    assert other
+    demo_ctx.filters.set(department_id=other[0])  # the department combo box of the filter panel
+    assert not page.back_button.isEnabled()
+    page.back_button.click()  # nothing happens: no step is left
+    assert demo_ctx.filters.value.department_id == other[0]
+
+
+def test_clicking_the_slice_that_is_already_the_filter_adds_no_step(page, demo_ctx, qtbot):
+    click_slice(page, first_clickable(page))
+    settle(qtbot, page)
+    click_slice(page, 0)  # the only slice now
+    settle(qtbot, page)
+    assert len(page._drill_steps) == 1
+    page.back_button.click()
+    assert demo_ctx.filters.value == logic.Filters() and not page.back_button.isEnabled()
+
+
+def test_the_page_explains_that_the_chart_can_be_clicked(page):
+    texts = [label.text() for label in page.findChildren(QLabel)]
+    assert dashboard.DRILL_HINT in texts
+
+
+def test_a_task_change_keeps_the_steps_while_their_filters_stay(page, demo_ctx, qtbot):
+    click_slice(page, first_clickable(page))
+    settle(qtbot, page)
+    demo_ctx.refresh()  # what every saved task does
+    settle(qtbot, page)
+    assert page.back_button.isEnabled() and len(page._drill_steps) == 1

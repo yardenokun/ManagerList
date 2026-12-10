@@ -16,7 +16,7 @@ from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QPushButton, QToolButton
 
-from researchmanager import db, workspace
+from researchmanager import db, excel, workspace
 from researchmanager.ui import widgets
 from researchmanager.ui.launcher import CreateDialog, LauncherWindow
 from researchmanager.ui.widgets import LtrLabel, ltr
@@ -380,6 +380,69 @@ def test_the_place_of_a_new_workspace_is_checked_in_a_worker_thread(create_dialo
     create_dialog.accept()
     assert seen == [False]
     create_dialog.created.close()
+
+
+def test_a_new_workspace_gets_its_empty_workbook_at_once(create_dialog, tmp_path, dialogs):
+    create_dialog.name.setText("עם חוברת")
+    create_dialog.accept()
+    created = create_dialog.created
+    book = tmp_path / "עם חוברת" / "ResearchManager.xlsx"
+    assert book.is_file() and created.workbook_path == book
+    assert not (tmp_path / "עם חוברת" / "ResearchManager.xlsx.partial").exists()
+    assert created.prefs["workbook"]["stale"] is False  # it matches the (empty) database
+    sheets = excel.read_workbook(book)
+    assert set(sheets) == {excel.TASKS_SHEET, excel.SUMMARY_SHEET}
+    headers, rows = sheets[excel.TASKS_SHEET]
+    assert headers == [header for _key, header in excel.TASK_COLUMNS] and rows == []
+    assert dialogs.calls == []  # nothing to tell the user
+    created.close()
+
+
+def test_the_first_refresh_after_creation_is_not_a_change_from_outside(create_dialog, qtbot):
+    """The signature recorded at creation lets the later refresh overwrite the file it wrote itself."""
+    create_dialog.name.setText("ריענון ראשון")
+    create_dialog.accept()
+    created = create_dialog.created
+    created.repo.add_item("subject", "נושא חדש")
+    excel.refresh_workbook(created, excel.export_rows(created.repo, []))  # does not raise
+    assert created.prefs["workbook"]["stale"] is False
+    created.close()
+
+
+def test_the_new_workbook_is_written_in_a_worker_thread(create_dialog, monkeypatch):
+    """Rule 3 of CLAUDE.md: Excel file work never runs on the GUI thread."""
+    seen = []
+    real = excel.write_tasks_workbook
+
+    def spy(*args):
+        seen.append(threading.current_thread() is threading.main_thread())
+        return real(*args)
+
+    monkeypatch.setattr(excel, "write_tasks_workbook", spy)
+    create_dialog.name.setText("חוט לחוברת")
+    create_dialog.accept()
+    assert seen == [False]
+    create_dialog.created.close()
+
+
+def test_a_workbook_that_cannot_be_written_is_reported_and_the_workspace_still_opens(
+    create_dialog, tmp_path, monkeypatch, dialogs
+):
+    def refuse(*_args):
+        raise excel.UserError("הקובץ חסום לכתיבה")
+
+    monkeypatch.setattr(excel, "write_tasks_workbook", refuse)
+    dialogs.expect("error")
+    create_dialog.name.setText("בלי חוברת")
+    create_dialog.accept()
+    created = create_dialog.created
+    assert created is not None and create_dialog.result() == QDialog.DialogCode.Accepted
+    assert (tmp_path / "בלי חוברת" / "workspace.db").is_file()
+    assert not (tmp_path / "בלי חוברת" / "ResearchManager.xlsx").exists()
+    [message] = dialogs.texts("error")
+    assert "הקובץ חסום לכתיבה" in message and "רענון חוברת העבודה" in message
+    assert created.prefs["workbook"]["stale"] is True  # so the stale button of the main window offers a refresh
+    created.close()
 
 
 def test_create_with_a_hostile_looking_name_and_an_empty_existing_folder(qtbot, create_dialog, tmp_path):

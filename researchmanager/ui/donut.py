@@ -70,6 +70,11 @@ def slice_at_angle(counts: list[int], angle: float) -> int | None:
     return min(bisect_right(slice_edges(counts), angle % 360), len(counts) - 1)
 
 
+def clickable(piece: Slice) -> bool:
+    """A slice of one category can be turned into a filter; "לא מוגדר" and the merged "אחרים" cannot."""
+    return isinstance(piece.key, int)
+
+
 def slice_colors(slices: list[Slice]) -> list[str]:
     """Palette colours in order of size; unassigned tasks and the merged tail are grey."""
     colors, used = [], 0
@@ -145,6 +150,7 @@ class _Ring(QWidget):
     """The painted ring. Knows the geometry, hit-testing and tooltips; the legend is the chart's business."""
 
     hovered = Signal(object)  # index of the slice under the mouse, or None
+    clicked = Signal(int)  # index of the slice the left button was released on
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -206,8 +212,19 @@ class _Ring(QWidget):
         if index != self.hover:
             self.set_hover(index)
             self.hovered.emit(index)
+        pointing = index is not None and clickable(self.slices[index])
+        self.setCursor(Qt.CursorShape.PointingHandCursor if pointing else Qt.CursorShape.ArrowCursor)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt override
+        event.accept()  # a widget that ignores the press does not get the release of the same click
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt override
+        index = self.slice_at(event.position())
+        if event.button() == Qt.MouseButton.LeftButton and index is not None:
+            self.clicked.emit(index)
 
     def leaveEvent(self, event) -> None:  # noqa: N802 - Qt override
+        self.unsetCursor()
         if self.hover is not None:
             self.set_hover(None)
             self.hovered.emit(None)
@@ -270,12 +287,15 @@ class _Row(QWidget):
     """One legend line: colour dot, label, count, percent. Focusable, so a keyboard user can walk the legend."""
 
     hovered = Signal(object)  # this row's index while the mouse or the keyboard focus is on it, else None
+    activated = Signal(int)  # this row's index: clicked, or Enter / Space pressed on it
 
     def __init__(self, index: int, piece: Slice, color: str, parent: QWidget | None = None):
         super().__init__(parent)
         self.index = index
         self.highlighted = False
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        if clickable(piece):
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMinimumHeight(28)
         text = tooltip_text(piece)
         self.setToolTip(text)
@@ -315,6 +335,19 @@ class _Row(QWidget):
         self.hovered.emit(None)
         super().focusOutEvent(event)
 
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt override
+        event.accept()  # a widget that ignores the press does not get the release of the same click
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt override
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.activated.emit(self.index)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt override
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            self.activated.emit(self.index)
+        else:
+            super().keyPressEvent(event)
+
     def paintEvent(self, _event) -> None:  # noqa: N802 - Qt override
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -327,7 +360,12 @@ class _Row(QWidget):
 
 
 class DonutChart(QWidget):
-    """Ring chart with legend. `set_slices(slices, total)` shows what logic.distribution() returned."""
+    """Ring chart with legend. `set_slices(slices, total)` shows what logic.distribution() returned.
+
+    `slice_activated` carries the Slice that was clicked (on the ring or on its legend row, or Enter / Space on
+    the row), but only when it stands for one category (see `clickable`)."""
+
+    slice_activated = Signal(object)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -336,6 +374,7 @@ class DonutChart(QWidget):
         # the highlighted slice: the mouse is over it or over its legend row, or the row has the keyboard focus
         self.hover: int | None = None
         self.ring.hovered.connect(self.set_hover)
+        self.ring.clicked.connect(self._activate)
         self._legend_box = QWidget()
         self._legend_box.setMinimumWidth(250)  # enough for a short label; longer ones are elided
         self._legend_box.setMaximumWidth(440)
@@ -361,7 +400,12 @@ class DonutChart(QWidget):
         self.rows = [_Row(i, s, c) for i, (s, c) in enumerate(zip(slices, self.ring.colors, strict=True))]
         for row in self.rows:
             row.hovered.connect(self.set_hover)
+            row.activated.connect(self._activate)
             self._legend.addWidget(row)
+
+    def _activate(self, index: int) -> None:
+        if 0 <= index < len(self.ring.slices) and clickable(self.ring.slices[index]):
+            self.slice_activated.emit(self.ring.slices[index])
 
     def set_hover(self, index: int | None) -> None:
         """Highlights one slice and its legend row together; None removes the highlight."""

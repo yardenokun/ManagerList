@@ -54,7 +54,7 @@ Pages are ordinary widgets: `DashboardPage(ctx, parent=None)`, `TasksPage(ctx, p
   workspace.json        workspace-specific UI preferences + workbook sync state (NOT authoritative; recreated
                         with defaults if missing or corrupt): {"task_columns": [...], "group_by": "department",
                         "workbook": {"signature": "...", "refreshed_at": "...", "stale": true}}
-  ResearchManager.xlsx  the management workbook (created by the first explicit refresh)
+  ResearchManager.xlsx  the management workbook (created empty with the workspace, then by explicit refreshes)
   backups/              workspace-YYYYMMDD-HHMMSS.db (sqlite backup API, newest 10 kept)
 ```
 Domain settings that change computed results (warning days, urgency rules, urgent-list size) live in the DB table

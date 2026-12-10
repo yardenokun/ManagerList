@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from researchmanager import APP_NAME, workspace
+from researchmanager import APP_NAME, excel, workspace
 from researchmanager.repo import UserError
 from researchmanager.ui import widgets
 from researchmanager.ui.app import COLORS, icon, resource_path
@@ -125,7 +125,21 @@ class CreateDialog(QDialog):
         except UserError as e:
             self._show_problem(str(e))
             return
+        self._create_workbook()
         super().accept()
+
+    def _create_workbook(self) -> None:
+        """The new workspace gets its (still empty) Excel workbook at once. The folder is new or was empty, so no
+        file is overwritten. Excel file work runs in a worker thread; a failure is reported but does not undo the
+        workspace: the workbook can be created later from the export menu."""
+        try:
+            widgets.run_and_wait(self, excel.refresh_workbook, self.created, [])
+        except (UserError, OSError) as e:
+            widgets.error(
+                self,
+                f"סביבת העבודה נוצרה, אבל חוברת האקסל שלה לא נוצרה: {e}\n\n"
+                "אפשר ליצור אותה בהמשך דרך תפריט הייצוא, בפעולה ״רענון חוברת העבודה״.",
+            )
 
     def _show_problem(self, text: str) -> None:
         self.problem.setText(text)
