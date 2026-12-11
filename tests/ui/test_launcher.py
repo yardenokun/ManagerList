@@ -170,8 +170,9 @@ def test_construction_show_and_clear_never_touch_a_remembered_path(qtbot, monkey
 def test_launcher_shows_the_actions_the_owner_asked_for_in_hebrew(launcher, latin_leftovers):
     assert launcher.windowTitle() == "מנהל-יסט"
     texts = {b.text() for b in launcher.findChildren(QPushButton)}
-    # the two actions in the owner's words, and clearing the recents; no import button (the owner: not needed here)
-    assert {"יצירת מנהל משימות חדש", "פתיחת מנהל משימות קיים", "ניקוי הרשימה"} <= texts
+    # the two actions in the owner's words, the folder probe, and clearing the recents; no import button (the owner:
+    # not needed here)
+    assert {"יצירת מנהל משימות חדש", "פתיחת מנהל משימות קיים", "בדיקת תיקייה משותפת", "ניקוי הרשימה"} <= texts
     assert not any("ייבוא" in text for text in texts) and not hasattr(launcher, "import_button")
     labels = {w.text() for w in launcher.findChildren(QLabel)}
     assert {"מנהל-יסט", "סביבות עבודה אחרונות"} <= labels
@@ -214,13 +215,20 @@ def test_nothing_is_clipped_or_outside_the_window(qtbot, size):
     window.show()
     qtbot.wait(30)
     inside = window.rect()
-    for button_ in (window.create_button, window.open_button, window.clear_button):
+    for button_ in (window.create_button, window.open_button, window.probe_button, window.clear_button):
         top_left = button_.mapTo(window, QPoint(0, 0))
         assert inside.contains(top_left) and inside.contains(top_left + QPoint(button_.width(), button_.height()))
         need = button_.fontMetrics().horizontalAdvance(button_.text()) + button_.iconSize().width()
         assert need <= button_.width(), button_.text()
     assert window.recent_list.count() == 10 and window.recent_list.height() > 100
     assert window.minimumSize().width() <= 800 and window.minimumSize().height() <= 560
+
+
+def test_the_probe_tile_is_in_the_actions_card_with_an_icon(launcher):
+    tile = launcher.probe_button
+    assert tile.text() == "בדיקת תיקייה משותפת" and tile.objectName() == "tile"
+    assert not tile.icon().isNull() and tile.parentWidget() is launcher.create_button.parentWidget()
+    assert tile.y() > launcher.open_button.y() > launcher.create_button.y()  # below the two workspace actions
 
 
 def test_launcher_starts_neutral_with_nothing_selected_to_open(launcher, dialogs):
@@ -595,6 +603,35 @@ def test_cancelled_create_dialog_opens_nothing(qtbot, launcher, tmp_path, modal)
     with qtbot.assertNotEmitted(launcher.workspace_opened):
         qtbot.mouseClick(launcher.create_button, Qt.MouseButton.LeftButton)
     assert workspace.load_recents() == [] and list(tmp_path.iterdir()) == []
+
+
+# ------------------------------------------------------------------------------------------ probe
+
+
+def test_the_probe_tile_opens_the_probe_dialog_and_does_nothing_before_the_click(qtbot, launcher, modal, dialogs, monkeypatch):
+    from manager_ist.ui.probe_dialog import ProbeDialog
+
+    monkeypatch.setattr(widgets, "run_in_worker", lambda *a, **k: pytest.fail("a worker was started"))
+    seen = []
+
+    def look(dialog):
+        seen.append((type(dialog), dialog.parent(), dialog.windowTitle(), dialog.isModal()))
+        dialog.reject()
+
+    modal(look)
+    with qtbot.assertNotEmitted(launcher.workspace_opened):
+        qtbot.mouseClick(launcher.probe_button, Qt.MouseButton.LeftButton)
+    assert seen == [(ProbeDialog, launcher, "בדיקת תיקייה משותפת", True)]  # opening it runs and writes nothing
+    assert dialogs.calls == [] and workspace.load_recents() == []
+    assert launcher.isVisible() and launcher.content.isEnabled() and launcher.busy.isHidden()
+
+
+def test_a_closed_probe_dialog_is_not_kept_by_the_launcher(qtbot, launcher, modal):
+    from manager_ist.ui.probe_dialog import ProbeDialog
+
+    modal(lambda dialog: dialog.reject())
+    qtbot.mouseClick(launcher.probe_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: not launcher.findChildren(ProbeDialog), timeout=3000)  # deleteLater runs at the next turn
 
 
 # ------------------------------------------------------------------------------------------ open

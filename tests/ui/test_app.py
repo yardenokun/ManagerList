@@ -385,3 +385,23 @@ def test_self_test_flag_hands_over_to_the_selftest_module(monkeypatch, main_modu
     assert calls == ["report.txt", None]
     monkeypatch.setattr(sys, "argv", ["main.py", "--self-test", "--self-test-out"])  # the file name is missing
     assert main_module.main() == 3 and calls[-1] is None
+
+
+def test_probe_flag_hands_over_to_the_probe_module_before_any_window(monkeypatch, main_module, gui_stubs):
+    calls = []
+    module = types.ModuleType("manager_ist.probe")
+    module.run_cli = lambda args: (calls.append(args), 2)[1]
+    monkeypatch.setitem(sys.modules, "manager_ist.probe", module)
+    for argv in (["--probe", "board", "--suites", "1"], ["--probe=board", "--suites", "1"]):  # argparse takes both
+        monkeypatch.setattr(sys, "argv", ["main.py", *argv])
+        assert main_module.main() == 2 and calls[-1] == argv and not gui_stubs  # no window and no QApplication
+    assert len(calls) == 2
+
+
+def test_an_option_that_only_looks_like_probe_does_not_hand_over(monkeypatch, main_module, gui_stubs):
+    calls = []
+    module = types.ModuleType("manager_ist.probe")
+    module.run_cli = lambda args: (calls.append(args), 2)[1]
+    monkeypatch.setitem(sys.modules, "manager_ist.probe", module)
+    monkeypatch.setattr(sys, "argv", ["main.py", "--probes=board"])
+    assert main_module.main() == 7 and calls == [] and gui_stubs  # the launcher started, not the probe

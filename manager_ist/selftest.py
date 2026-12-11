@@ -1,9 +1,9 @@
 """Packaged-application self test: `Manager-ist.exe --self-test [--self-test-out FILE]`.
 
-Runs the parts that break in a frozen build (SQLite, Qt plugins, icons, Excel, backup, the main window) in a
-temporary folder and prints one OK/FAIL line per check. Exit code 0 only when every check passed. It needs a
-desktop session (the real Qt platform plugin is part of what is checked); nothing is written outside the
-temporary folder, and the user's recent-workspaces list is never touched.
+Runs the parts that break in a frozen build (SQLite, Qt plugins, icons, Excel, backup, the main window, the Win32
+calls of the probe) in a temporary folder and prints one OK/FAIL line per check. Exit code 0 only when every check
+passed. It needs a desktop session (the real Qt platform plugin is part of what is checked); nothing is written
+outside the temporary folder, and the user's recent-workspaces list is never touched.
 """
 
 import contextlib
@@ -147,6 +147,21 @@ def _check_main_window(ctx) -> str:
     return "main window painted in both themes, every page shown, closed"
 
 
+def _check_probe(ctx) -> str:
+    """The Win32 calls of the shared-folder probe (ctypes, the error codes) work in the frozen program: suite 1 on a
+    temporary folder, which leaves nothing behind. An ordinary folder is not hardened, so that one verdict is a
+    failure by design; what matters here is that the calls ran and the write path works."""
+    from manager_ist import probe
+
+    folder = Path(ctx["tmp"]) / "probe-target"
+    folder.mkdir()
+    report = probe.run(str(folder))
+    for line in ("עבר - יצירה, כתיבה, flush וסגירה", "עבר - קריאה חוזרת באותם בתים", "הקשחת התיקייה"):
+        assert line in report, f"the probe report lacks '{line}':\n{report}"
+    assert not any(folder.iterdir()), "the probe left files behind"
+    return "suite 1 created, flushed and read back a file, and cleaned up"
+
+
 def _check_no_network_code(_ctx) -> str:
     leaked = sorted(m for m in sys.modules if m in ("PySide6.QtNetwork", "ssl", "http.client", "urllib.request"))
     assert not leaked, f"network modules were loaded: {leaked}"
@@ -160,6 +175,7 @@ CHECKS = (
     ("excel", _check_excel),
     ("backup-and-reopen", _check_backup_and_reopen),
     ("main-window", _check_main_window),
+    ("probe", _check_probe),
     ("no-network", _check_no_network_code),
 )
 

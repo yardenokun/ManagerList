@@ -57,6 +57,10 @@ def main() -> int:
 
         out = args.index("--self-test-out") + 1 if "--self-test-out" in args else len(args)
         return run(args[out] if out < len(args) else None)
+    if any(arg.split("=", 1)[0] == "--probe" for arg in args):  # the probe, no window; also `--probe=FOLDER`
+        from manager_ist.probe import run_cli
+
+        return run_cli(args)
     app = QApplication(sys.argv)
     configure_application(app, load_theme())
     sys.excepthook = show_unexpected_error

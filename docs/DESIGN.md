@@ -7,20 +7,31 @@ Requirements: `docs/PHASE1_SPEC.md` (the user's words; they win over this file).
 - **Small and plain.** Plain functions and a few classes. No plugin systems, registries, base-class hierarchies,
   dependency injection, event buses, "managers", config frameworks. If a helper has one caller, inline it.
   Target: the whole app in about 15 modules, none above ~700 lines, readable by an engineer who knows Python.
+  **This target is exceeded and is not edited here.** Before stage 1.0 the package already had 20 modules (not counting
+  `__init__.py` and `main.py`) and `ui/task_dialog.py` has 812 lines; stage 1.0 adds three more (`winfile.py` about 280 lines, `probe.py` about 980,
+  `ui/probe_dialog.py` about 390), 23 in all; `probe.py` is now the largest module of the package. `docs/PHASE2_PLAN.md` section 7 lists raising the budget among the rule amendments the
+  owner still has to approve (before stage 1.3).
 - **No future code.** Nothing for phases 2+ (no workflow/approval/Gantt/AI/email/resources tables, no empty
   modules, no unused parameters, no placeholder pages).
-- SQLite is the only source of truth. Excel is an export/import format (plus the workspace workbook snapshot).
+- SQLite is the only source of truth of a workspace (a shared board, planned from stage 1.2, has another: see CLAUDE.md
+  rule 2). Excel is an export/import format (plus the workspace workbook snapshot).
 - All user-visible text is Hebrew, written as normal string literals next to the widget code. Code, comments and
   docs are English. Latin text in the UI is allowed only for file names/paths/units/acronyms (shown LTR).
-- Python 3.12, PySide6-Essentials 6.8.3 (no Qt Charts: the donut is QPainter), stdlib sqlite3, openpyxl 3.1.5
-  (+defusedxml). No other runtime dependency. No network access of any kind. No C/JS needed.
+- Python 3.12, PySide6-Essentials 6.8.3 (no Qt Charts: the donut is QPainter), stdlib sqlite3 (and ctypes, for the probe
+  of section 9), openpyxl 3.1.5 (+defusedxml). No other runtime dependency. No internet, telemetry, auto-update or AI, and
+  no sockets of our own; the corporate file server is reached only through ordinary Windows file calls (SMB is done by
+  Windows). That is the wording of CLAUDE.md rule 4. No C/JS needed.
 - Run everything through uv: `set UV_SYSTEM_CERTS=1`, `uv run pytest -q`, `uv run ruff check .` (line length 110).
 
 ## 1. Module map
 ```
-main.py                       entry point; `--self-test` runs manager_ist/selftest.py (used on the built EXE)
+main.py                       entry point; `--self-test` runs manager_ist/selftest.py (used on the built EXE);
+                              `--probe <folder>` runs the shared-folder probe without a window (section 9)
 manager_ist/
-  selftest.py                 checks of the packaged exe: SQLite, Qt plugins, icons, Excel, backup, main window
+  selftest.py                 8 checks of the packaged exe: SQLite, rules, Qt plugins and icons, Excel, backup, main window,
+                              the probe's Win32 calls, no network modules
+  winfile.py                  Win32 file calls for the probe (ctypes, workers only)
+  probe.py                    the four probe suites and the Hebrew report (no Qt)
   logic.py                    Pure rules + TaskRow/Filters dataclasses (read it first)
   db.py                       schema, create/connect/header check, default data
   repo.py                     class Repo: all SQL
@@ -39,6 +50,7 @@ manager_ist/
   ui/settings_page.py         SettingsPage (12 sections, behind an optional password lock screen)
   ui/settings_lists.py        the list editors the settings sections are made of
   ui/excel_ui.py              import wizard, export/refresh dialogs
+  ui/probe_dialog.py          the "בדיקת תיקייה משותפת" dialog: runs probe.run in a worker thread (section 9)
   ui/main_window.py           MainWindow: right sidebar, header, page stack
 tools/make_demo_workspace.py  dev tool: builds a clearly-marked FICTIONAL demo workspace (not shipped, not in the UI)
 tests/                        pytest + pytest-qt (offscreen), conftest.py with fixtures
@@ -63,7 +75,8 @@ Domain settings that change computed results (warning days, urgency rules, urgen
 App-level data (recent workspaces, the colour theme) lives in `%LOCALAPPDATA%\Manager-ist\app_settings.json`. The EXE, that file,
 the workspace folders and the project folders are independent: replacing the EXE never touches data.
 No administrator rights are needed anywhere: the exe's manifest is `asInvoker` (audited by `build_check.py`), and the
-program writes only to the chosen workspace folder, `%LOCALAPPDATA%\Manager-ist` and `%TEMP%` (PyInstaller's unpacking).
+program writes only to the chosen workspace folder, `%LOCALAPPDATA%\Manager-ist` and `%TEMP%` (PyInstaller's unpacking),
+plus the probe's small test files in the folders the user points it at (section 9).
 
 ## 3. Database (`db.py`, user_version = 2, application_id = 0x52444D31)
 Pragmas on every connection: `foreign_keys=ON`, `journal_mode=DELETE` (no -wal files: friendlier to cloud/network
@@ -267,3 +280,97 @@ public function that says what it guarantees (not how). Reuse `logic.py`; do not
 Legacy code (git tag `legacy-v1`, also extracted to `C:\Users\yarde\OneDrive\Desktop\TheTaskManager_legacy_v1`) may be
 *read* for ideas (RTL date edit, theme QSS, qt gap translator, PyInstaller spec); copy only what is small and needed
 and re-check it against these rules. Do not import from it.
+
+## 9. Shared-folder probe (stage 1.0 of the next phase, `docs/PHASE2_PLAN.md`)
+Not part of Phase 1; sections 0-8 above are unchanged. The probe finds out, before any shared-board code is written, what
+the organisation's file server really does, and writes a Hebrew report for IT (hand-over text: `docs/PROBE_FOR_IT.md`). It
+changes no workspace data, adds no dependency, remembers no path and keeps no settings (no recents entry, no settings file).
+It writes only its small test files, where the user points it, and the report: to the file the user chooses (the dialog's
+save button, `--out`) or, for a console-less `--probe` run without `--out`, to `%LOCALAPPDATA%\Manager-ist\probe-report-<stamp>.txt`.
+It touches the file system only when the user runs it, never at start-up.
+
+**`winfile.py` (ctypes, worker threads only).** Any call can block for about a minute on a dead server, so none runs on the
+GUI thread and none touches Qt objects or the sqlite connection. Python's `open()` drops the Win32 error, so files are opened
+with `CreateFileW` and a failure is an `OSError` that keeps the code. A failure is classified by that code, never by the
+Python exception class (error 53 or 67 arrives as `FileNotFoundError`, exactly like a missing file), into denied, credentials,
+missing, unavailable, in use, full (no space or quota used up), timeout (our own limit) or unknown (the default for a code in no
+list); the Hebrew sentence of each kind is in `probe.py`. The layer also holds: the write dry run (open the target FOLDER with
+FILE_ADD_FILE and `FILE_FLAG_BACKUP_SEMANTICS`, no side effect; it matched a real create on local NTFS with emulated users, not
+yet on a real share), the owner SID of a file, `WNetGetUniversalNameW` (mapped drive to UNC; `canonical_path` also accepts the
+`\\?\` forms), `NetShareGetInfo` level 1005 (share flags: Offline Files mode, DFS, access-based enumeration: an RPC to the
+server's Server service over IPC$, not a file call), `IsUserAnAdmin` (it sees an elevated administrator only), and a per-step
+time limit (`attempt`): a call stuck in synchronous file I/O is cancelled with `CancelSynchronousIo` (shown on a blocked local
+read, not on a hung server connection), any other call (share information, name lookups) is abandoned in its daemon helper
+thread. Reads of shared files use share mode read|write|delete so the probe never keeps another PC from deleting or renaming.
+All of it is Windows API calls: SMB is done by Windows, the program opens no socket, and the self-test check that no network
+module is loaded stays.
+
+**`probe.py` (no Qt).** `run(folder, scratch, suites, *, role, seconds, recheck, progress, cancel) -> str` returns the whole report
+text. It runs in a worker thread, calls `progress` with one short Hebrew line per step, and stops between steps when the
+`cancel` event is set. Computer and user names come from the environment variables (`platform.node()` would open a socket).
+Every call goes through `winfile.attempt`, so a dead server costs a time limit and not a frozen run. Every check is עבר, נכשל,
+נבדק חלקית or לא נבדק (plus information lines). The report opens with a summary line and a decision section (the go / no-go
+matrix of this one run: the verdict itself is human, drawn from the reports of all the accounts), then one section per suite
+and "מה לא נבדק". Its thresholds (repeated listing of 2,000 names 1 s, 200 files with 8 threads 10 s, p95 one-way visibility 30 s)
+are proposals to be confirmed with IT. A stop is reported as a stop and never as a timeout, a lost round or a pass: one marker
+line under the summary, the header lists only the suites that started, the others go under "מה לא נבדק". A result that could not
+be measured is לא נבדק, and a scratch folder on a local drive is marked as not measuring a server. The four suites and what each
+writes:
+- Suite 1 (the board-like folder): identity, canonical UNC path, listing, the dry run against a real create (`_probe` is made first
+  when missing, and removed again if the dry run then refuses), create under the final name + write + flush + close +
+  byte-exact read-back (also without the file cache), then attempts to re-open the file for write, append, delete, permission
+  or owner change, a rename (put back when it works), a same-name create and, only when everything else was refused, a real
+  delete of a spare file. All refused (error 5) is hardened, any success is not hardened, anything else is undecided; an
+  elevated administrator gets "not decided", and an account whose folder ACL grants Full control (a member of the board-admins
+  group, the backup account, the server's Administrators if added back; local elevation does not matter against a server;
+  reasoning, not yet measured against a real server) is NOT detected, so such an account fails the check by design and editor
+  accounts must be used. Then the owner SID, a
+  half-written file and a retry under a new name, a new sub-folder, the share flags, and read-only looks at `log\` when it
+  exists (the owners of up to 20 files). A folder path that would reach 248 characters (the longest folder of the run, `.shard`; a file may reach 259) stops with its own
+  message before anything is made, because Windows then reports "not found" (code 3 or 206) when long paths are off; a share of this
+  very PC (`\\localhost`, `\\127.x.x.x`, its own name) counts as a local drive. It
+  writes under `_probe\<computer>-<user>\` (into `_probe` itself when that sub-folder cannot be made), per run
+  `probe-<stamp>-<4 hex>` with the suffixes `.csv` (the real create), `.att0` (the torn file), `.att1` (the retry), `.del` (the
+  spare file; it stays on a hardened folder, where its delete is refused) and `.shard` (an empty folder, a new name every
+  run). The clean-up removes what the run made, newest first; on a hardened folder the files stay and the INFO row
+  "קבצי בדיקה שנשארו" counts them. What the dry run refuses is never attempted, and a viewer's run creates nothing. A failed sub-folder or retry makes the decision row PARTIAL (checked before the hardening).
+- Suite 2 (scratch folder): 2,000 files of about 450 bytes created and timed, then deleted; listings of 500 and 2,000 names
+  (the first and a repeated one); 200 files read with 1 and with 8 threads. A listing that fails or comes back short is a
+  FAIL, not a measurement.
+- Suite 3 (scratch folder `pingpong`, two PCs, `role` "start" and "answer"): a ping-pong of new files and folders, 20 rounds of
+  each. Each round trip is timed on the starter's own clock only (no clock is compared between PCs); the report gives p50,
+  p95 and max of half the round trip. The starter waits up to 10 minutes for the answerer and 2 minutes per round; a round
+  without an answer is a FAIL (in the suite and in the decision) and p95 is reported only when all 40 rounds were answered.
+  The answerer waits up to 30 minutes for a start file (one whose `done-` file exists is a finished session and is skipped),
+  follows a new one when its own is gone, and treats a name its own PC already wrote (a restarted answerer) as written. A
+  write of the starter or the answerer that fails is a FAIL of that PC with its Win32 code, never "the other PC did not answer"
+  (only the answerer's last file, `bye-`, which just lets the starter finish early, is not reported). The answerer's PASS needs
+  at least one answered message. After a stop the starter only cleans up: the answerer does not notice it, keeps waiting (an
+  hour from its own start at most, then it ends with PARTIAL) and has to be stopped by hand. Both remove only names of
+  this suite's own pattern (`go-`, `ready-`, `done-`, `bye-` and `a-`, `b-` with a session of 6 hex digits): one pair of PCs per
+  scratch folder.
+- Suite 4 (scratch folder): one small flushed file per second for `seconds` seconds (the loop also ends when that much time
+  has passed, counting the extra time blocked calls took beyond their second), so a cable can be pulled; every error is logged with its Win32 code and block
+  time; afterwards the folder is listed (for up to three minutes while the network is still down) and again after each
+  `recheck` delay (default 60 s) to see whether a stalled write completes late. A confirmed file that is missing is a FAIL.
+  PASS only when the drill was observed (a write failed with a network error, "server unavailable" or our own time limit, or
+  one call blocked for at least 5 seconds; a denial, a full disk or a file in use does not count), the loop ran to its end and
+  something was confirmed; otherwise PARTIAL with "התנהגות בניתוק לא נבדקה" (the row also shows the longest block).
+
+**Entry points.** `ui/probe_dialog.py` (launcher tile "בדיקת תיקייה משותפת") runs `probe.run` in a worker thread (no Qt object
+in the worker, section 7; it passes no `recheck`, so the default 60 s applies), shows the progress lines, and lets the user
+save or copy the report. Before suites 2 to 4 it asks for confirmation; "עצירה" keeps the report of what was done; closing the
+dialog during a run asks first ("עצירה וסגירה" / "המשך הבדיקה") and Yes stops the run and drops its report.
+`Manager-ist.exe --probe <folder> [--scratch <folder>] [--suites 1,2,3,4] [--role start|answer] [--seconds N]
+[--recheck 60,600] [--out <file>]` (also `--probe=<folder>`) runs the same suites without a window. `--probe` is required in
+every run, `--scratch` for suites 2-4; defaults: suites 1, role start, `--seconds` 120 (at least 1), `--recheck` 60 (delays in
+seconds, comma-separated; empty means none). The arguments and `--out` (opened in append mode) are checked before anything
+runs; a usage error is a Hebrew sentence on stderr with exit code 2. The report goes to stdout and then to the `--out` file
+(UTF-8 with BOM); stdout and stderr are switched to UTF-8. The exe is windowed (`console=False`), so it prints nothing, shows
+no progress and returns to the prompt at once: use `start /wait "" Manager-ist.exe --probe ... --out <file>` and read
+`%ERRORLEVEL%`: 0 no check failed, 1 a check FAILed (the expected "board not hardened" of a plain Modify folder, a viewer, an
+account with Full control on the folder), 2 a usage error, 3 the report could not be written to `--out`. Ctrl+C in a
+console run (from source) asks the run to stop like the dialog's stop button: it acts after the current long step (the
+2,000-file creation block, a recheck wait), then the clean-up and the report. Without a console and without `--out` the report is saved under
+`%LOCALAPPDATA%\Manager-ist`.
+Status: implemented, not yet run against a real file server.

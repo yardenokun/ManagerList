@@ -280,7 +280,8 @@ class LauncherWindow(QWidget):
         layout.addWidget(heading)
         self.create_button = self._tile("יצירת מנהל משימות חדש", "folder-plus", self.create_workspace)
         self.open_button = self._tile("פתיחת מנהל משימות קיים", "folder-open", self.open_existing)
-        for button in (self.create_button, self.open_button):
+        self.probe_button = self._tile("בדיקת תיקייה משותפת", "server", self.probe_folder)
+        for button in (self.create_button, self.open_button, self.probe_button):
             layout.addWidget(button)
         layout.addStretch(1)
         return card
@@ -336,7 +337,7 @@ class LauncherWindow(QWidget):
         dark = self._theme == "dark"
         self.theme_button.setText("מצב בהיר" if dark else "מצב כהה")
         self.theme_button.setIcon(icon("sun" if dark else "moon", COLORS["muted"]))
-        for tile in (self.create_button, self.open_button):
+        for tile in (self.create_button, self.open_button, self.probe_button):
             tile.setIcon(icon(tile.property("icon_name"), COLORS["accent"]))
         self.reload_recents()  # the remove buttons of the rows
 
@@ -388,6 +389,14 @@ class LauncherWindow(QWidget):
         folder = widgets.pick_folder(self, "בחירת תיקיית סביבת עבודה")
         if folder:
             self._open_folder(folder)
+
+    def probe_folder(self) -> None:
+        """The shared-folder probe: it touches the file system only when the user runs it inside its own dialog."""
+        from manager_ist.ui.probe_dialog import ProbeDialog
+
+        dialog = ProbeDialog(self)
+        dialog.exec()
+        dialog.deleteLater()  # a closed probe is not kept as a hidden child of the launcher
 
     def _open_folder(self, path: str) -> None:
         """Checks the folder in a worker thread (busy bar, cancellable), then opens it on the GUI thread."""

@@ -5,8 +5,12 @@ Hebrew-only, right-to-left, Windows desktop. Its data stays on this computer and
 One program file (`Manager-ist.exe`), no installation, no Python, no database software. (The Python package in the source is
 `manager_ist`; the list of recent workspaces is kept in `%LOCALAPPDATA%\Manager-ist`.)
 
-**Status: Phase 1 (clean restart) is implemented and waits for approval. Nothing beyond Phase 1 exists.**
-Requirements: [docs/PHASE1_SPEC.md](docs/PHASE1_SPEC.md) (the user's words). Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
+**Status: Phase 1 (clean restart) is implemented and closed. The next phase (shared team board, import, templates, Word
+documents) is planned in [docs/PHASE2_PLAN.md](docs/PHASE2_PLAN.md) and is built one stage at a time, each stage after the
+owner's approval. Only stage 1.0, the shared-folder probe (see below), is approved and implemented. Nothing else of the next
+phase exists.**
+Requirements: [docs/PHASE1_SPEC.md](docs/PHASE1_SPEC.md) and [docs/PHASE2_SPEC.md](docs/PHASE2_SPEC.md) (the user's words).
+Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
 
 ## What Phase 1 contains
 
@@ -47,9 +51,39 @@ Requirements: [docs/PHASE1_SPEC.md](docs/PHASE1_SPEC.md) (the user's words). Des
   the main window ends the program; "close workspace" in the sidebar returns to the launcher.
 - **No administrator rights needed:** the exe asks Windows for none (manifest `asInvoker`, checked by every build), uses no
   registry, `Program Files` or services, and writes only to the workspace folder you choose, to `%LOCALAPPDATA%\Manager-ist`
-  (the recent list) and to `%TEMP%` (the one-file exe unpacks itself there when it starts).
+  (the recent list, the theme) and to `%TEMP%` (the one-file exe unpacks itself there when it starts); the only other things it
+  ever writes are the small test files of the shared-folder probe, into the folders you point that probe at, and (command line
+  only, no console, no `--out`) a copy of the probe's report in `%LOCALAPPDATA%\Manager-ist\probe-report-<time>.txt`.
 
 Screenshots (fictional demo data) are in [docs/screenshots](docs/screenshots).
+
+## Shared-folder probe (stage 1.0 of the next phase)
+
+A built-in test that finds out, before anything is built, whether a shared team board could work on the organisation's file
+server, and writes a Hebrew report that can be saved and sent to IT. It is stage 1.0 of [docs/PHASE2_PLAN.md](docs/PHASE2_PLAN.md)
+and changes no workspace data. Two ways to run it, with the same four suites (1 permissions and the board folder, 2 speed with
+2,000 small files, 3 how soon a file made on one PC is seen on another, 4 a write loop for a network-cable pull drill):
+
+- the launcher tile "בדיקת תיקייה משותפת" (a dialog: "עצירה" keeps the report of what was done, and closing the window during a run
+  asks first);
+- `Manager-ist.exe --probe <folder> [--scratch <folder>] [--suites 1,2,3,4] [--role start|answer] [--seconds N] [--recheck 60,600] [--out <file>]`.
+  `--probe` is required in every run (also without suite 1), `--scratch` for suites 2 to 4; defaults: suites 1, role start, 120
+  seconds, recheck 60 (`--recheck` is a list of delays in seconds after the write loop of suite 4 at which the folder is
+  listed again, to catch writes that complete late). The exe has no console, so it prints nothing and the prompt returns at
+  once: run `start /wait "" Manager-ist.exe --probe ... --out report.txt` and read `echo %ERRORLEVEL%` (0 no check failed;
+  1 a check failed, which includes the expected "board not hardened" of a plain Modify folder and a viewer or an account with Full control
+  on the folder; 2 usage error, nothing printed; 3 the report could not be written to the `--out` file). The report goes to the `--out` file; without it a console-less run saves a copy in
+  `%LOCALAPPDATA%\Manager-ist\probe-report-<time>.txt`.
+
+It writes test files only where you point it: suite 1 a few tiny files and empty folders under `<folder>\_probe\<computer>-<user>\`
+(it tries to delete them again; in a hardened folder the deletion is refused and they stay until an administrator deletes
+them), suites 2 to 4 into the scratch folder (deleted at the end). It remembers no path and keeps no settings (no recents
+entry); the report is saved only where you ask, with the dialog's save button or `--out` (plus the copy described above). The
+file server is reached only through ordinary Windows file calls (Python's standard `ctypes`) and one query for the share's
+settings (`NetShareGetInfo`); no internet, no sockets of our own. A Hebrew hand-over for the organisation's IT administrator,
+with the permission recipe, is in [docs/PROBE_FOR_IT.md](docs/PROBE_FOR_IT.md).
+**Status: implemented in stage 1.0; NOT yet run against a real file server.** What was checked, and what was not, is in the
+table below.
 
 ## Verified status (what was actually run)
 
@@ -57,17 +91,19 @@ All of this ran on one machine: Windows 11 Home x64, 16 GB, 11 December 2026.
 
 | Check | Result |
 |---|---|
-| `uv run pytest -q` (offscreen Qt) | 1757 tests, all passed, 0 failed, 0 skipped |
+| `uv run pytest -q` (offscreen Qt, run by `build.bat`) | 2117 tests collected; pytest exited 0 and its progress output shows no failed, errored or skipped test |
 | `uv run ruff check .` | clean |
-| `dist\Manager-ist.exe` | one file, 37.4 MB (37,433,024 bytes), SHA-256 `596118212ca0e779211adf1c563c4b30943eee756484b31e4ebe34d369dacfae` (also in `dist\SHA256SUMS.txt`) |
-| Bundle audit (`packaging\build_check.py`) | OK: Qt Windows plugin, SVG, SQLite, Excel library, Hebrew translation, icon set (47 icons) present; no test code, no database files, no ssl / tkinter |
-| `Manager-ist.exe --self-test` | passed (7 checks: SQLite, rules, Qt and icons, Excel round trip, backup and reopen, main window painting, no network modules loaded) |
+| `dist\Manager-ist.exe` | one file, 37.8 MB (37,766,235 bytes), SHA-256 `19847a3257fa8131ecf42fc08ba6a7e05e2e6054c089ac8364dc8c441f0576b7` (also in `dist\SHA256SUMS.txt`) |
+| Bundle audit (`packaging\build_check.py`) | OK: Qt Windows plugin, SVG, SQLite, Excel library, Hebrew translation, icon set (48 icons) present; no test code, no database files, no ssl / tkinter |
+| `Manager-ist.exe --self-test` | passed (8 checks: SQLite, rules, Qt and icons, Excel round trip, backup and reopen, main window painting, the probe's Win32 calls, no network modules loaded) |
 | Without administrator rights | the test session was not elevated (Medium integrity), so tests, build, exe self-test and start-up all ran without them; creating a workspace in `C:\Program Files` or `C:\Windows` gives a Hebrew message and leaves nothing behind; a read-only database of the current version opens and a save gives a Hebrew message (an older read-only one cannot be upgraded and is refused with a message, leaving no copy) |
-| Start-up to first window (the exe, three runs) | 2.32 / 2.29 / 2.26 s (this build, measured right after it was made, in a temporary settings folder; the previous build measured 2.25 / 2.18 / 2.20 s and an early one 1.4 s on the same PC; the causes of the differences were not investigated; nothing in the latest change runs at start-up, since an upgrade happens only when an older workspace is opened) |
+| Start-up to first window (the exe, three runs) | 2.64 / 2.42 / 2.53 s (this build, measured right after it was made, in a temporary settings folder, by polling for the exe's window title; the previous builds measured 2.32 / 2.29 / 2.26 s and 2.25 / 2.18 / 2.20 s, and an early one 1.4 s, on the same PC with a different way of polling, so the small difference is not a proven slowdown; the causes of the differences were not investigated; the probe is imported only when it is used, not at start-up) |
 | Dark theme in the exe | the exe started in the remembered dark theme (dark window and title bar); the theme button of the launcher was clicked in the real exe through UI Automation: window and title bar switched to dark and back and the choice was saved (to a temporary settings folder). The main window of the exe is painted in both themes by `--self-test`. Looked at on this PC only (Windows 11); checked on an earlier build and not repeated on this one |
 | Name of the exe | Windows shows the Hebrew product name in the file properties and `Manager-ist.exe` as the original file name; the launcher window title is "מנהל-יסט"; a copy renamed to `מנהל-יסט.exe` also ran and passed its self-test (checked on the previous build; the file name does not matter to the program) |
+| Stage 1.0: shared-folder probe | Covered by its own tests (some inject Win32 error codes instead of using a real server). Run by hand on this PC against local NTFS folders only, one non-elevated account: a hardened layout made with built-in groups, a plain Modify folder and a folder with an explicit deny. The permission lines of `docs/PROBE_FOR_IT.md` ran without error on empty throw-away folders (nothing was written inside them). The finished exe was run once with `--probe` (suites 1, 2 and 4) on empty throw-away local folders: exit code 1 (the expected "board not hardened" of a plain folder), a Hebrew report written to `--out`, both folders empty afterwards; a wrong suite number and a missing `--out` folder gave exit code 2. NOT run: a real file server, share-level permissions, a second Windows account, two real PCs, a real cable pull, Windows 10; Ctrl+C in a console (emulated with an interrupt only); the probe dialog was not clicked in the finished exe (tested offscreen) |
 
-**Not verified:** the upgrade of an older workspace and its notice, and the "+" button of the enterer, in the finished exe (they were tested with real widgets offscreen and on databases made by the previous code, not clicked in the exe); the one-time copy before an upgrade runs on the GUI thread and was not measured on a large database or a network folder; Windows 10 on a clean machine, a managed computer's own rules (software allow-lists, a blocked or read-only `%TEMP%`, SmartScreen or antivirus on an unsigned exe), native file dialogs (tests replace them), opening the exported
+**Not verified:** the shared-folder probe against a real file server, a second Windows account, two real PCs and a real cable pull (none was
+available), and the exact claims of `docs/PROBE_FOR_IT.md` that need them (stated there), the upgrade of an older workspace and its notice, and the "+" button of the enterer, in the finished exe (they were tested with real widgets offscreen and on databases made by the previous code, not clicked in the exe); the one-time copy before an upgrade runs on the GUI thread and was not measured on a large database or a network folder; Windows 10 on a clean machine, a managed computer's own rules (software allow-lists, a blocked or read-only `%TEMP%`, SmartScreen or antivirus on an unsigned exe), native file dialogs (tests replace them), opening the exported
 files in real Microsoft Excel, high-DPI scaling, a really unreachable network share, emoji rendering. The tests drive real Qt widgets without a display; a person has not yet clicked
 through the finished exe. The new people prompt ("אחר..." and the "+" button), the documents question, the document and folder buttons and the settings password lock screen were tested with real widgets offscreen (the question boxes and the native pickers are replaced by test doubles, the text box itself is tested for real) but not clicked in the finished exe.
 
@@ -85,19 +121,22 @@ dist\Manager-ist.exe --self-test --self-test-out result.txt
 uv run python tools\make_demo_workspace.py <empty folder>     a FICTIONAL demo workspace (80 tasks)
 ```
 
-Runtime dependencies: PySide6-Essentials, openpyxl, defusedxml. Nothing else is bundled; no network code is included.
+Runtime dependencies: PySide6-Essentials, openpyxl, defusedxml. Nothing else is bundled. No internet and no sockets of our
+own: the optional probe reaches a file server only through ordinary Windows file calls and one share-settings query.
 
 ## Layout
 
 ```
-main.py                        start-up: launcher -> main window; --self-test
+main.py                        start-up: launcher -> main window; --self-test; --probe (the probe without a window)
 manager_ist/logic.py           pure rules (deadline states, progress, summaries, filters, grouping, urgency order)
 manager_ist/db.py              SQLite schema and connection
 manager_ist/repo.py            all reads and writes; Hebrew UserError messages
 manager_ist/workspace.py       workspace folder, backups, recents, path warnings
 manager_ist/excel.py           workbook export / import (no Qt)
+manager_ist/winfile.py         Win32 file calls for the probe (ctypes, worker threads only)
+manager_ist/probe.py           the four probe suites and the Hebrew report (no Qt)
 manager_ist/selftest.py        what the exe checks about itself
-manager_ist/ui/                Qt screens (one module per screen or toolkit part)
+manager_ist/ui/                Qt screens (one module per screen or toolkit part; probe_dialog.py is the probe dialog)
 tests/                         pytest; tests/ui needs no display
 tools/make_demo_workspace.py   developer tool, not part of the program
 tools/make_app_icon.py         developer tool: rebuilds resources/app.ico from packaging/app_icon_source.png
