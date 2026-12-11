@@ -998,7 +998,8 @@ def test_display_columns_default_to_the_table_defaults(page):
     assert {key for key, box in display.checks.items() if box.isChecked()} == {c[0] for c in COLUMNS if c[2]}
     assert display.group_combo.currentData() == "status"
     assert list(logic.GROUPINGS) == [
-        "responsible", "issuer", "type", "subject", "subtopic", "project", "status", "priority"]  # fmt: skip
+        "responsible", "issuer", "enterer", "type", "subject", "subtopic", "project", "status", "priority"
+    ]  # fmt: skip
     assert [display.group_combo.itemText(i) for i in range(display.group_combo.count())] == [g[0] for g in logic.GROUPINGS.values()]
 
 

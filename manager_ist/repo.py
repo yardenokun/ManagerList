@@ -32,6 +32,7 @@ _TASK_REFS = {
     "subtopic_id": ("subtopic", "תת־נושא"),
     "project_id": ("project", "פרויקט"),
     "issuer_id": ("person", "נותן המשימה"),
+    "enterer_id": ("person", "מזין המשימה"),
     "responsible_id": ("person", "אחראי משימה"),
     "priority_id": ("priority", "עדיפות"),
     "status_id": ("status", "סטטוס"),
@@ -63,6 +64,7 @@ SELECT t.id, t.title, t.description, t.notes, t.folder,
        t.subtopic_id, COALESCE(sb.name, '') AS subtopic_name,
        t.project_id, COALESCE(pr.name, '') AS project_name,
        t.issuer_id, COALESCE(iss.name, '') AS issuer_name,
+       t.enterer_id, COALESCE(ent.name, '') AS enterer_name,
        t.responsible_id, COALESCE(res.name, '') AS responsible_name,
        t.priority_id, COALESCE(pi.name, '') AS priority_name, COALESCE(pi.sort, 9999) AS priority_rank,
        t.status_id, st.name AS status_name, st.kind AS status_kind, st.sort AS status_rank,
@@ -76,6 +78,7 @@ LEFT JOIN subject su ON su.id = t.subject_id
 LEFT JOIN subtopic sb ON sb.id = t.subtopic_id
 LEFT JOIN project pr ON pr.id = t.project_id
 LEFT JOIN person iss ON iss.id = t.issuer_id
+LEFT JOIN person ent ON ent.id = t.enterer_id
 LEFT JOIN person res ON res.id = t.responsible_id
 LEFT JOIN priority pi ON pi.id = t.priority_id
 LEFT JOIN (SELECT task_id, SUM(done) AS done, COUNT(*) AS total FROM task_step GROUP BY task_id) s
@@ -317,7 +320,7 @@ class Repo:
         """How many tasks (archived ones included) use this item. Works for lookups, subtopics and people."""
         if table == "person":
             sql = (
-                "SELECT COUNT(*) FROM task WHERE responsible_id = :id OR issuer_id = :id "
+                "SELECT COUNT(*) FROM task WHERE responsible_id = :id OR issuer_id = :id OR enterer_id = :id "
                 "OR id IN (SELECT task_id FROM task_person WHERE person_id = :id)"
             )
             return self.conn.execute(sql, {"id": item_id}).fetchone()[0]

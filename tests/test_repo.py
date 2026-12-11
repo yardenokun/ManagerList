@@ -433,7 +433,9 @@ def test_usage_count_of_a_person_counts_each_task_once(repo):
     new_task(repo, "רביעית", responsible_id=p, issuer_id=p)  # both roles: still one task
     new_task(repo, "חמישית", issuer_id=p, participants=[p])  # issuer and participant: still one task
     new_task(repo, "שישית", responsible_id=q)
-    assert repo.usage_count("person", p) == 5
+    new_task(repo, "שביעית", enterer_id=p)
+    new_task(repo, "שמינית", enterer_id=p, issuer_id=p, responsible_id=p)  # every role: still one task
+    assert repo.usage_count("person", p) == 7
     assert repo.usage_count("person", q) == 2
     assert repo.usage_count("person", 999) == 0
 
@@ -598,8 +600,8 @@ def test_minimal_task(repo, monkeypatch):
     assert task["title"] == "משימה ראשונה"
     assert task["status_id"] == status_id(repo, "not_started")  # the first status of the list
     assert (task["description"], task["notes"], task["folder"]) == ("", "", "")
-    for column in ("type_id", "subject_id", "subtopic_id", "project_id", "issuer_id", "responsible_id", "priority_id",
-                   "received_date", "start_date", "original_due", "current_due", "completed_date",
+    for column in ("type_id", "subject_id", "subtopic_id", "project_id", "issuer_id", "enterer_id",
+                   "responsible_id", "priority_id", "received_date", "start_date", "original_due", "current_due", "completed_date",
                    "archived_at"):  # fmt: skip
         assert task[column] is None, column
     assert task["created_at"] == task["updated_at"] == "2026-06-15T09:30:00"
@@ -621,10 +623,11 @@ def test_every_field_round_trips(repo):
     sub = repo.add_subtopic(subject, "תת")
     project = repo.add_item("project", "פרויקט")
     issuer, resp, other = repo.add_person("נותן"), repo.add_person("אחראי"), repo.add_person("משתתף")
+    enterer = repo.add_person("מזין")
     data = {
         "title": "משימה מלאה", "description": "תיאור\nבשתי שורות", "notes": "הערות", "folder": "  C:\\Work\\משימה ",
         "type_id": repo.list_items("task_type")[1]["id"], "subject_id": subject, "subtopic_id": sub, "project_id": project,
-        "issuer_id": issuer, "responsible_id": resp,
+        "issuer_id": issuer, "enterer_id": enterer, "responsible_id": resp,
         "priority_id": repo.list_items("priority")[0]["id"], "status_id": status_id(repo, "in_progress"),
         "received_date": "2026-05-01", "start_date": "2026-05-02", "original_due": "2026-06-01", "current_due": "2026-06-20",
     }  # fmt: skip
@@ -635,7 +638,7 @@ def test_every_field_round_trips(repo):
     assert task["participants"] == [other]
     assert task["steps"][0]["title"] == "שלב" and task["steps"][0]["done"] is True
     row = repo.all_tasks(TODAY)[0]
-    assert (row.issuer_name, row.responsible_name) == ("נותן", "אחראי")
+    assert (row.issuer_name, row.enterer_name, row.responsible_name) == ("נותן", "מזין", "אחראי")
     assert (row.subject_name, row.subtopic_name, row.project_name, row.priority_name) == (
         "נושא",
         "תת",
@@ -824,8 +827,8 @@ def test_missing_status_defaults_to_the_first_active_status(repo):
 # ------------------------------------------------------------------------------------------ save_task: references
 
 
-@pytest.mark.parametrize("column", ["type_id", "subject_id", "subtopic_id", "project_id", "issuer_id", "responsible_id",
-                                    "priority_id", "status_id"])  # fmt: skip
+@pytest.mark.parametrize("column", ["type_id", "subject_id", "subtopic_id", "project_id", "issuer_id", "enterer_id",
+                                    "responsible_id", "priority_id", "status_id"])  # fmt: skip
 def test_references_must_exist(repo, column):
     assert errors(repo.save_task, {"title": "x", column: 999}, [], []) == "הפריט שנבחר אינו קיים"
     assert repo.all_tasks(TODAY) == []
@@ -839,6 +842,7 @@ def test_archived_items_cannot_be_newly_chosen(repo):
         "priority_id": repo.list_items("priority")[0]["id"],
         "status_id": status_id(repo, "waiting"),
         "issuer_id": repo.add_person("נותן"),
+        "enterer_id": repo.add_person("מזין"),
         "responsible_id": repo.add_person("אחראי"),
     }
     tables = {"subject_id": "subject", "project_id": "project", "type_id": "task_type",
@@ -870,7 +874,7 @@ def test_archived_subtopic_and_participant_cannot_be_newly_chosen(repo):
 
 def test_archived_items_may_stay_on_an_existing_task(repo):
     project = repo.add_item("project", "פרויקט")
-    resp, part = repo.add_person("אחראי"), repo.add_person("משתתף")
+    resp, part, enterer = repo.add_person("אחראי"), repo.add_person("משתתף"), repo.add_person("מזין")
     waiting = status_id(repo, "waiting")
     subject = repo.add_item("subject", "נושא")
     sub = repo.add_subtopic(subject, "תת")
@@ -879,6 +883,7 @@ def test_archived_items_may_stay_on_an_existing_task(repo):
         "x",
         participants=[part],
         project_id=project,
+        enterer_id=enterer,
         responsible_id=resp,
         status_id=waiting,
         subject_id=subject,
@@ -887,6 +892,7 @@ def test_archived_items_may_stay_on_an_existing_task(repo):
     repo.set_archived("project", project, True)
     repo.set_person_archived(resp, True)
     repo.set_person_archived(part, True)
+    repo.set_person_archived(enterer, True)
     repo.set_archived("status", waiting, True)
     repo.set_subtopic_archived(sub, True)
     task = repo.get_task(tid)
@@ -899,6 +905,7 @@ def test_archived_items_may_stay_on_an_existing_task(repo):
         resp,
         waiting,
     )
+    assert saved["enterer_id"] == enterer
     assert saved["participants"] == [part] and saved["subtopic_id"] == sub
 
 
@@ -957,6 +964,19 @@ def test_responsible_and_issuer_are_independent(repo):
     assert (task["issuer_id"], task["responsible_id"]) == (p, q)
     same = repo.get_task(new_task(repo, "y", issuer_id=p, responsible_id=p))  # one person can be both
     assert (same["issuer_id"], same["responsible_id"]) == (p, p)
+
+
+def test_the_enterer_is_independent_of_the_issuer_and_the_responsible(repo):
+    p, q, r = repo.add_person("דנה"), repo.add_person("נועם"), repo.add_person("גיל")
+    task = repo.get_task(new_task(repo, "x", issuer_id=p, enterer_id=q, responsible_id=r))
+    assert (task["issuer_id"], task["enterer_id"], task["responsible_id"]) == (p, q, r)
+    same = repo.get_task(new_task(repo, "y", issuer_id=p, enterer_id=p, responsible_id=p))  # one person, all three
+    assert (same["issuer_id"], same["enterer_id"], same["responsible_id"]) == (p, p, p)
+    alone = repo.get_task(new_task(repo, "z", enterer_id=q))  # only the enterer is set
+    assert (alone["issuer_id"], alone["enterer_id"], alone["responsible_id"]) == (None, q, None)
+    assert [row.enterer_name for row in repo.all_tasks(TODAY)] == ["נועם", "דנה", "נועם"]
+    cleared = repo.save_task({**repo.get_task(alone["id"]), "enterer_id": None}, [], [])  # and it can be emptied
+    assert repo.get_task(cleared)["enterer_id"] is None
 
 
 def test_steps_keep_their_order_and_done_flags(repo):
@@ -1144,8 +1164,8 @@ def test_all_tasks_builds_complete_rows(repo):
 def test_all_tasks_leaves_unset_references_empty_and_never_none_for_names(repo):
     new_task(repo, "ריקה")
     (row,) = repo.all_tasks(TODAY)
-    for name in ("type_name", "subject_name", "subtopic_name", "project_name", "issuer_name", "responsible_name",
-                 "priority_name"):  # fmt: skip
+    for name in ("type_name", "subject_name", "subtopic_name", "project_name", "issuer_name", "enterer_name",
+                 "responsible_name", "priority_name"):  # fmt: skip
         assert getattr(row, name) == ""
     assert (row.priority_rank, row.priority_id, row.responsible_id) == (9999, None, None)
     assert logic.apply_filters([row], logic.Filters(text="ריקה")) == [
@@ -1496,7 +1516,7 @@ def test_people_usage_counts_use_an_index(repo):
         row[3]
         for row in repo.conn.execute(
             "EXPLAIN QUERY PLAN SELECT COUNT(*) FROM task WHERE responsible_id = 1 OR issuer_id = 1 "
-            "OR id IN (SELECT task_id FROM task_person WHERE person_id = 1)"
+            "OR enterer_id = 1 OR id IN (SELECT task_id FROM task_person WHERE person_id = 1)"
         )
     )
     assert "SCAN task" not in plan, plan

@@ -10,12 +10,13 @@ import json
 import os
 import sqlite3
 import struct
+from collections.abc import Callable
 from pathlib import Path
 
 from manager_ist import logic
 
 APPLICATION_ID = 0x52444D31  # "RDM1": tells our workspace databases apart from every other SQLite file
-USER_VERSION = 1
+USER_VERSION = 2
 
 _DATE_OK = "CHECK ({col} IS NULL OR date({col}) IS {col})"
 
@@ -74,6 +75,7 @@ SCHEMA = (
         subtopic_id INTEGER REFERENCES subtopic(id),
         project_id INTEGER REFERENCES project(id),
         issuer_id INTEGER REFERENCES person(id),
+        enterer_id INTEGER REFERENCES person(id),
         responsible_id INTEGER REFERENCES person(id),
         priority_id INTEGER REFERENCES priority(id),
         status_id INTEGER NOT NULL REFERENCES status(id),
@@ -103,6 +105,7 @@ SCHEMA = (
     CREATE INDEX task_current_due ON task(current_due);
     CREATE INDEX task_responsible ON task(responsible_id);
     CREATE INDEX task_issuer ON task(issuer_id);
+    CREATE INDEX task_enterer ON task(enterer_id);
     CREATE INDEX task_person_person ON task_person(person_id);
     CREATE INDEX task_step_task ON task_step(task_id);
     """
@@ -208,6 +211,42 @@ def _seed(conn: sqlite3.Connection, name: str) -> None:
                 ("urgent_limit", str(logic.DEFAULT_URGENT_LIMIT)),
             ],
         )
+
+
+# What each schema version added to the one before it: version -> statements. SCHEMA always describes the newest.
+_UPGRADES = {
+    2: (  # the person who entered the task (the issuer is who gave it)
+        "ALTER TABLE task ADD COLUMN enterer_id INTEGER REFERENCES person(id)",
+        "CREATE INDEX task_enterer ON task(enterer_id)",
+    ),
+}
+
+
+def upgrade(conn: sqlite3.Connection, before: Callable[[int], None] = lambda version: None) -> bool:
+    """Bring an existing database of an older version up to USER_VERSION; True when something changed.
+
+    The write lock is taken first and the version is read inside it, so an instance that was slower than another
+    one finds the work done. `before(version)` runs under the lock, before anything changes: the caller makes its
+    backup there, and if it raises, nothing is upgraded. All steps and the new version number are written in one
+    transaction: a failure leaves the file as it was.
+    """
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if version >= USER_VERSION:
+            conn.execute("ROLLBACK")
+            return False
+        conn.execute(f"PRAGMA user_version = {version}")  # changes nothing, but fails here when the file is write-protected
+        before(version)
+        for target in range(version + 1, USER_VERSION + 1):
+            for statement in _UPGRADES[target]:
+                conn.execute(statement)
+        conn.execute(f"PRAGMA user_version = {USER_VERSION}")
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    return True
 
 
 def read_header(path: Path | str) -> tuple[int, int] | None:

@@ -56,6 +56,7 @@ Pages are ordinary widgets: `DashboardPage(ctx, parent=None)`, `TasksPage(ctx, p
                         "workbook": {"signature": "...", "refreshed_at": "...", "stale": true}}
   מנהל-יסט.xlsx          the management workbook (created empty with the workspace, then by explicit refreshes)
   backups/              workspace-YYYYMMDD-HHMMSS.db (sqlite backup API, newest 10 kept)
+                        old-v<N>-YYYYMMDD-HHMMSS.db (a copy made before an upgrade from version N; never rotated or deleted)
 ```
 Domain settings that change computed results (warning days, urgency rules, urgent-list size) live in the DB table
 `setting` so they travel with the database and its backups; pure view preferences live in `workspace.json`.
@@ -64,7 +65,7 @@ the workspace folders and the project folders are independent: replacing the EXE
 No administrator rights are needed anywhere: the exe's manifest is `asInvoker` (audited by `build_check.py`), and the
 program writes only to the chosen workspace folder, `%LOCALAPPDATA%\Manager-ist` and `%TEMP%` (PyInstaller's unpacking).
 
-## 3. Database (`db.py`, user_version = 1, application_id = 0x52444D31)
+## 3. Database (`db.py`, user_version = 2, application_id = 0x52444D31)
 Pragmas on every connection: `foreign_keys=ON`, `journal_mode=DELETE` (no -wal files: friendlier to cloud/network
 folders), `synchronous=FULL`, `busy_timeout=5000`. Connections are used on the GUI thread only. Dates are ISO
 `YYYY-MM-DD` text guarded by `CHECK(x IS NULL OR date(x) IS x)`; timestamps `YYYY-MM-DDTHH:MM:SS` local time text.
@@ -83,7 +84,11 @@ person      (id, name NOT NULL UNIQUE, archived, sort)
 task_type_step(id, type_id REFERENCES task_type ON DELETE CASCADE, position INTEGER, title TEXT NOT NULL)
 task(id INTEGER PRIMARY KEY, title TEXT NOT NULL CHECK(trim(title)<>''), description TEXT NOT NULL DEFAULT '',
      notes TEXT NOT NULL DEFAULT '', folder TEXT NOT NULL DEFAULT '',
-     type_id, subject_id, subtopic_id, project_id, issuer_id, responsible_id,
+     type_id, subject_id, subtopic_id, project_id,
+     issuer_id,            -- who gave the task (a manager, a commander)
+     enterer_id,           -- who put it into the system: its own field, not the issuer, never filled in automatically
+                           -- ("save and add another" keeps it for the next task of the series, like the issuer)
+     responsible_id,
      priority_id           -- all nullable FKs
      status_id INTEGER NOT NULL REFERENCES status,
      received_date, start_date, original_due, current_due, completed_date,   -- nullable ISO dates
@@ -103,6 +108,21 @@ lists it has (they are the user's data and editable in settings); only new works
 **Opening never creates or replaces a database**: `open` uses SQLite URI `mode=rw` (fails if the file is missing);
 only `create` uses `mode=rwc`, and only for a path that does not exist yet (build in `workspace.db.creating`,
 integrity-check, then `os.replace`/rename).
+**Schema versions.** `SCHEMA` always describes the newest version (new workspaces get it directly); `db._UPGRADES` maps
+each version to the statements that turn the previous one into it. Version 1 -> 2 added `task.enterer_id` (nullable,
+so every old row stays valid) and its index. `open_workspace` upgrades an older database in place through
+`db.upgrade(conn, before)`: `BEGIN IMMEDIATE` first (a locked or write-protected file fails here, before anything is
+copied), the version is read inside that lock (an instance that lost a race finds the work done), then `before(version)`
+makes the copy `backups\old-v<old>-<time>.db` through a second connection (short name, because every file in `backups\`
+must fit 260 characters when the folder is MAX_FOLDER_PATH long; outside the rotation of the 10 numbered backups, so it is
+never deleted; an existing name is never reused, a `-2` is added), then all steps and `user_version` are written in the
+same transaction (all or nothing). If the copy fails the workspace is not opened. `Workspace.upgrade_copy` is the copy's
+path (None when nothing was upgraded); the launcher names it in a notice, because the settings list shows only the
+numbered backups. The workbook is marked stale before the change. `check_workspace` accepts versions 1..USER_VERSION and
+refuses newer ones, so an older program never opens an upgraded workspace. The copy runs on the GUI thread, once in the
+life of a workspace (not measured on a large database or a network folder). Tests build their version-1 database from
+`tests/frozen_schema_v1.sql`, a frozen copy of the old schema, so the next schema change needs a version 3 entry in
+`_UPGRADES` and its own test, and nothing else.
 
 ## 4. Repository API (`repo.py`)
 `Repo(conn, on_change=None)`; every committed write calls `on_change()` (the context uses it to refresh the UI and to
@@ -153,10 +173,11 @@ class Workspace:  folder, db_path, workbook_path, backup_dir, conn, repo, prefs 
 create_workspace(parent_dir: str, name: str) -> Workspace    # creates <parent_dir>/<name>; refuses an existing non-empty
                                                              # folder; invalid Windows file-name characters -> UserError
 check_workspace(folder: str) -> None                         # ALL validation (folder exists and is readable, workspace.db present,
-                                                             # SQLite header, application_id, user_version <= 1, quick_check on a
+                                                             # SQLite header, application_id, user_version <= 2, quick_check on a
                                                              # short-lived connection); raises UserError(Hebrew). Thread-safe: the
                                                              # launcher calls it in a worker thread before opening
-open_workspace(folder: str) -> Workspace                     # check_workspace + connect (GUI thread); never creates a database
+open_workspace(folder: str) -> Workspace                     # check_workspace + connect (GUI thread); never creates a database;
+                                                             # an older database is copied and upgraded first (ws.upgraded)
 backup_now(ws) -> Path ; list_backups(ws) -> list[Path]
 path_warnings(path: str) -> list[str]   # Hebrew, lexical only (no I/O): UNC/network share, mapped network drive
                                         # (GetDriveTypeW), OneDrive/Dropbox/Google Drive/iCloud folder names

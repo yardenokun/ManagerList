@@ -1,12 +1,14 @@
 """Tests of manager_ist/workspace.py: creating/opening, checks, preferences, backups, recents, path warnings."""
 
+import hashlib
 import json
 import os
 import re
 import shutil
 import sqlite3
+import stat
 import threading
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
@@ -431,6 +433,169 @@ def test_open_is_safe_for_a_second_open_of_the_same_workspace(ws):
         assert second.name == ws.name
     finally:
         second.close()
+
+
+# ------------------------------------------------------------------------------------------ opening an older version
+
+
+def file_hash(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def old_copies(folder: Path) -> list[Path]:
+    return sorted((folder / "backups").glob("old-v*.db"))
+
+
+def test_check_accepts_a_workspace_of_an_older_version_and_changes_nothing(version_1_folder):
+    before = tree(version_1_folder)
+    check_workspace(str(version_1_folder))
+    assert tree(version_1_folder) == before
+
+
+def test_opening_an_older_workspace_copies_it_first_and_then_upgrades_it(version_1_folder):
+    prefs = {"task_columns": [], "group_by": "status", "workbook": {"signature": "s", "refreshed_at": "x", "stale": False}}
+    (version_1_folder / "workspace.json").write_text(json.dumps(prefs), encoding="utf-8")
+    ws = open_workspace(str(version_1_folder))
+    try:
+        (copy,) = old_copies(version_1_folder)  # the way back: still version 1, without the column
+        assert ws.upgrade_copy == copy and re.fullmatch(r"old-v1-\d{8}-\d{6}\.db", copy.name)
+        assert list_backups(ws) == []  # it is not one of the numbered backups, which rotate
+        assert ws.conn.execute("PRAGMA user_version").fetchone()[0] == db.USER_VERSION
+        old = sqlite3.connect(copy)
+        try:
+            assert old.execute("PRAGMA user_version").fetchone()[0] == 1
+            assert "enterer_id" not in [r[1] for r in old.execute("PRAGMA table_info(task)")]
+            assert old.execute("SELECT title FROM task").fetchall() == [("משימה מהגרסה הישנה",)]
+        finally:
+            old.close()
+        (row,) = ws.repo.all_tasks(date(2026, 12, 10))  # the task is there and the new field works
+        assert (row.title, row.issuer_name, row.enterer_id, row.enterer_name) == ("משימה מהגרסה הישנה", "דנה ישנה", None, "")
+        person = ws.repo.add_person("מזינה")
+        ws.repo.save_task({**ws.repo.get_task(row.id), "enterer_id": person}, [], [])
+        assert ws.repo.all_tasks(date(2026, 12, 10))[0].enterer_name == "מזינה"
+        saved = json.loads((version_1_folder / "workspace.json").read_text(encoding="utf-8"))
+        assert saved["workbook"]["stale"] is True  # the Excel workbook has no column for it yet
+    finally:
+        ws.close()
+    again = open_workspace(str(version_1_folder))  # now a current workspace: no upgrade, no second copy
+    try:
+        assert again.upgrade_copy is None and old_copies(version_1_folder) == [copy]
+        assert len(list_backups(again)) == 1  # the ordinary backup of the closed session
+    finally:
+        again.close()
+
+
+def test_opening_a_current_workspace_makes_no_copy_and_leaves_the_workbook_state(ws):
+    ws.prefs["workbook"].update({"signature": "s", "refreshed_at": "x", "stale": False})
+    ws.save_prefs()
+    again = open_workspace(str(ws.folder))
+    try:
+        assert again.upgrade_copy is None and list(again.backup_dir.iterdir()) == []
+        assert again.prefs["workbook"]["stale"] is False
+    finally:
+        again.close()
+
+
+def test_an_older_workspace_with_the_leftovers_of_earlier_builds_upgrades_too(make_version_1, tmp_path):
+    folder = make_version_1(tmp_path, legacy=True)
+    ws = open_workspace(str(folder))
+    try:
+        assert ws.upgrade_copy is not None
+        assert ws.conn.execute("SELECT name FROM branch").fetchall()[0][0] == "ענף ישן"  # untouched, still there
+        assert [t.title for t in ws.repo.all_tasks(date(2026, 12, 10))] == ["משימה מהגרסה הישנה"]
+    finally:
+        ws.close()
+
+
+def test_the_copy_name_is_never_reused_so_the_first_copy_survives(version_1_folder, monkeypatch):
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 11, 9, 30, 0)
+
+    monkeypatch.setattr(wsmod, "datetime", Frozen)
+    taken = version_1_folder / "backups" / "old-v1-20261211-093000.db"
+    taken.write_bytes(b"the copy of an earlier upgrade")  # the same second, the same name
+    ws = open_workspace(str(version_1_folder))
+    try:
+        assert ws.upgrade_copy.name == "old-v1-20261211-093000-2.db"
+        assert taken.read_bytes() == b"the copy of an earlier upgrade"
+    finally:
+        ws.close()
+
+
+def test_the_copy_fits_the_longest_folder_the_program_accepts(make_version_1, tmp_path):
+    name = "ישנה"
+    parent = tmp_path / ("p" * (wsmod.MAX_FOLDER_PATH - len(str(tmp_path)) - 1 - 1 - len(name)))
+    parent.mkdir()
+    folder = make_version_1(parent, name)
+    assert len(str(folder)) == wsmod.MAX_FOLDER_PATH
+    ws = open_workspace(str(folder))  # a short copy name keeps every file below 260 characters
+    try:
+        assert ws.upgrade_copy is not None
+        backup_now(ws)  # and the ordinary backup of the same folder still works, as before
+    finally:
+        ws.close()
+
+
+def test_without_a_copy_an_older_workspace_is_not_upgraded_and_says_why(version_1_folder, monkeypatch):
+    before = file_hash(version_1_folder / "workspace.db")
+    monkeypatch.setattr(wsmod, "_copy_database", raising(UserError("לא ניתן ליצור גיבוי")))
+    with pytest.raises(UserError) as error:
+        open_workspace(str(version_1_folder))
+    assert "לא נפתחה" in hebrew_message(error) and "גיבוי" in str(error.value)
+    assert file_hash(version_1_folder / "workspace.db") == before  # untouched
+    assert old_copies(version_1_folder) == []
+    (version_1_folder / "workspace.db").unlink()  # and the connection was closed again (Windows: no lock)
+
+
+def test_a_failed_upgrade_leaves_the_workspace_as_it_was_and_says_so_in_hebrew(version_1_folder, monkeypatch):
+    before = file_hash(version_1_folder / "workspace.db")
+
+    def fails(conn, before_upgrade):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(db, "upgrade", fails)
+    with pytest.raises(UserError) as error:
+        open_workspace(str(version_1_folder))
+    assert "לא ניתן לעדכן" in hebrew_message(error)
+    assert file_hash(version_1_folder / "workspace.db") == before
+    (version_1_folder / "workspace.db").unlink()  # the connection was closed again
+
+
+def test_a_write_protected_older_workspace_is_refused_without_leaving_a_copy(version_1_folder):
+    path = version_1_folder / "workspace.db"
+    before = file_hash(path)
+    os.chmod(path, stat.S_IREAD)
+    try:
+        for _ in range(2):  # every attempt, not only the first: nothing piles up in backups\
+            with pytest.raises(UserError) as error:
+                open_workspace(str(version_1_folder))
+            assert "מוגן מפני כתיבה" in hebrew_message(error)
+        assert old_copies(version_1_folder) == [] and file_hash(path) == before
+    finally:
+        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+
+
+def test_a_locked_older_workspace_is_refused_without_leaving_a_copy(version_1_folder, monkeypatch):
+    holder = sqlite3.connect(version_1_folder / "workspace.db")
+    holder.execute("BEGIN IMMEDIATE")  # another program is writing
+    real_open = db._open
+
+    def impatient(path, mode):  # the real wait is five seconds
+        conn = real_open(path, mode)
+        conn.execute("PRAGMA busy_timeout = 0")
+        return conn
+
+    monkeypatch.setattr(db, "_open", impatient)
+    try:
+        with pytest.raises(UserError) as error:
+            open_workspace(str(version_1_folder))
+        hebrew_message(error)
+        assert old_copies(version_1_folder) == []
+    finally:
+        holder.rollback()
+        holder.close()
 
 
 # ------------------------------------------------------------------------------------------ preferences

@@ -46,7 +46,7 @@ def test_app_data_is_redirected_away_from_the_real_profile(app_data):
 
 def test_new_database_has_our_identity(conn):
     assert conn.execute("PRAGMA application_id").fetchone()[0] == db.APPLICATION_ID == 0x52444D31
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == db.USER_VERSION == 1
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == db.USER_VERSION == 2
 
 
 def test_new_database_has_exactly_the_expected_tables(conn):
@@ -64,7 +64,7 @@ def test_people_and_tasks_have_no_branch_department_or_group(conn):
     task = {r["name"] for r in conn.execute("PRAGMA table_info(task)")}
     assert task == {
         "id", "title", "description", "notes", "folder", "type_id", "subject_id", "subtopic_id", "project_id",
-        "issuer_id", "responsible_id", "priority_id", "status_id", "received_date", "start_date",
+        "issuer_id", "enterer_id", "responsible_id", "priority_id", "status_id", "received_date", "start_date",
         "original_due", "current_due", "completed_date", "created_at", "updated_at", "archived_at",
     }  # fmt: skip
 
@@ -375,3 +375,122 @@ def test_is_intact_does_not_create_a_missing_file_and_does_not_call_it_damaged(t
     with pytest.raises(sqlite3.OperationalError):
         db.is_intact(tmp_path / "missing.db")
     assert list(tmp_path.iterdir()) == []
+
+
+# ------------------------------------------------------------------------------------------ upgrading
+
+
+def schema_of(conn):
+    """What an upgrade must reproduce: the task columns (with their foreign keys) and every index, with its columns."""
+    columns = {r["name"]: (r["type"], r["notnull"]) for r in conn.execute("PRAGMA table_info(task)")}
+    keys = {(r["from"], r["table"]) for r in conn.execute("PRAGMA foreign_key_list(task)")}
+    indexes = {
+        r["name"]: [c["name"] for c in conn.execute(f"PRAGMA index_info({r['name']})")]
+        for r in conn.execute("PRAGMA index_list(task)")
+    }
+    return columns, keys, indexes
+
+
+def test_upgrading_a_version_1_database_gives_the_schema_of_a_new_one(version_1_folder, tmp_path):
+    db.create_database(tmp_path / "new.db", "חדשה")
+    new = db.connect(tmp_path / "new.db")
+    old = db.connect(version_1_folder / "workspace.db")
+    try:
+        assert old.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert "enterer_id" not in schema_of(old)[0]
+        assert db.upgrade(old) is True
+        assert old.execute("PRAGMA user_version").fetchone()[0] == db.USER_VERSION
+        assert schema_of(old) == schema_of(new)  # the same columns, keys and indexes (and what the indexes cover)
+        assert old.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert old.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    finally:
+        old.close()
+        new.close()
+
+
+def test_an_upgrade_keeps_every_row_and_leaves_the_new_field_empty(make_version_1, tmp_path):
+    folder = make_version_1(tmp_path, legacy=True)  # also with the leftovers of the removed organisation fields
+    conn = db.connect(folder / "workspace.db")
+    try:
+        (before,) = [dict(r) for r in conn.execute("SELECT * FROM task")]
+        db.upgrade(conn)
+        (row,) = conn.execute("SELECT * FROM task").fetchall()
+        assert {key: row[key] for key in before} == before  # every old value is as it was
+        assert row["title"] == "משימה מהגרסה הישנה" and row["enterer_id"] is None and "branch_id" in row.keys()
+        assert conn.execute("SELECT name FROM branch").fetchall()[0][0] == "ענף ישן"
+        with pytest.raises(sqlite3.IntegrityError):  # the new column is a real foreign key
+            conn.execute("UPDATE task SET enterer_id = 999")
+    finally:
+        conn.close()
+
+
+def test_upgrading_a_current_database_does_nothing_and_does_not_call_before(conn):
+    called = []
+    assert db.upgrade(conn, called.append) is False
+    assert called == [] and conn.execute("PRAGMA user_version").fetchone()[0] == db.USER_VERSION
+    assert conn.in_transaction is False
+
+
+def test_before_runs_once_under_the_write_lock_and_sees_the_old_version(version_1_folder):
+    path = version_1_folder / "workspace.db"
+    conn = db.connect(path)
+    seen = []
+
+    def before(version):
+        seen.append(version)
+        other = sqlite3.connect(path, timeout=0)  # somebody else must not be able to write meanwhile
+        try:
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                other.execute("BEGIN IMMEDIATE")
+        finally:
+            other.close()
+        assert "enterer_id" not in schema_of(conn)[0]  # nothing has changed yet
+
+    try:
+        assert db.upgrade(conn, before) is True
+        assert seen == [1]
+    finally:
+        conn.close()
+
+
+def test_the_second_of_two_openers_finds_the_work_done_and_does_nothing(version_1_folder):
+    """The version is read inside the write lock: the loser of a race is not told that the upgrade failed."""
+    first, second = db.connect(version_1_folder / "workspace.db"), db.connect(version_1_folder / "workspace.db")
+    called = []
+    try:
+        assert db.upgrade(first) is True
+        assert db.upgrade(second, called.append) is False  # no "duplicate column name", no second copy
+        assert called == [] and second.in_transaction is False
+    finally:
+        first.close()
+        second.close()
+
+
+def test_a_failing_before_changes_nothing(version_1_folder):
+    conn = db.connect(version_1_folder / "workspace.db")
+
+    def before(version):
+        raise RuntimeError("no backup")
+
+    try:
+        with pytest.raises(RuntimeError):
+            db.upgrade(conn, before)
+        assert conn.in_transaction is False and conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert "enterer_id" not in schema_of(conn)[0]
+    finally:
+        conn.close()
+
+
+def test_a_failing_upgrade_changes_nothing(version_1_folder, monkeypatch):
+    conn = db.connect(version_1_folder / "workspace.db")
+    try:
+        steps = (*db._UPGRADES[2], "THIS IS NOT SQL")  # the column is added, then the last step fails
+        monkeypatch.setitem(db._UPGRADES, 2, steps)
+        with pytest.raises(sqlite3.Error):
+            db.upgrade(conn)
+        assert conn.in_transaction is False
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert "enterer_id" not in schema_of(conn)[0]  # rolled back, column and index
+        assert "task_enterer" not in schema_of(conn)[2]
+    finally:
+        conn.close()

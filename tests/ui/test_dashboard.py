@@ -301,13 +301,15 @@ def test_a_filter_that_matches_nothing_gives_zeros_and_friendly_empty_states(pag
 # ------------------------------------------------------------------------------------------------ distribution
 
 
-def test_the_grouping_selector_lists_the_eight_groupings_and_starts_on_status(page):
+def test_the_grouping_selector_lists_the_nine_groupings_and_starts_on_status(page):
     combo = page.group_combo
     labels = [combo.itemText(i) for i in range(combo.count())]
     assert labels == [label for label, _id, _name in logic.GROUPINGS.values()]
-    assert labels == ["אחראי משימה", "נותן המשימה", "סוג משימה", "נושא", "תת־נושא", "פרויקט", "סטטוס", "עדיפות"]
+    assert labels == [
+        "אחראי משימה", "נותן המשימה", "מזין המשימה", "סוג משימה", "נושא", "תת־נושא", "פרויקט", "סטטוס", "עדיפות"
+    ]  # fmt: skip
     assert [combo.itemData(i) for i in range(combo.count())] == [
-        "responsible", "issuer", "type", "subject", "subtopic", "project", "status", "priority"
+        "responsible", "issuer", "enterer", "type", "subject", "subtopic", "project", "status", "priority"
     ]  # fmt: skip
     assert not [label for label in labels if label in ("ענף", "מחלקה", "קבוצה")]
     assert combo.currentText() == "סטטוס" and combo.currentData() == "status"

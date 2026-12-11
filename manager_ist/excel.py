@@ -41,8 +41,8 @@ MAX_CELL_CHARS = 32_767  # Excel's limit for one cell
 TASK_COLUMNS = [
     ("id", "מספר משימה"), ("title", "שם המשימה"), ("description", "תיאור"), ("type", "סוג משימה"),
     ("subject", "נושא"), ("subtopic", "תת־נושא"), ("project", "פרויקט"), ("issuer", "נותן המשימה"),
-    ("responsible", "אחראי משימה"), ("participants", "משתתפים נוספים"), ("received", "תאריך קבלה"),
-    ("start", "תאריך התחלה"),
+    ("enterer", "מזין המשימה"), ("responsible", "אחראי משימה"), ("participants", "משתתפים נוספים"),
+    ("received", "תאריך קבלה"), ("start", "תאריך התחלה"),
     ("original_due", "מועד יעד מקורי"), ("current_due", "מועד יעד נוכחי"), ("completed", "תאריך השלמה"),
     ("priority", "עדיפות"), ("status", "סטטוס"), ("progress", "התקדמות"), ("steps", "שלבי ביצוע"),
     ("deadline", "מצב מועד יעד"), ("notes", "הערות"), ("folder", "תיקייה"), ("archived", "בארכיון"),
@@ -59,7 +59,8 @@ _DATE_COLUMNS = {
 # import key -> (lookup table, task column). Status and priority must exist; the others are created.
 _NAME_FIELDS = {
     "type": ("task_type", "type_id"), "subject": ("subject", "subject_id"), "project": ("project", "project_id"),
-    "issuer": ("person", "issuer_id"), "responsible": ("person", "responsible_id"),
+    "issuer": ("person", "issuer_id"), "enterer": ("person", "enterer_id"),
+    "responsible": ("person", "responsible_id"),
     "priority": ("priority", "priority_id"), "status": ("status", "status_id"),
 }  # fmt: skip
 _MUST_EXIST = ("priority", "status")
@@ -100,7 +101,7 @@ def export_rows(repo: Repo, rows: list[logic.TaskRow]) -> list[dict]:
         out.append({
             "id": r.id, "title": r.title, "description": r.description, "type": r.type_name,
             "subject": r.subject_name, "subtopic": r.subtopic_name, "project": r.project_name,
-            "issuer": r.issuer_name, "responsible": r.responsible_name,
+            "issuer": r.issuer_name, "enterer": r.enterer_name, "responsible": r.responsible_name,
             "participants": "; ".join(people[i] for i in task["participants"]),
             "received": logic.parse_date(r.received_date), "start": logic.parse_date(r.start_date),
             "original_due": logic.parse_date(r.original_due), "current_due": logic.parse_date(r.current_due),
@@ -231,7 +232,7 @@ def refresh_workbook(ws: Workspace, rows: list[dict], overwrite: bool = False) -
 _COLUMN_HELP = (
     "שם המשימה: חובה. כל שאר העמודות אופציונליות.",
     "תיאור, הערות: טקסט חופשי. תיקייה: נתיב מלא של תיקייה המשויכת למשימה.",
-    "סוג משימה, נושא, נותן המשימה, אחראי משימה: שמות.",
+    "סוג משימה, נושא, נותן המשימה, מזין המשימה, אחראי משימה: שמות.",
     "תת־נושא: חייב להופיע יחד עם נושא (אלא אם יש בסביבת העבודה נושא אחד שכבר מכיל אותו).",
     "משתתפים נוספים: שמות מופרדים בנקודה־פסיק (;).",
     "תאריך קבלה, תאריך התחלה, מועד יעד מקורי, מועד יעד נוכחי, תאריך השלמה: תאריך של Excel או 31/12/2026. "
@@ -268,7 +269,7 @@ def write_project_template(
         f"• סטטוס: {', '.join(statuses)}. תא ריק משמעותו הסטטוס הראשוני. שם אחר יסמן את השורה כשגויה.",
         f"• עדיפות: {', '.join(priorities)}. תא ריק משמעותו ללא עדיפות. שם אחר יסמן את השורה כשגויה.",
         "• הרשימות לפי סביבת העבודה שבה נוצרה התבנית; בסביבה אחרת יש להשתמש בשמות שהוגדרו בה.",
-        "• אנשים, ענפים, מחלקות, קבוצות, סוגי משימות, נושאים ותתי־נושאים שעוד לא קיימים ייווצרו לפי השמות שכתבתם.",
+        "• אנשים, סוגי משימות, נושאים ותתי־נושאים שעוד לא קיימים ייווצרו לפי השמות שכתבתם.",
         "• משימה שכבר קיימת (אותו שם, אחראי ומועד יעד נוכחי) תסומן ככפילות ותדולג, אלא אם תבחרו לייבא גם "
         "כפילויות. הייבוא לעולם אינו משנה או מוחק משימות קיימות, ופרויקט קיים באותו שם משמש כמות שהוא.",
         "",

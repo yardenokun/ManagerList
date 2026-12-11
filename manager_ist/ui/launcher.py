@@ -448,4 +448,11 @@ class LauncherWindow(QWidget):
             self._report(e)
             return
         workspace.add_recent(name, str(opened.folder))
+        if opened.upgrade_copy:
+            widgets.say(
+                self,
+                "סביבת העבודה עודכנה לגרסה הנוכחית של התוכנה. עותק של המצב הקודם נשמר בתיקיית backups "
+                f"בשם {widgets.ltr(opened.upgrade_copy.name)} (הוא אינו ברשימת הגיבויים בהגדרות, ולא יימחק). "
+                "גרסאות ישנות של התוכנה לא יוכלו עוד לפתוח את סביבת העבודה.",
+            )
         self.workspace_opened.emit(opened)

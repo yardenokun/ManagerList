@@ -40,13 +40,14 @@ from manager_ist.ui.widgets import ltr, one_line
 # (key, Hebrew title, visible by default in the full table, visible by default in the compact table).
 # The order of this list is the order of the columns. The default columns of the full table are the ones that fit
 # without scrolling on a 1366 px wide screen (about 1110 px of table, the deadline traffic light included); the
-# type, subject and issuer columns are one click away in the column chooser.
+# type, subject, issuer and enterer columns are one click away in the column chooser.
 COLUMNS = [
     ("id", "מספר משימה", True, True),
     ("title", "שם המשימה", True, True),
     ("type", "סוג משימה", False, False),
     ("subject", "נושא", False, False),
     ("issuer", "נותן המשימה", False, False),
+    ("enterer", "מזין המשימה", False, False),
     ("responsible", "אחראי משימה", True, True),
     ("due", "מועד יעד", True, True),
     ("days_left", "ימים שנותרו", True, False),
@@ -58,7 +59,7 @@ COLUMNS = [
 _KEYS = [c[0] for c in COLUMNS]
 _TITLE = _KEYS.index("title")
 _WIDTHS = {  # wide enough for the bold header text plus the sort arrow
-    "id": 100, "type": 100, "subject": 110, "issuer": 110, "responsible": 110, "due": 92,
+    "id": 100, "type": 100, "subject": 110, "issuer": 110, "enterer": 110, "responsible": 110, "due": 92,
     "days_left": 100, "priority": 76, "status": 84, "progress": 110, "deadline": 150,
 }  # fmt: skip
 _MIN_TITLE_WIDTH = 180
@@ -70,7 +71,8 @@ ARCHIVED = " (בארכיון)"  # added to the title of an archived task, which 
 # Text columns: the TaskRow attribute that holds the text.
 _TEXT_ATTR = {
     "title": "title", "type": "type_name", "subject": "subject_name", "issuer": "issuer_name",
-    "responsible": "responsible_name", "priority": "priority_name", "status": "status_name",
+    "enterer": "enterer_name", "responsible": "responsible_name", "priority": "priority_name",
+    "status": "status_name",
 }  # fmt: skip
 
 _PROGRESS_ROLE = Qt.ItemDataRole.UserRole  # the number 0..100 of a progress cell, nothing for other cells

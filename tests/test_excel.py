@@ -65,6 +65,7 @@ def seeded(ws):
         "project": repo.add_item("project", "פרויקט אורון", folder="D:\\Oron"),
         "dana": repo.add_person("דנה אלון"),
         "yoav": repo.add_person("יואב ברק"),
+        "gil": repo.add_person("גיל שחר"),
     }
     ids["subtopic"] = repo.add_subtopic(ids["subject"], "יישור קרן")
     ids["t1"] = add_task(
@@ -78,6 +79,7 @@ def seeded(ws):
         project_id=ids["project"],
         responsible_id=ids["dana"],
         issuer_id=ids["yoav"],
+        enterer_id=ids["gil"],
         priority_id=repo.list_items("priority")[0]["id"],
         received_date="2026-11-01",
         start_date="2026-11-02",
@@ -107,10 +109,10 @@ def test_export_layout(seeded, tmp_path):
     sheet = book["משימות"]
     assert sheet.sheet_view.rightToLeft and book["סיכום"].sheet_view.rightToLeft
     assert [c.value for c in sheet[1]] == [header for _, header in excel.TASK_COLUMNS]
-    assert len(excel.TASK_COLUMNS) == 23
+    assert len(excel.TASK_COLUMNS) == 24
     assert all(c.font.bold and c.fill.fgColor.rgb not in (None, "00000000") for c in sheet[1])
     assert sheet.freeze_panes == "A2"
-    assert sheet.auto_filter.ref == f"A1:W{1 + 3}"
+    assert sheet.auto_filter.ref == f"A1:X{1 + 3}"
     assert sheet.column_dimensions["B"].width > sheet.column_dimensions["A"].width  # title is wider than the number
 
 
@@ -160,6 +162,7 @@ def test_export_cells_are_typed(seeded, tmp_path):
     assert cell("שם המשימה").value == "יישור קרן בשולחן"
     assert cell("תיאור").value == "תיאור\nבשתי שורות"
     assert cell("אחראי משימה").value == "דנה אלון" and cell("נותן המשימה").value == "יואב ברק"
+    assert cell("מזין המשימה").value == "גיל שחר" and cell("מזין המשימה", 3).value is None
     assert cell("משתתפים נוספים").value == "יואב ברק"
     assert cell("תת־נושא").value == "יישור קרן"
     assert cell("שלבי ביצוע").value == "✓ הכנה\nביצוע"
@@ -597,6 +600,7 @@ def test_lookups_that_do_not_exist_are_created_and_listed(ws):
         subject="נושא חדש",
         project="פרויקט חדש",
         issuer="דנה אלון",  # exists
+        enterer="מזין חדש",
         responsible="איש חדש",
         participants="איש חדש; עוד אחד\nשלישי",
     )
@@ -609,9 +613,9 @@ def test_lookups_that_do_not_exist_are_created_and_listed(ws):
         "task_type": ["סוג חדש"],
         "subject": ["נושא חדש"],
         "project": ["פרויקט חדש"],
-        "person": ["איש חדש", "איש חדש", "עוד אחד", "שלישי"],
+        "person": ["מזין חדש", "איש חדש", "איש חדש", "עוד אחד", "שלישי"],
     }
-    assert excel.planned_lookups([result])["person"] == ["איש חדש", "עוד אחד", "שלישי"]  # each name once
+    assert excel.planned_lookups([result])["person"] == ["מזין חדש", "איש חדש", "עוד אחד", "שלישי"]  # once each
     assert [repo.list_items(t) for t in ("subject", "project")] == [[], []]  # validating wrote nothing
     assert [p["name"] for p in repo.list_people()] == ["דנה אלון"]
 
@@ -784,6 +788,7 @@ def test_commit_creates_the_tasks_and_what_they_need(ws):
             subtopic="יישור",
             project="פרויקט א",
             issuer="דנה אלון",
+            enterer="נועה",
             responsible="יואב",
             participants="נועה; דנה אלון",
             received="01/11/2026",
@@ -812,6 +817,7 @@ def test_commit_creates_the_tasks_and_what_they_need(ws):
     assert (full.title, full.description, full.notes, full.folder) == ("משימה מלאה", "תיאור", "הערות", "D:\\x")
     assert (full.type_name, full.subject_name, full.subtopic_name) == ("מחקר ופיתוח", "אופטיקה", "יישור")
     assert (full.project_name, full.issuer_name, full.responsible_name) == ("פרויקט א", "דנה אלון", "יואב")
+    assert full.enterer_name == "נועה" and empty.enterer_name == ""
     assert (full.received_date, full.start_date, full.original_due, full.current_due) == (
         "2026-11-01", "2026-11-02", "2026-12-01", "2026-12-20",
     )  # fmt: skip
@@ -929,7 +935,7 @@ def comparable(repo):
         rows.append(
             (
                 t.title, t.description, t.notes, t.folder, t.type_name, t.subject_name, t.subtopic_name,
-                t.project_name, t.issuer_name, t.responsible_name, t.priority_name, t.status_name,
+                t.project_name, t.issuer_name, t.enterer_name, t.responsible_name, t.priority_name, t.status_name,
                 t.received_date, t.start_date, t.original_due, t.current_due, t.completed_date,
                 sorted(people[i] for i in task["participants"]),
                 [(s["title"], s["done"]) for s in task["steps"]],
@@ -951,7 +957,7 @@ def test_export_then_import_into_a_fresh_workspace_gives_the_same_tasks(seeded, 
         assert [r.status for r in results] == ["ok", "ok"]
         excel.commit_import(other.repo, results)
         assert comparable(other.repo) == comparable(ws.repo)[:2]
-        assert [p["name"] for p in other.repo.list_people()] == ["דנה אלון", "יואב ברק"]
+        assert [p["name"] for p in other.repo.list_people()] == ["גיל שחר", "דנה אלון", "יואב ברק"]
     finally:
         other.close()
 

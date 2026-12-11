@@ -176,7 +176,7 @@ def test_the_clear_buttons_of_the_dates_have_an_accessible_name(panel):
 
 
 def test_tab_walks_toggle_reset_fields_in_reading_order_and_each_clear_button_follows_its_date(panel):
-    """Guard: Tab order = toggle, reset, the ten combos and the task-name box in grid order (the name box
+    """Guard: Tab order = toggle, reset, the eleven combos and the task-name box in grid order (the name box
     between project and status), then from-edit, from-clear, to-edit, to-clear (the clear button is left of its
     field in RTL, i.e. next in reading order)."""
     start, chain, widget = panel.toggle_button, [], panel.toggle_button
@@ -192,14 +192,17 @@ def test_tab_walks_toggle_reset_fields_in_reading_order_and_each_clear_button_fo
     named = [w for w in tabbable if w not in (edit_from.lineEdit(), edit_to.lineEdit())]
     combos = panel.combos
     assert named[:2] == [start, panel.reset_button]
-    assert named[2:13] == [
-        *(combos[f] for f in ("responsible_id", "issuer_id", "type_id", "subject_id", "subtopic_id", "project_id")),
+    assert named[2:14] == [
+        *(
+            combos[f]
+            for f in ("responsible_id", "issuer_id", "enterer_id", "type_id", "subject_id", "subtopic_id", "project_id")
+        ),
         panel.title_edit,
         *(combos[f] for f in ("status_id", "priority_id", "month", "year")),
     ]
-    assert named[13] is edit_from and named[15] is edit_to
-    assert named[14].toolTip() == "ניקוי התאריך" and named[16].toolTip() == "ניקוי התאריך"
-    assert len(named) == 17
+    assert named[14] is edit_from and named[16] is edit_to
+    assert named[15].toolTip() == "ניקוי התאריך" and named[17].toolTip() == "ניקוי התאריך"
+    assert len(named) == 18
 
 
 def test_date_boxes_line_up_with_the_combo_boxes_of_their_row(panel):

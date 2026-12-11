@@ -324,7 +324,7 @@ def test_every_grouping_works_and_is_complete(group_by):
 
 def test_the_groupings_offer_no_organisation_unit():
     assert set(logic.GROUPINGS) == {
-        "responsible", "issuer", "type", "subject", "subtopic", "project", "status", "priority",
+        "responsible", "issuer", "enterer", "type", "subject", "subtopic", "project", "status", "priority",
     }  # fmt: skip
     for removed in ("branch", "department", "group"):
         assert removed not in logic.GROUPINGS
@@ -456,6 +456,8 @@ def table():
             responsible_name="דנה",
             issuer_id=2,
             issuer_name="נועם",
+            enterer_id=3,
+            enterer_name="עידו",
             type_id=1,
             subject_id=1,
             subtopic_id=1,
@@ -526,6 +528,8 @@ def test_no_filters_returns_everything_but_archived(table):
     [
         ("responsible_id", 1, [1, 4, 5]),
         ("issuer_id", 2, [1]),
+        ("enterer_id", 3, [1]),
+        ("enterer_id", 1, []),  # the enterer is a field of its own: person 1 is responsible, not enterer
         ("type_id", 1, [1, 3]),
         ("subject_id", 2, [3, 4]),
         ("subtopic_id", 2, [2]),
@@ -602,7 +606,9 @@ def test_text_search_covers_many_fields():
             subtopic_name="סיבים",
             issuer_name="גיל",
         ),
+        row(6, title="סיכום", enterer_name="מאיה"),
     ]
+    assert result(rows, text="מאיה") == [6]  # the text search also looks at who entered the task
     assert result(rows, text="הזמנת") == [1]
     assert result(rows, text="דנה") == [1]
     assert result(rows, text="אורון") == [2]
@@ -757,6 +763,7 @@ def test_filter_counting_and_copy():
     assert Filters().active_count() == 0
     f = Filters(responsible_id=1, issuer_id=2)
     assert f.active_count() == 2
+    assert Filters(enterer_id=3).active_count() == 1 and Filters(issuer_id=2, enterer_id=3).active_count() == 2
     assert Filters(year=2026, month=5).active_count() == 1  # month and year are one filter
     assert Filters(year=2026).active_count() == 1
     assert Filters(date_from="2026-01-01", date_to="2026-02-01").active_count() == 1

@@ -98,6 +98,7 @@ class Workspace:
         self.backup_dir = self.folder / BACKUP_DIR
         self.conn = conn
         self.repo = Repo(conn)
+        self.upgrade_copy: Path | None = None  # set when opening upgraded an older database: the copy made first
         loaded = _read_json_object(self.folder / PREFS_NAME)
         self.prefs = _clean_prefs(loaded)
         if loaded is None:  # missing or corrupt: write the defaults (a failure is harmless)
@@ -253,13 +254,53 @@ def check_workspace(folder: str) -> None:
 
 
 def open_workspace(folder: str) -> Workspace:
-    """Check the folder, then open its existing database. Never creates a database."""
+    """Check the folder, then open its existing database. Never creates or replaces the workspace database.
+
+    A database of an older version is copied and then upgraded in place; `upgrade_copy` of the result names the copy.
+    """
     check_workspace(folder)
     try:
         conn = db.connect(Path(folder) / DB_NAME)
     except sqlite3.Error as e:
         raise UserError(_CANNOT_OPEN) from e
-    return Workspace(folder, conn)
+    ws = Workspace(folder, conn)
+    try:
+        _upgrade(ws)
+    except BaseException:
+        conn.close()
+        raise
+    return ws
+
+
+def _upgrade(ws: Workspace) -> None:
+    """Bring an older database up to date. Its copy is made under the write lock, before anything changes."""
+
+    def make_copy(version: int) -> None:
+        # Short, because every file in backups\ must fit the 260 characters of a Windows path (MAX_FOLDER_PATH).
+        # Not a numbered backup of the rotation: it is the way back to the old program, nothing deletes it, and a
+        # name that exists is never reused.
+        stamp, n = f"{datetime.now():%Y%m%d-%H%M%S}", 1
+        copy = ws.backup_dir / f"old-v{version}-{stamp}.db"
+        while copy.exists():
+            n += 1
+            copy = ws.backup_dir / f"old-v{version}-{stamp}-{n}.db"
+        source = db.connect(ws.db_path)  # a second connection: this one holds the lock and is in a transaction
+        try:
+            _copy_database(source, copy, ws.backup_dir)
+        except UserError as e:
+            raise UserError(f"{e}. סביבת העבודה לא נפתחה, כי לפני עדכון הגרסה נדרש גיבוי") from e
+        finally:
+            source.close()
+        ws.upgrade_copy = copy
+        with contextlib.suppress(UserError):
+            ws.mark_workbook_stale()  # the workbook has no column for what the upgrade adds
+
+    try:
+        db.upgrade(ws.conn, make_copy)
+    except sqlite3.Error as e:  # nothing was changed
+        raise UserError(
+            "לא ניתן לעדכן את סביבת העבודה לגרסה הנוכחית. ייתכן שהקובץ נעול על ידי תוכנה אחרת או מוגן מפני כתיבה"
+        ) from e
 
 
 # --------------------------------------------------------------------------------------------------
@@ -276,23 +317,29 @@ def list_backups(ws: Workspace) -> list[Path]:
     return sorted(names, key=lambda p: p.name, reverse=True)
 
 
-def backup_now(ws: Workspace) -> Path:
-    """Copy the database into backups/workspace-YYYYMMDD-HHMMSS.db (SQLite backup API) and keep the newest 10."""
-    if ws.conn.in_transaction:  # the backup API would wait for ever for an open write transaction
-        raise UserError("לא ניתן ליצור גיבוי בזמן שמתבצעת שמירה של נתונים. נא לנסות שוב בעוד רגע")
-    target = ws.backup_dir / f"workspace-{datetime.now():%Y%m%d-%H%M%S}.db"
+def _copy_database(source: sqlite3.Connection, target: Path, folder: Path) -> None:
+    """Copy the database of `source` into `target` (SQLite backup API, through `<target>.partial`, then renamed)."""
     partial = target.with_name(target.name + ".partial")
     try:
-        ws.backup_dir.mkdir(exist_ok=True)
+        folder.mkdir(exist_ok=True)
         copy_conn = sqlite3.connect(partial)
         try:
-            ws.conn.backup(copy_conn)
+            source.backup(copy_conn)
         finally:
             copy_conn.close()
         os.replace(partial, target)
     except (OSError, sqlite3.Error) as e:
-        partial.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            partial.unlink(missing_ok=True)
         raise UserError("לא ניתן ליצור גיבוי של מסד הנתונים. ייתכן שאין מקום פנוי בדיסק") from e
+
+
+def backup_now(ws: Workspace) -> Path:
+    """Copy the database into backups/workspace-YYYYMMDD-HHMMSS.db and keep the newest 10."""
+    if ws.conn.in_transaction:  # the backup API would wait for ever for an open write transaction
+        raise UserError("לא ניתן ליצור גיבוי בזמן שמתבצעת שמירה של נתונים. נא לנסות שוב בעוד רגע")
+    target = ws.backup_dir / f"workspace-{datetime.now():%Y%m%d-%H%M%S}.db"
+    _copy_database(ws.conn, target, ws.backup_dir)
     older = [p for p in list_backups(ws) if p.name != target.name]  # the new backup is never deleted
     for old in older[KEEP_BACKUPS - 1 :]:
         with contextlib.suppress(OSError):

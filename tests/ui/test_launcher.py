@@ -627,6 +627,20 @@ def test_open_existing_checks_in_a_worker_then_opens(qtbot, launcher, tmp_path, 
         opened_ws.close()
 
 
+def test_opening_an_older_workspace_tells_the_user_that_it_was_updated(qtbot, launcher, version_1_folder, dialogs):
+    dialogs.expect("say")  # any other message box would fail the test: a current workspace shows no notice
+    with open_signal(qtbot, launcher) as opened:
+        open_via_button(qtbot, launcher, dialogs, str(version_1_folder))
+    (opened_ws,) = opened.args
+    try:
+        (text,) = dialogs.texts("say")
+        assert "עודכנה" in text and "backups" in text and "גרסאות ישנות" in text
+        assert opened_ws.upgrade_copy.name in text and opened_ws.upgrade_copy.is_file()  # it names the copy
+        assert opened_ws.conn.execute("PRAGMA user_version").fetchone()[0] == 2
+    finally:
+        opened_ws.close()
+
+
 def test_picker_cancelled_does_nothing(qtbot, launcher, dialogs, monkeypatch):
     check = GatedCheck(monkeypatch)
     dialogs.expect("pick_folder", None)

@@ -18,8 +18,8 @@ from manager_ist.ui.widgets import SearchBox
 TODAY = date(2026, 12, 10)
 TITLE_LABEL = "שם משימה"
 LABELS = [
-    "אחראי משימה", "נותן המשימה", "סוג משימה", "נושא", "תת־נושא", "פרויקט", TITLE_LABEL, "סטטוס", "עדיפות",
-    "חודש", "שנה", "מתאריך", "עד תאריך",
+    "אחראי משימה", "נותן המשימה", "מזין המשימה", "סוג משימה", "נושא", "תת־נושא", "פרויקט", TITLE_LABEL, "סטטוס",
+    "עדיפות", "חודש", "שנה", "מתאריך", "עד תאריך",
 ]  # fmt: skip  (the captions of the cells in the order they are shown: the name box sits between project and status)
 REMOVED_LABELS = ("ענף", "מחלקה", "קבוצה")
 
@@ -99,10 +99,10 @@ def captions_of(cells) -> list[str]:
 
 def test_labels_and_fields_are_the_spec_ones_in_order(panel):
     assert [field for field, _label, _source in ID_FIELDS] == [
-        "responsible_id", "issuer_id", "type_id", "subject_id", "subtopic_id", "project_id", "status_id",
-        "priority_id",
+        "responsible_id", "issuer_id", "enterer_id", "type_id", "subject_id", "subtopic_id", "project_id",
+        "status_id", "priority_id",
     ]  # fmt: skip
-    assert [label for _field, label, _source in ID_FIELDS] == [*LABELS[:6], *LABELS[7:9]]
+    assert [label for _field, label, _source in ID_FIELDS] == [*LABELS[:7], *LABELS[8:10]]
     assert list(panel.combos) == [field for field, _l, _s in ID_FIELDS] + ["month", "year"]
     assert captions_of(panel._cells) == LABELS
     captions = {label.text() for label in panel.findChildren(QLabel) if label.objectName() == "muted"}
@@ -111,7 +111,7 @@ def test_labels_and_fields_are_the_spec_ones_in_order(panel):
 
 def test_the_panel_no_longer_offers_branch_department_or_group(panel):
     assert not {"branch_id", "department_id", "group_id"} & set(panel.combos)
-    assert len(panel.combos) == 10 and len(panel._cells) == 13  # eight lists, month and year; plus the name box, the dates
+    assert len(panel.combos) == 11 and len(panel._cells) == 14  # nine lists, month and year; plus the name box, the dates
     shown = [label.text() for label in panel.findChildren(QLabel)]
     for combo in panel.combos.values():
         shown += [combo.accessibleName(), *texts(combo)]
@@ -130,7 +130,7 @@ def test_every_combo_starts_with_all_and_shows_it(panel):
 def test_lookup_choices_mark_archived_items_and_list_active_ones_first(panel, data):
     assert texts(panel.combos["project_id"]) == ["הכל", "פרויקט אלפא", "פרויקט בטא", "פרויקט ישן" + ARCHIVED]
     assert ARCHIVED == " (בארכיון)"
-    for field in ("responsible_id", "issuer_id"):  # people: active and archived ones, archived marked
+    for field in ("responsible_id", "issuer_id", "enterer_id"):  # people: active and archived ones, archived marked
         assert texts(panel.combos[field]) == ["הכל", "דנה כהן", "יוסי לוי", "מיכל אברהם" + ARCHIVED]
     assert panel.combos["responsible_id"].findData(data.michal) > 0
     assert "בתהליך" in texts(panel.combos["status_id"]) and "מיידי" in texts(panel.combos["priority_id"])
@@ -178,7 +178,8 @@ def test_tab_visits_the_buttons_then_the_fields_in_order_with_the_name_box_befor
     c = panel.combos
     assert focusable == [
         panel.toggle_button, panel.reset_button,
-        c["responsible_id"], c["issuer_id"], c["type_id"], c["subject_id"], c["subtopic_id"], c["project_id"],
+        c["responsible_id"], c["issuer_id"], c["enterer_id"], c["type_id"], c["subject_id"], c["subtopic_id"],
+        c["project_id"],
         panel.title_edit,
         c["status_id"], c["priority_id"], c["month"], c["year"],
     ]  # fmt: skip
@@ -211,7 +212,7 @@ def test_the_name_box_sits_between_the_project_and_the_status_in_reading_order(p
 
 def test_every_combo_writes_its_filter_and_nothing_else(panel, ctx, data):
     choices = {
-        "responsible_id": data.dana, "issuer_id": data.yossi, "subject_id": data.proteins,
+        "responsible_id": data.dana, "issuer_id": data.yossi, "enterer_id": data.michal, "subject_id": data.proteins,
         "subtopic_id": data.expression, "project_id": data.alpha, "month": 12, "year": 2026,
     }  # fmt: skip
     for field, value in choices.items():
@@ -225,7 +226,7 @@ def test_every_combo_writes_its_filter_and_nothing_else(panel, ctx, data):
         **choices, **{f: panel.combos[f].currentData() for f in ("type_id", "status_id", "priority_id")}
     )
     assert ctx.filters.value == expected
-    assert ctx.filters.value.active_count() == 9  # eight lists; year and month count as one
+    assert ctx.filters.value.active_count() == 10  # nine lists; year and month count as one
 
 
 def test_choosing_all_again_removes_the_filter(panel, ctx, data):
@@ -434,6 +435,19 @@ def test_reset_from_elsewhere_clears_every_widget(panel, ctx, data):
     assert panel.date_from.date_iso() is None
     assert panel.title_edit.text() == ""
     assert panel.reset_button.text() == "איפוס מסננים"
+
+
+def test_the_enterer_filter_keeps_only_the_tasks_that_person_entered(panel, ctx, data):
+    ctx.repo.save_task({**ctx.repo.get_task(data.t2026), "enterer_id": data.yossi}, [], [])
+    ctx.refresh()
+    assert ids_shown(ctx) == sorted([data.t2025, data.t2026, data.t2027])
+    pick(panel, "enterer_id", data.yossi)
+    assert ids_shown(ctx) == [data.t2026]
+    assert panel.reset_button.text() == "איפוס מסננים (1)"
+    pick(panel, "issuer_id", data.yossi)  # nobody gave a task: the two person filters are different fields
+    assert ids_shown(ctx) == []
+    ctx.filters.reset()
+    assert panel.combos["enterer_id"].currentData() is None and len(ids_shown(ctx)) == 3
 
 
 def test_the_search_text_counts_as_a_filter_but_changes_no_widget(panel, ctx, data):

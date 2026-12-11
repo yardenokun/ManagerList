@@ -161,6 +161,8 @@ class TaskRow:
     project_name: str = ""
     issuer_id: int | None = None
     issuer_name: str = ""
+    enterer_id: int | None = None
+    enterer_name: str = ""
     responsible_id: int | None = None
     responsible_name: str = ""
     priority_id: int | None = None
@@ -252,6 +254,7 @@ class Filters:
 
     responsible_id: int | None = None  # the primary responsible person only
     issuer_id: int | None = None
+    enterer_id: int | None = None
     type_id: int | None = None
     subject_id: int | None = None
     subtopic_id: int | None = None
@@ -266,8 +269,8 @@ class Filters:
     text: str = ""  # words that may be anywhere in the task (the search box in the header)
 
     _ID_FIELDS = (
-        "responsible_id", "issuer_id", "type_id", "subject_id", "subtopic_id", "project_id", "status_id",
-        "priority_id",
+        "responsible_id", "issuer_id", "enterer_id", "type_id", "subject_id", "subtopic_id", "project_id",
+        "status_id", "priority_id",
     )  # fmt: skip
 
     def active_count(self) -> int:
@@ -318,7 +321,8 @@ def _text_matches(r: TaskRow, words: list[str]) -> bool:
         " ".join(
             (
                 str(r.id), r.title, r.description, r.notes, r.type_name, r.subject_name, r.subtopic_name,
-                r.project_name, r.issuer_name, r.responsible_name, r.status_name, r.priority_name,
+                r.project_name, r.issuer_name, r.enterer_name, r.responsible_name, r.status_name,
+                r.priority_name,
             )
         )  # fmt: skip
     )
@@ -364,6 +368,7 @@ def summarize(rows: list[TaskRow]) -> Summary:
 GROUPINGS = {
     "responsible": ("אחראי משימה", "responsible_id", "responsible_name"),
     "issuer": ("נותן המשימה", "issuer_id", "issuer_name"),
+    "enterer": ("מזין המשימה", "enterer_id", "enterer_name"),
     "type": ("סוג משימה", "type_id", "type_name"),
     "subject": ("נושא", "subject_id", "subject_name"),
     "subtopic": ("תת־נושא", "subtopic_id", "subtopic_name"),

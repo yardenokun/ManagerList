@@ -48,6 +48,7 @@ CHOICES = {
     "subject_id": ("נושא", "subject"),
     "project_id": ("פרויקט", "project"),
     "issuer_id": ("נותן המשימה", "person"),
+    "enterer_id": ("מזין המשימה", "person"),
     "responsible_id": ("אחראי משימה", "person"),
     "priority_id": ("עדיפות", "priority"),
     "status_id": ("סטטוס", "status"),
@@ -62,7 +63,10 @@ DATES = {
 ROW_HEIGHT = 28  # list rows (steps, people): a comfortable click target
 LABELS = {**{field: label for field, (label, _source) in CHOICES.items()}, **DATES, "subtopic_id": "תת־נושא"}
 # what "save and add another" keeps for the next task of the same series
-KEPT = ("type_id", "subject_id", "subtopic_id", "project_id", "issuer_id", "responsible_id", "priority_id")
+KEPT = (
+    "type_id", "subject_id", "subtopic_id", "project_id", "issuer_id", "enterer_id", "responsible_id",
+    "priority_id",
+)  # fmt: skip
 
 
 def _button(text: str, icon_name: str | None = None, primary: bool = False) -> QPushButton:
@@ -281,7 +285,12 @@ class TaskDialog(QDialog):
         self.open_button = _button("פתיחה", "folder-open")
         self.open_button.setToolTip("פותח את התיקייה, או את התיקייה שבה נמצא המסמך")
         self.open_button.clicked.connect(lambda: widgets.open_folder_in_explorer(self, self.folder.text().strip()))
-        self.add_issuer_button = make_tool_button("plus", "הוספת אדם חדש", lambda: self._add_person("issuer_id"))
+        self.add_issuer_button = make_tool_button(
+            "plus", "הוספת נותן משימה חדש", lambda: self._add_person("issuer_id")
+        )
+        self.add_enterer_button = make_tool_button(
+            "plus", "הוספת מזין משימה חדש", lambda: self._add_person("enterer_id")
+        )  # two buttons that look alike: a screen reader must say which field each one adds to
         self.participants = QListWidget()
         self.participant_search = SearchBox(placeholder="חיפוש אדם...")
         self.steps = StepsEditor()
@@ -293,6 +302,10 @@ class TaskDialog(QDialog):
             combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(10)
         self.combos["subtopic_id"].setToolTip("יש לבחור נושא כדי לבחור תת־נושא")
+        self.combos["issuer_id"].setToolTip("מי שנתן את המשימה, למשל מנהל או מפקד")
+        self.combos["enterer_id"].setToolTip(
+            "מי שהזין את המשימה למערכת. לא בהכרח נותן המשימה, וגם לא בהכרח מי שמבצע אותה"
+        )
 
         self.tabs = QTabWidget()
         self.tabs.addTab(self._details_tab(), "פרטים")
@@ -391,16 +404,19 @@ class TaskDialog(QDialog):
     def _people_tab(self) -> QWidget:
         page = QWidget()
         grid = self._grid(page)
-        caption = QLabel(LABELS["issuer_id"])
-        caption.setBuddy(self.combos["issuer_id"])
-        issuer_row = QHBoxLayout()
-        issuer_row.addWidget(self.combos["issuer_id"], 1)
-        issuer_row.addWidget(self.add_issuer_button)
-        grid.addWidget(caption, 0, 0)
-        grid.addLayout(issuer_row, 0, 1, 1, 3)
-        self._pair(grid, 1, 0, "משתתפים נוספים", self.participant_search, span=3)
-        grid.addWidget(self.participants, 2, 0, 1, 4)
-        grid.setRowStretch(2, 1)
+        for row, (field, plus) in enumerate(
+            (("issuer_id", self.add_issuer_button), ("enterer_id", self.add_enterer_button))
+        ):  # the people with a plus button
+            caption = QLabel(LABELS[field])
+            caption.setBuddy(self.combos[field])
+            line = QHBoxLayout()
+            line.addWidget(self.combos[field], 1)
+            line.addWidget(plus)
+            grid.addWidget(caption, row, 0)
+            grid.addLayout(line, row, 1, 1, 3)
+        self._pair(grid, 2, 0, "משתתפים נוספים", self.participant_search, span=3)
+        grid.addWidget(self.participants, 3, 0, 1, 4)
+        grid.setRowStretch(3, 1)
         return page
 
     def _dates_tab(self) -> QWidget:
@@ -445,7 +461,7 @@ class TaskDialog(QDialog):
             combos["status_id"], self.folder, self.document_button, self.browse_button, self.create_folder_button,
             self.open_button, self.tabs,
             self.description, combos["subject_id"], combos["subtopic_id"], combos["project_id"],
-            combos["issuer_id"], self.add_issuer_button,
+            combos["issuer_id"], self.add_issuer_button, combos["enterer_id"], self.add_enterer_button,
             self.participant_search, self.participants,
             dates["received_date"], dates["start_date"], dates["original_due"], dates["completed_date"],
             steps.new_step, steps.add_button, steps.list, steps.remove_button, steps.up_button,
@@ -574,7 +590,7 @@ class TaskDialog(QDialog):
             self._filter_participants()
 
     def _add_person(self, field: str) -> None:
-        """Asks for the name of a new person (responsible: "אחר...", issuer: the plus button) and selects them.
+        """Asks for the name of a new person (responsible: "אחר...", issuer and enterer: the plus button).
 
         A name that exists already selects that person; a refusal (empty, archived) or a cancel keeps the choice."""
         combo = self.combos[field]
@@ -605,7 +621,7 @@ class TaskDialog(QDialog):
         _data, ticked, _steps = self._collect()
         self._people = {p["id"]: p for p in self.repo.list_people(include_archived=True)}
         people = list(self._people.values())
-        for name in ("issuer_id", "responsible_id"):
+        for name in ("issuer_id", "enterer_id", "responsible_id"):
             current = selected if name == field else self.combos[name].currentData()
             _set_items(self.combos[name], people, current, other=name == "responsible_id")
         self._responsible = self.combos["responsible_id"].currentData()

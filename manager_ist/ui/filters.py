@@ -35,6 +35,7 @@ from manager_ist.ui.widgets import NullableDateEdit, SearchBox
 ID_FIELDS = [
     ("responsible_id", "אחראי משימה", "person"),
     ("issuer_id", "נותן המשימה", "person"),
+    ("enterer_id", "מזין המשימה", "person"),
     ("type_id", "סוג משימה", "task_type"),
     ("subject_id", "נושא", "subject"),
     ("subtopic_id", "תת־נושא", "subtopic"),

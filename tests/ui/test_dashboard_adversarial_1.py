@@ -577,6 +577,7 @@ def test_the_page_does_not_raise_for_an_urgent_limit_written_directly_into_the_d
         "א" * 5000,
         "‏שלום‏ ‎world‎ שלום",
     ],
+    ids=["nul", "emoji", "marks", "tabs", "latin-path", "html", "long", "bidi"],  # not the text: a 5000-letter id
 )
 def test_odd_titles_are_shown_without_an_exception_and_without_widening_the_page(
     empty_page, ctx, qtbot, title

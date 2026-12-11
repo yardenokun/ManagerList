@@ -20,7 +20,7 @@ from manager_ist.ui.task_table import COLUMNS, EMPTY_TEXT, TaskTable
 
 TODAY = date(2026, 12, 10)
 SPEC_COLUMNS = [
-    "מספר משימה", "שם המשימה", "סוג משימה", "נושא", "נותן המשימה", "אחראי משימה",
+    "מספר משימה", "שם המשימה", "סוג משימה", "נושא", "נותן המשימה", "מזין המשימה", "אחראי משימה",
     "מועד יעד", "ימים שנותרו", "עדיפות", "סטטוס", "התקדמות", "מצב מועד יעד",
 ]  # fmt: skip
 ISOLATES = dict.fromkeys(map(ord, "⁦⁧⁨⁩‎‏"))
@@ -84,7 +84,7 @@ def table(qtbot):
 
 @pytest.fixture
 def wide_table(qtbot):
-    """All twelve columns, in a window wide enough to click each header (the default columns are fewer)."""
+    """All thirteen columns, in a window wide enough to click each header (the default columns are fewer)."""
     widget = TaskTable()
     qtbot.addWidget(widget)
     widget.set_visible_columns([c[0] for c in COLUMNS])
@@ -99,7 +99,7 @@ def wide_table(qtbot):
 
 def test_columns_are_exactly_the_spec_columns_in_order():
     assert [c[1] for c in COLUMNS] == SPEC_COLUMNS
-    assert len({c[0] for c in COLUMNS}) == 12
+    assert len({c[0] for c in COLUMNS}) == 13
     for removed in ("branch", "department", "group"):
         assert removed not in {c[0] for c in COLUMNS}  # the organisation columns are gone
 
@@ -118,8 +118,8 @@ def test_set_visible_columns_keeps_the_column_order(table):
     table.set_visible_columns(["status", "title", "id"])
     assert table.visible_columns() == ["id", "title", "status"]
     table.set_visible_columns([c[0] for c in COLUMNS])
-    assert len(table.visible_columns()) == 12
-    assert not table.isColumnHidden(0) and not table.isColumnHidden(11)
+    assert len(table.visible_columns()) == 13
+    assert not table.isColumnHidden(0) and not table.isColumnHidden(12)
 
 
 def test_set_visible_columns_ignores_unknown_keys_and_falls_back_to_the_defaults(table):
@@ -142,7 +142,7 @@ def test_saved_keys_of_the_removed_organisation_columns_are_ignored(table):
 
 
 def test_header_titles_are_hebrew_and_right_aligned(qtbot, table):
-    titles = [table.model().headerData(i, Qt.Orientation.Horizontal) for i in range(12)]
+    titles = [table.model().headerData(i, Qt.Orientation.Horizontal) for i in range(13)]
     assert titles == SPEC_COLUMNS
     assert table.layoutDirection() == Qt.LayoutDirection.RightToLeft
     # look at the painted header: the text of the wide title column must hug its right edge
@@ -298,9 +298,9 @@ def test_no_latin_letters_in_any_text_of_the_table(table):
     table.set_rows(
         [make_row(i, days=i - 3, steps_total=3, steps_done=1, type_name="ניהול ניסויים") for i in range(1, 9)]
     )
-    texts = [table.model().headerData(i, Qt.Orientation.Horizontal) for i in range(12)] + [EMPTY_TEXT]
+    texts = [table.model().headerData(i, Qt.Orientation.Horizontal) for i in range(len(COLUMNS))] + [EMPTY_TEXT]
     for row in range(table.model().rowCount()):
-        for col in range(12):
+        for col in range(len(COLUMNS)):
             index = table.model().index(row, col)
             texts += [str(index.data() or ""), str(index.data(Qt.ItemDataRole.ToolTipRole) or "")]
     assert not [t for t in texts if re.search("[A-Za-z]", t)]
@@ -358,6 +358,19 @@ def test_hebrew_text_sorts_with_the_hebrew_collation_and_numbers_inside_text(qtb
     assert shown.index("בְּדִיקָה") < shown.index("שלום") < shown.index("תרביות")
     # a final letter sorts with its normal letter (כ), which is before ש
     assert shown.index("ךךך") < shown.index("שלום")
+
+
+def test_the_enterer_column_is_hidden_until_chosen_then_shows_sorts_and_keeps_empty_last(qtbot, table, wide_table):
+    enterer = next(c for c in COLUMNS if c[0] == "enterer")
+    assert enterer[1] == "מזין המשימה" and not enterer[2] and not enterer[3]  # off by default, full and compact
+    assert "enterer" not in table.visible_columns()
+    table = wide_table
+    table.set_rows([make_row(1, enterer_name="יוסי"), make_row(2), make_row(3, enterer_name="דנה")])
+    assert column_of(table, "enterer") == ["יוסי", "", "דנה"]
+    click_header(qtbot, table, "enterer")
+    assert ids(table) == [3, 1, 2]
+    click_header(qtbot, table, "enterer")
+    assert ids(table) == [1, 3, 2]
 
 
 def test_empty_text_is_last_in_both_directions(qtbot, wide_table):

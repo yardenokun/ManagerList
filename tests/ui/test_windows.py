@@ -33,16 +33,18 @@ def window_classes():
     return found
 
 
+# The id function gives the source text the id "source": by default the whole class would become part of the test id,
+# which pytest puts in an environment variable, and Windows refuses one longer than 32,767 characters.
 def test_the_program_has_dialog_classes_to_check():
     assert {node.name for _, node, _ in window_classes()} >= {"TaskDialog", "CreateDialog", "ImportWizard"}
 
 
-@pytest.mark.parametrize("path, node, source", window_classes(), ids=lambda v: getattr(v, "name", None))
+@pytest.mark.parametrize("path, node, source", window_classes(), ids=lambda v: getattr(v, "name", "source"))
 def test_every_dialog_class_asks_for_minimize_and_maximize(path, node, source):
     assert "WindowMinMaxButtonsHint" in source, f"{node.name} ({path.name}) must set WindowMinMaxButtonsHint"
 
 
-@pytest.mark.parametrize("path, node, source", window_classes(), ids=lambda v: getattr(v, "name", None))
+@pytest.mark.parametrize("path, node, source", window_classes(), ids=lambda v: getattr(v, "name", "source"))
 def test_no_dialog_class_has_a_fixed_size(path, node, source):
     for forbidden in ("self.setFixedSize(", "self.setMaximumSize(", "self.setFixedWidth(", "self.setFixedHeight("):
         assert forbidden not in source, f"{node.name} must stay freely resizable ({forbidden})"
