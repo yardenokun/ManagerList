@@ -24,6 +24,7 @@ from manager_ist.repo import UserError
 from manager_ist.ui import widgets
 from manager_ist.ui.task_table import COLUMNS
 from manager_ist.ui.tasks_page import TasksPage
+from manager_ist.ui.widgets import MENU_MARK
 
 ROOT = Path(__file__).resolve().parents[2]
 NIQQUD_TITLE = "בדיקת איכות של מסמך סופי"
@@ -734,9 +735,9 @@ def test_the_top_bar_controls_are_comfortable_to_hit(ctx, three, qtbot):
     show(page, qtbot, (1366, 768))
     for control in (page.search, page.add_button, page.columns_button, page.export_button):
         assert control.height() >= 28, control
-    assert page.add_button.text() == "הוספת משימה ▾" and page.export_button.text() == "ייצוא משימות מסוננות"
+    assert page.add_button.text() == f"הוספת משימה {MENU_MARK}" and page.export_button.text() == "ייצוא משימות מסוננות"
     assert page.add_button.accessibleName() == "הוספת משימה" and page.add_button.menu() is not None
-    assert page.archive_toggle.text() == "הצג ארכיון" and page.columns_button.text() == "עמודות ▾"
+    assert page.archive_toggle.text() == "הצג ארכיון" and page.columns_button.text() == f"עמודות {MENU_MARK}"
     page.hide()
 
 

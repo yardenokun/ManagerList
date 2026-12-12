@@ -32,8 +32,8 @@ Requirements: `docs/PHASE1_SPEC.md` (the user's words; they win over this file).
 main.py                       entry point; `--self-test` runs manager_ist/selftest.py (used on the built EXE);
                               `--probe <folder>` runs the shared-folder probe without a window (section 9)
 manager_ist/
-  selftest.py                 8 checks of the packaged exe: SQLite, rules, Qt plugins and icons, Excel, backup, main window,
-                              the probe's Win32 calls, no network modules
+  selftest.py                 9 checks of the packaged exe: SQLite, rules (with the password hash), Qt plugins and icons, Excel,
+                              backup, main window, the probe's Win32 calls, every module of the package imports, no network modules
   winfile.py                  Win32 file calls for the probe (ctypes, workers only)
   probe.py                    the four probe suites and the Hebrew report (no Qt)
   logic.py                    Pure rules + TaskRow/Filters dataclasses (read it first)
@@ -92,6 +92,46 @@ No administrator rights are needed anywhere: the exe's manifest is `asInvoker` (
 program writes only to the chosen workspace folder, `%LOCALAPPDATA%\Manager-ist` and `%TEMP%` (PyInstaller's unpacking),
 plus the probe's small test files in the folders the user points it at (section 9) and, after the preview of a task's
 folders is confirmed, the project folders the user points at (section 10).
+
+### Packaging and release (`packaging/`, `build.bat`)
+- **Two outputs of one build** (`packaging/Manager-ist.spec`): the one-file `dist\Manager-ist.exe`, and the same program as a
+  folder, `dist\Manager-ist\Manager-ist.exe` beside `_internal\`, which `build_check.py` zips into `dist\Manager-ist.zip`
+  (one top folder, `Manager-ist\`). PHASE1_SPEC section 4 prefers a single executable and allows a portable folder "only when
+  justified and approved by the user"; the justification is measured (README, "Version 1.0.0"): on the build PC the folder starts
+  in 0.4 to 0.7 s against 2.1 s, because a one-file exe unpacks about 100 files (57 MiB) into `%TEMP%` and has every one of them
+  virus-scanned at every start, and Avast stopped every fresh copy of the one-file exe (a ten-line PyInstaller hello world
+  included) while it ran fresh copies of the folder in normal use. The exe stays the default and the folder is an addition the
+  owner may take or leave; the approval is the owner's.
+- **Nothing network-capable or process-spawning is bundled, by absence** (CLAUDE.md rule 4). The spec's `EXCLUDES` take out
+  `socket`, `select`, `ssl`, `http`, `urllib.request`, `ftplib`, `smtplib`, `xmlrpc`, `email`, `asyncio`, `subprocess`,
+  `multiprocessing`, `bz2`, `lzma`, `tarfile`, the interpreter shells and the defusedxml parts that only `defuse_stdlib()` loads;
+  each name was decided from PyInstaller's import graph (the importers that remain are delayed, optional or lookup-only), the
+  exe went from 414 to 312 Python modules and from 6 to 3 binaries that import `ws2_32.dll` (`python312.dll`, `Qt6Core.dll` and
+  OpenSSL's `libcrypto-3-x64.dll`, which stays because `hashlib.pbkdf2_hmac` of the lock screen needs `_hashlib.pyd`; a pure
+  Python PBKDF2 would drop both but is about four times slower, so the owner has to choose). `build_check.py` keeps the same names
+  as `FORBIDDEN_MODULES` and fails the build when one comes back; `tests/test_packaging.py` runs the spec against a fake
+  PyInstaller and also scans every import of our own code (delayed ones too) for an excluded name, because the exe's own import
+  check sees only top-level imports. The self-test (inside the exe) imports every module of the package, so an exclude that took
+  away something needed fails the build instead of a user.
+- **The audit reads the manifest the spec writes**, because a one-file exe cannot be listed as a folder: required parts (Qt
+  platform plugin, SVG, SQLite, Hebrew translation, icons, `_hashlib` and `libcrypto` for the password hash), forbidden parts,
+  all modules of `manager_ist` present, no UPX, an `asInvoker` manifest in both exes (so no UAC prompt). The folder form is made
+  of the very same lists (a test says so), so the manifest covers it too.
+- **What an unpacked start costs** is the reason for the spec's `unused()` filter (145 of 245 files and 32 of 89 MiB dropped: the
+  software OpenGL DLL, Qt's translations, the Direct2D platform, the image plugins other than ico and svg, the TUIO plugin that
+  alone needed `Qt6Network.dll`, and the Universal CRT stubs that Windows 10 and 11 have of their own). Dropping the CRT stubs was a
+  judgement call (undo: remove them from `UNUSED` and from `FORBIDDEN` in `build_check.py`).
+- **`packaging/oscheck_hook.py`** is a PyInstaller runtime hook that runs before any Qt DLL loads and shows a Hebrew message on a
+  Windows below build 16299 (Windows 10 1709, the highest minimum version of any function that a bundled DLL imports; the message
+  names 1809, which is what Qt 6.8's documentation states). Its decision was tested with faked build numbers, never on a real
+  old Windows.
+- **Release**: tested on the delivery route, not on the build output: the zip is copied fresh, unzipped with a different tool than the
+  one that made it and run in an environment with no Python (`PATH` of System32 and Windows only, no `PYTHON*`/`UV_*`). A file that
+  Avast had already let run on the build PC passed while a byte-identical fresh copy was stopped, so a self-test run from `dist\` proves
+  nothing about a copy that an upload delivers. The release branch `release-1.0.0` holds only the two files and `SHA256SUMS.txt`.
+- **Not done, by choice**: a custom PyInstaller bootloader (no C compiler on the build PC, and a different hash would not change
+  what a behaviour heuristic sees), UPX or any packer (it raises detections), a code-signing certificate (none available; it is the
+  usual real fix and the owner's to buy), and uploading anything to an online scanner.
 
 ## 3. Database (`db.py`, user_version = 4, application_id = 0x52444D31)
 Pragmas on every connection: `foreign_keys=ON`, `journal_mode=DELETE` (no -wal files: friendlier to cloud/network
@@ -298,12 +338,49 @@ Network/sync paths: warn with a confirmation (default = cancel); never silently 
   takes the theme as an argument (only `main.py` reads the settings file) so the tests never read the real one.
 - RTL: `app.setLayoutDirection(Qt.RightToLeft)`, locale he_IL; sidebar on the right; forms right-aligned; table
   headers right-aligned; Hebrew text never reversed by hand. Paths, file names, ids and e-mail like values are shown
-  left-to-right through `widgets.ltr()` / `LtrLabel` / `LtrLineEdit` (display only - never store isolate characters).
-  A path inside a list row or a tooltip (the documents of a step) goes through `widgets.path_text()` instead, which
-  isolates it left to right and puts a left-to-right mark after every backslash, so that Hebrew folder names keep their
-  order from the drive to the file in a left-to-right list and in a right-to-left tooltip (both measured by a test); the
-  row carries the exact path in its data. An icon that must stay coloured when its row is selected gets its own `QIcon.Mode.Selected` pixmap (copy
-  the cached `icon()` first: it is one shared object).
+  left-to-right through `widgets.ltr()` / `LtrLabel` / `LtrLineEdit` (display only - never store the characters that
+  `ltr()` adds). A path inside a list row or a tooltip (the documents of a step) goes through `widgets.path_text()`
+  instead, which wraps it as `ltr()` does and puts a left-to-right mark after every backslash, so that Hebrew folder
+  names keep their order from the drive to the file in a left-to-right list and in a right-to-left tooltip (both
+  measured by a test); the row carries the exact path in its data. An icon that must stay coloured when its row is
+  selected gets its own `QIcon.Mode.Selected` pixmap (copy the cached `icon()` first: it is one shared object).
+- No character that Segoe UI lacks in any text of the program: `ltr()` is a left-to-right embedding (U+202A ... U+202C)
+  padded with right-to-left marks (U+200F), never the isolate characters U+2066-U+2069, and menu buttons end with
+  `widgets.MENU_MARK` (U+25BC), never U+25BE. The first text layout of a glyph that Segoe UI does not have (U+25BE, U+2060,
+  U+2066-U+2069) makes Windows search every installed font, once per process, at the first window: about 0.5 s and 57 MB of
+  working set (1.2 to 2 s with a CPU throttled to emulate an old PC; a real old PC was never available, and the offscreen
+  platform of the tests does not show it).
+  Replacing only the triangle just moved the stall to the first dated task row, whose days-left cell was wrapped in
+  isolates, so all of them had to go together, and `tests/ui/test_glyphs.py` fails when a string of `manager_ist/` holds
+  one (outside a regex that strips them) or any other symbol that Segoe UI lacks (it asks `QRawFont.supportsCharacter`:
+  `QFontMetrics.inFontUcs4` counts the fallback fonts and wrongly says yes). `probe.py` keeps its own isolates, so the
+  report of the launcher's shared-folder probe pays the search once when it is first shown (0.5 to 0.8 s), and so does
+  a user's own emoji or Chinese text the first time a task title holds one (about 0.7 s): that cannot be avoided. U+25BC was
+  chosen by rendering the header and the tasks toolbar (U+02C5 reads as a Latin "v"; U+25BC is heavier than the old
+  triangle but reads as a menu mark, and the header still fits at the minimum width; the three buttons are 14 px wider
+  together, so the long name of the demo workspace is cut two letters earlier at 1100 px). The padding with U+200F is
+  needed: after a bare embedding a number is taken for part of the run before it and lands on the wrong side (6 of 34
+  painted samples differed from the isolates); with the marks the painted text was pixel-identical to the isolates in 34
+  of 34 sentences that start with Hebrew, and so were the dashboard, tasks and settings pages and the task dialogs
+  (revised due date, document rows) rendered with both: 19 of 19 screens, light and dark, 1100 and 1366 px. A sentence
+  that starts with a Latin word is the exception: the donut tooltip of a slice under 0.05% ("Alpha: ... (<0.1%)") broke
+  its parentheses, so `donut.percent_text` uses a left-to-right mark there and a test pins it.
+  Known differences from an isolate: (1) a control inside the text could leave the run open or close it early and
+  scramble the rest of the message, so `ltr()` and `folders._ltr()` drop U+202A-U+202E and U+2066-U+2069 from their
+  text (wrap a text once: the wrapper of an already wrapped text loses its embedding); (2) Qt takes the direction of a
+  label, message box or tooltip from its first strong letter, and skips an isolate there (a plain text) or does not (a
+  rich text) but never skips an embedding: the leading U+200F keeps a text that starts with a path right to left, and a
+  label or tooltip that holds nothing but a wrapped text (a lone path, number or name), like a rich text that starts
+  with one, is now right to left and right-aligned (it was left to right; measured on the Windows platform): set the
+  alignment explicitly, as pitfall 2 says, when the edge matters; in a message box (and any rich text) every line that
+  starts with a wrapped run is now a right-to-left paragraph, not only a lone path: a path on its own line that is
+  shorter than the box moves from the left edge to the right edge, a long path that wraps keeps its break points but its
+  ragged edge changes side, and a bullet line that starts with a Latin name is mirrored ("• Docs: error" reads
+  "error :Docs •"). That is the usual layout of a Hebrew dialog and Hebrew-first lines are identical, but it is a visible
+  change and the three folder-result boxes of the task dialog (found, not created, format files not copied) were never
+  looked at by a person; table and list cells take the direction of the widget, not of their text, so they did not
+  change; (3) the wrapper is four characters, not two (`path_text(x)[2:-2]` is the path with its marks); (4) the
+  wrapper is not idempotent: wrapping a wrapped text changes how it paints, and nothing calls `ltr` on a text twice.
 - Qt pitfalls we already paid for: (1) `QDateEdit` shows `yyyy/MM/dd` under RTL -> force the field LeftToRight
   *before* `setDisplayFormat("dd/MM/yyyy")`; (2) digit-only or Latin-only QLabel text jumps to the wrong edge in RTL
   -> set alignment explicitly; (3) never call `QTableView.selectRow`/`selectColumn` in RTL (blank selection) -> use
@@ -443,7 +520,7 @@ Status: implemented, not yet run against a real file server.
 Requested by the owner on 2026-12-12 (outside the staged order of `docs/PHASE2_PLAN.md`; it is a part of stage 2.3
 without that stage's checklist, per-type templates or alternative destinations).
 
-**What the user sees.** In the task dialog the field "תיקיית המשימה" has one button "בחירה ▾": "בחירת תיקייה קיימת…" and
+**What the user sees.** In the task dialog the field "תיקיית המשימה" has one button "בחירה ▼": "בחירת תיקייה קיימת…" and
 "תיקייה חדשה בשם המשימה…" (choosing a document is gone). Beside it the box "יצירת תיקיות לפרויקט ולכל שלב" (off in every
 task). When it is ticked and the task is saved, the program shows a preview (`FoldersDialog`), and only "יצירה ושמירה"
 makes the project and step folders (the formats library is made once when the first preview is prepared, so the preview can
@@ -475,8 +552,8 @@ project folder are made too. `create(items, chosen)` makes the chosen folders an
 `Outcome(index, path, ready, refused, error)` per item, never raising `OSError` (`ready`: the folder is there, so the step is
 linked even when a file in it failed; `refused`: library files over the limits, which the dialog tells about without treating
 them as an error; `error`: the Hebrew message); when the project folder itself fails it stops and returns only that
-failed Outcome. Every path, file name and system text inside these Hebrew messages is isolated left to right by `folders.py`
-itself (a private `_ltr`, as in `probe.py`), so the dialogs show them as they are. Rules: a folder that exists is reused; a file is created with
+failed Outcome. Every path, file name and system text inside these Hebrew messages is wrapped as a left-to-right run by `folders.py`
+itself (a private `_ltr` that repeats `widgets.ltr`: a test keeps them equal; `probe.py` has its own, with isolates), so the dialogs show them as they are. Rules: a folder that exists is reused; a file is created with
 exclusive-create mode and a file that exists is never replaced, so a second run adds only what is missing; the only thing
 ever removed is the half-written copy that the same call created and could not finish; the program never deletes, renames or
 overwrites. A step folder is made with `os.mkdir`, so it never makes its parent. The explanation file (`הסבר על השלב.txt`, or

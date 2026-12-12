@@ -274,7 +274,7 @@ def test_edit_shows_and_saves_every_field(ctx, org, qtbot):
     assert people_items(dlg)["אלון נחום"].checkState() == Qt.CheckState.Checked
     assert step_texts(dlg) == ["שלב א", "שלב ב"]
     assert not dlg.dates["completed_date"].isEnabled()
-    assert dlg.due_note.text() == "מועד יעד מקורי: \u2066" + "01/12/2026" + "\u2069"
+    assert dlg.due_note.text() == "מועד יעד מקורי: " + widgets.ltr("01/12/2026")
     assert dlg.message.text() == ""
 
     # unchanged form -> unchanged task
@@ -1446,8 +1446,8 @@ def test_hebrew_paths_are_drawn_in_order_while_the_stored_path_is_exact(ctx, org
     dlg = with_documents(ctx, qtbot, dialogs, path)
     item = dlg.steps.documents.item(0)
     assert item.text() == widgets.ltr("D:\\\u200eמחקר\\\u200eאלפא\\\u200eדוח סופי.docx") == widgets.path_text(path)
-    assert item.text().replace("\u200e", "")[1:-1] == path and item.data(steps_editor.LOCATION) == path
-    assert item.toolTip() == item.text()  # the tooltip is right to left: the isolate keeps the path in order
+    assert item.text().replace("\u200e", "")[2:-2] == path and item.data(steps_editor.LOCATION) == path
+    assert item.toolTip() == item.text()  # the tooltip is right to left: the left-to-right run keeps the path in order
     dlg.steps.documents.itemDoubleClicked.emit(item)
     assert opened == [path]  # the exact path, never the text that was drawn
     dlg.title.setText("x")

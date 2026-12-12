@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from manager_ist import folders
 from manager_ist.ui import widgets
 from manager_ist.ui.widgets import LtrLabel, LtrLineEdit, NullableDateEdit, SearchBox, ltr
 
@@ -37,23 +38,50 @@ real_pick_folder, real_pick_open_file, real_pick_open_files, real_pick_save_file
     widgets.pick_save_file,
 )
 
-ISOLATES = "\u2066\u2067\u2068\u2069"
+ISOLATES = "\u2066\u2067\u2068\u2069"  # never in a text of the program: see test_glyphs.py
+RLM, LRE, PDF = "\N{RIGHT-TO-LEFT MARK}", "\N{LEFT-TO-RIGHT EMBEDDING}", "\N{POP DIRECTIONAL FORMATTING}"
+OPEN, CLOSE = RLM + LRE, PDF + RLM  # what ltr() puts around a text
 
 
 # ------------------------------------------------------------------------------------------ LTR text
 
 
-def test_ltr_wraps_in_isolates():
-    assert ltr(r"C:\מחקר\a.db") == "\u2066C:\\מחקר\\a.db\u2069"
-    assert ltr(5) == "\u20665\u2069"
+def test_ltr_wraps_in_an_embedding_padded_with_right_to_left_marks():
+    assert ltr(r"C:\מחקר\a.db") == f"{OPEN}C:\\מחקר\\a.db{CLOSE}"
+    assert ltr(5) == f"{OPEN}5{CLOSE}"
+    assert not set(ltr(r"C:\מחקר\a.db")) & set(ISOLATES)  # Segoe UI has no glyph for them: see test_glyphs.py
 
 
-def test_path_text_isolates_the_path_and_puts_a_left_to_right_mark_after_every_backslash():
+def test_ltr_drops_the_controls_of_the_text_that_could_leave_the_run_open_or_close_it_early():
+    hostile = f"a{LRE}b\N{RIGHT-TO-LEFT OVERRIDE}c{PDF}d\N{LEFT-TO-RIGHT ISOLATE}e\N{POP DIRECTIONAL ISOLATE}"
+    assert ltr(hostile) == f"{OPEN}abcde{CLOSE}"
+    assert ltr(f"{RLM}א{RLM}") == f"{OPEN}{RLM}א{RLM}{CLOSE}"  # a mark is harmless and stays
+
+
+def test_folders_wrap_the_same_way_as_the_widgets():
+    """folders.py cannot import widgets (Qt-free) and repeats the wrapper: the two must stay the same."""
+    for text in (r"C:\מחקר\a.db", 5, "-3", "", f"a{LRE}b{PDF}"):
+        assert folders._ltr(text) == ltr(text)
+
+
+def test_a_number_after_the_run_stays_on_the_side_it_would_have_after_an_isolate(qapp):
+    """Measured: after a bare embedding the number lands on the wrong side (the neutrals between them join the
+    run); the padding mark keeps it where it belongs. Right to left, the path comes first (rightmost)."""
+    rtl = Qt.LayoutDirection.RightToLeft
+    text = f"{ltr('report.xlsx')} 12 קבצים"
+    assert drawn_order(text, ["report.xlsx", "12", "קבצים"], rtl) == ["קבצים", "12", "report.xlsx"]
+    text = f"קבצים: 33, ב-{ltr('D:/a/b')}, 44 נוספים"
+    assert drawn_order(text, ["קבצים", "33", "D:/a/b", "44", "נוספים"], rtl) == [
+        "נוספים", "44", "D:/a/b", "33", "קבצים",
+    ]  # fmt: skip
+
+
+def test_path_text_wraps_the_path_and_puts_a_left_to_right_mark_after_every_backslash():
     assert widgets.path_text("D:\\מחקר\\ישן\\דוח.docx") == ltr("D:\\\u200eמחקר\\\u200eישן\\\u200eדוח.docx")
     assert widgets.path_text("\\\\srv\\share") == ltr("\\\u200e\\\u200esrv\\\u200eshare")
     assert widgets.path_text("no backslash") == ltr("no backslash") and widgets.path_text("") == ltr("")
     path = "D:\\מחקר\\ישן"
-    assert widgets.path_text(path).replace("\u200e", "")[1:-1] == path  # nothing else is added or lost
+    assert widgets.path_text(path).replace("\u200e", "")[2:-2] == path  # nothing else is added or lost
 
 
 def drawn_order(text: str, parts: list[str], direction: Qt.LayoutDirection) -> list[str]:
@@ -95,7 +123,7 @@ def test_ltr_label_keeps_the_value_unchanged(qtbot):
     path = r"C:\Users\yarde\Manager-ist\מחקר # % & ; = +"
     label = LtrLabel(path)
     qtbot.addWidget(label)
-    assert label.text() == path and not any(c in label.text() for c in ISOLATES)
+    assert label.text() == path and not any(c in label.text() for c in ISOLATES + OPEN + CLOSE)
     assert label.toolTip() == path
     assert label.layoutDirection() == Qt.LayoutDirection.LeftToRight
     assert label.alignment() & Qt.AlignmentFlag.AlignRight and label.alignment() & Qt.AlignmentFlag.AlignAbsolute

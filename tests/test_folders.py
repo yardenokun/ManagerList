@@ -16,7 +16,8 @@ GUIDE = catalog.ENGINEERING
 TYPE_NAME = catalog.CATALOGS[GUIDE].type_name
 RLM = "\u200f"
 BOM = b"\xef\xbb\xbf"
-LRI, PDI = "\u2066", "\u2069"  # the left-to-right isolate that surrounds every path, name and system message
+LRE, PDF = "\N{LEFT-TO-RIGHT EMBEDDING}", "\N{POP DIRECTIONAL FORMATTING}"
+OPEN, CLOSE = RLM + LRE, PDF + RLM  # what surrounds every path, name and system message (see ui.widgets.ltr)
 EMOJI = "\U0001F600"  # one code point, two UTF-16 code units: Windows counts two
 
 
@@ -38,10 +39,10 @@ def listing(root: Path) -> list[str]:
 
 
 def assert_isolated(text: str, *parts: str) -> None:
-    """Every part is in the text, between left-to-right isolates and nowhere outside them."""
-    outside = re.sub(f"{LRI}.*?{PDI}", "", text, flags=re.DOTALL)
+    """Every part is in the text, inside a left-to-right run (see OPEN, CLOSE) and nowhere outside it."""
+    outside = re.sub(f"{OPEN}.*?{CLOSE}", "", text, flags=re.DOTALL)
     for part in parts:
-        assert f"{LRI}{part}{PDI}" in text, (part, text)
+        assert f"{OPEN}{part}{CLOSE}" in text, (part, text)
         assert part not in outside, (part, text)
 
 
@@ -496,7 +497,7 @@ def test_a_folder_on_a_drive_that_is_not_there_is_an_error_and_not_a_new_folder(
     items = folders.plan(f"{drive}פרויקט", [step("א")], TYPE_NAME, library)
     looks = folders.look(items)
     assert [(s.state, s.adds, s.parents) for s in looks] == [("error", (), 0)] * 2
-    assert looks[0].detail == f"הכונן או השיתוף אינם זמינים: {LRI}{drive}{PDI}"
+    assert looks[0].detail == f"הכונן או השיתוף אינם זמינים: {OPEN}{drive}{CLOSE}"
     outcomes = folders.create(items, {-1, 0})
     assert [(o.index, o.ready) for o in outcomes] == [(-1, False)]  # and the step is not even tried
 
@@ -514,7 +515,7 @@ def test_a_share_that_does_not_answer_is_an_error_too(monkeypatch):
     monkeypatch.setattr(os, "stat", stat)
     monkeypatch.setattr(os.path, "isdir", lambda target: str(target) != root and real_isdir(target))
     (seen,) = folders.look([folders.Item("project", -1, "proj", path, "", "", "")])
-    assert (seen.state, seen.detail) == ("error", f"הכונן או השיתוף אינם זמינים: {LRI}{root}{PDI}")
+    assert (seen.state, seen.detail) == ("error", f"הכונן או השיתוף אינם זמינים: {OPEN}{root}{CLOSE}")
 
 
 def test_a_new_folder_on_a_drive_that_is_there_is_still_new(tmp_path):
@@ -721,7 +722,7 @@ def test_steps_never_make_a_missing_project_folder(tmp_path, library):
     outcomes = folders.create(items, {0, 1, 2})
     assert len(outcomes) == 3 and all(o.error and not o.ready for o in outcomes)
     assert all("תיקיית הפרויקט לא קיימת" in o.error for o in outcomes)
-    isolated_tail = f"[^{LRI}]*: {LRI}.+{PDI}"  # the system message comes last, between the isolates
+    isolated_tail = f"[^{LRE}]*: {OPEN}.+{CLOSE}"  # the system message comes last, inside the one run
     assert all(re.fullmatch(isolated_tail, o.error, flags=re.DOTALL) for o in outcomes)
     assert not (tmp_path / "חסרה").exists()
 
@@ -753,7 +754,7 @@ def test_a_project_folder_that_fails_while_it_is_made_ends_the_run_with_its_own_
     monkeypatch.setattr(os, "makedirs", makedirs)
     outcomes = folders.create(items, {i.index for i in items})
     assert [(o.index, o.ready) for o in outcomes] == [(-1, False)]
-    assert outcomes[0].error == f"לא ניתן ליצור את התיקייה: {LRI}{denied}{PDI}"
+    assert outcomes[0].error == f"לא ניתן ליצור את התיקייה: {OPEN}{denied}{CLOSE}"
     monkeypatch.undo()
     assert not project.exists()
 
@@ -763,6 +764,15 @@ def test_the_steps_are_tried_when_the_project_folder_is_not_among_the_chosen_eve
     outcomes = folders.create(items, {0, 1})
     assert [(o.index, o.ready) for o in outcomes] == [(0, False), (1, False)]
     assert not project.exists()
+
+
+def test_the_left_to_right_run_is_an_embedding_padded_with_marks_that_the_text_cannot_leave():
+    """Not the isolate characters (Segoe UI has no glyph for them: a font search of 0.5 s at the first window), and
+    a control inside the text cannot leave the run open or close it early."""
+    assert folders._ltr(r"C:\x") == f"{RLM}{LRE}C:\\x{PDF}{RLM}" and folders._ltr(5) == f"{OPEN}5{CLOSE}"
+    hostile = f"a{LRE}b\N{RIGHT-TO-LEFT OVERRIDE}c{PDF}d\N{LEFT-TO-RIGHT ISOLATE}e\N{POP DIRECTIONAL ISOLATE}f"
+    assert folders._ltr(hostile) == f"{OPEN}abcdef{CLOSE}"
+    assert not set(folders._ltr("תיקייה")) & set("\u2066\u2067\u2068\u2069\u2060")
 
 
 def test_the_system_message_of_a_folder_that_cannot_be_made_is_isolated_left_to_right(made, monkeypatch):
@@ -775,7 +785,7 @@ def test_the_system_message_of_a_folder_that_cannot_be_made_is_isolated_left_to_
 
     monkeypatch.setattr(os, "mkdir", mkdir)
     (outcome,) = folders.create(items, {0})
-    assert (outcome.ready, outcome.error) == (False, f"לא ניתן ליצור את התיקייה: {LRI}{full}{PDI}")
+    assert (outcome.ready, outcome.error) == (False, f"לא ניתן ליצור את התיקייה: {OPEN}{full}{CLOSE}")
 
 
 def test_a_path_that_is_too_long_is_refused_and_nothing_is_made(tmp_path):
@@ -893,8 +903,9 @@ def test_the_formats_limits_refuse_big_files_and_too_many_files(made, monkeypatc
     outcome = folders.create(items, {-1, 0})[1]
     assert outcome.ready and outcome.error == ""  # a refused file is not an error: the task dialog stays closed
     assert len(outcome.refused) == 3
-    assert [r.split(PDI)[0] for r in outcome.refused] == [f"{LRI}{name}" for name in ("a_נוהל.docx", "c.txt", "d.txt")]
-    assert [r.split(PDI)[1] for r in outcome.refused] == [" (גדול מ-0MB)"] + [" (יותר מ-2 קבצים בתיקיית הפורמטים)"] * 2
+    names = ("a_נוהל.docx", "c.txt", "d.txt")
+    assert [r.split(CLOSE)[0] for r in outcome.refused] == [f"{OPEN}{name}" for name in names]
+    assert [r.split(CLOSE)[1] for r in outcome.refused] == [" (גדול מ-0MB)"] + [" (יותר מ-2 קבצים בתיקיית הפורמטים)"] * 2
     assert listing(project / STEP_04) == sorted([folders.README_STAGE, "b.xlsx"])
 
 

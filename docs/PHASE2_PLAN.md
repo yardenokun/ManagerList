@@ -204,8 +204,9 @@ A2 LAN file server only, no cloud. A3 two storage kinds (D2). A4 the load number
 first 10 characters of a random id (costly to reverse once quoted). A6 "changed since I opened it" means the task's own fields
 plus the steps and participants my edit touches. A7 an ordinary save of a task with an open conflict flag is allowed and keeps
 the flag. A8 poll 60 s plus jitter, backoff 5/15/60 s, constants tuned after stage 1.0. A9 one window per user per board. A10 the
-one-file exe stays although it unpacks about 88 MB into `%TEMP%` on every start (48 leftover folders, 4.3 GB seen on the dev PC);
-the allowed portable folder is the fallback. A11 in stage 1.4 only one person is an editor. A12 the go / no-go thresholds of stage
+one-file exe stays although it unpacks about 57 MiB (100 files) into `%TEMP%` on every start (48 leftover folders, 4.3 GB seen on the dev
+PC, with an older and larger build); the portable folder, built from the same spec as `dist\Manager-ist.zip` since 1.0.0, is the
+fallback and starts about four times faster (README, "Version 1.0.0"). A11 in stage 1.4 only one person is an editor. A12 the go / no-go thresholds of stage
 1.0 are proposals for IT. A13 edit mode returns to view mode only manually. A14 Excel on user PCs uses a comma as list separator;
 files are UTF-8 with BOM; import also reads cp1255, `;` and tab (to verify on real PCs). A15 nothing is hard-deleted; privacy
 erasure is an admin procedure outside the program. A16 `%LOCALAPPDATA%` is a persistent fixed local drive. A17 the shared table

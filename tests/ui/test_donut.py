@@ -30,7 +30,6 @@ from manager_ist.ui.donut import (
     slice_edges,
     tooltip_text,
 )
-from manager_ist.ui.widgets import ltr
 
 
 def make_slices(counts: list[int], labels: list[str] | None = None) -> list[logic.Slice]:
@@ -138,12 +137,20 @@ def test_count_text():
         (33.333, "33.3%"),
         (12.5, "12.5%"),
         (0.0, "0%"),
-        (0.04, ltr("<0.1%")),
+        (0.04, "\N{LEFT-TO-RIGHT MARK}<0.1%"),
         (0.06, "0.1%"),
     ],
 )
 def test_percent_text(percent, text):
     assert percent_text(percent) == text
+
+
+def test_the_tooltip_of_a_tiny_slice_keeps_its_parentheses_whatever_letter_the_label_starts_with():
+    """The right-to-left marks of `ltr` once broke "Alpha: משימה אחת (<0.1%)" into "Alpha: <0.1%) משימה אחת (":
+    a plain label takes its direction from its first strong letter, a Latin label is left to right."""
+    text = tooltip_text(logic.Slice(3, "Alpha", 1, 0.03))
+    assert text == "Alpha: משימה אחת (\N{LEFT-TO-RIGHT MARK}<0.1%)"
+    assert "\N{RIGHT-TO-LEFT MARK}" not in text
 
 
 def test_tooltip_text():

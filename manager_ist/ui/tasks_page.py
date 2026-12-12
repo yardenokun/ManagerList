@@ -14,7 +14,7 @@ from manager_ist.ui import widgets
 from manager_ist.ui.app import COLORS, icon
 from manager_ist.ui.filters import FilterPanel
 from manager_ist.ui.task_table import COLUMNS, EMPTY_TEXT, FIRST_USE_TEXT, TaskTable
-from manager_ist.ui.widgets import SearchBox
+from manager_ist.ui.widgets import MENU_MARK, SearchBox
 
 
 class _ColumnMenu(QMenu):
@@ -52,14 +52,14 @@ class TasksPage(QWidget):
         self._stale = False  # something changed while the page was hidden: it is redrawn when it is shown
         self.search = SearchBox(placeholder="חיפוש משימות...")
         self.search.setMaximumWidth(420)
-        self.add_button = QPushButton(icon("plus", COLORS["accent_text"]), "הוספת משימה ▾")
+        self.add_button = QPushButton(icon("plus", COLORS["accent_text"]), f"הוספת משימה {MENU_MARK}")
         self.add_button.setObjectName("primary")
         self.add_button.setAccessibleName("הוספת משימה")
         self.add_button.setStyleSheet(NO_MENU_ARROW_QSS)
         self.done_button = QPushButton(icon("circle-check"), "סימון כהושלמה")
         self.archive_button = QPushButton(icon("archive"), "העברה לארכיון")
         self.archive_toggle = QCheckBox("הצג ארכיון")
-        self.columns_button = QPushButton(icon("columns"), "עמודות ▾")
+        self.columns_button = QPushButton(icon("columns"), f"עמודות {MENU_MARK}")
         self.columns_button.setStyleSheet(NO_MENU_ARROW_QSS)
         self.export_button = QPushButton(icon("file-export"), "ייצוא משימות מסוננות")
         self.filter_panel = FilterPanel(ctx)

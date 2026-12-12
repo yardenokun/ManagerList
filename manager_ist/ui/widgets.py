@@ -38,16 +38,29 @@ from manager_ist.ui.app import icon
 
 # ------------------------------------------------------------------------------------------------ LTR text
 
+_RLM = "\N{RIGHT-TO-LEFT MARK}"
+_LRE = "\N{LEFT-TO-RIGHT EMBEDDING}"
+_PDF = "\N{POP DIRECTIONAL FORMATTING}"
+_BIDI_CONTROLS = re.compile("[\u202a-\u202e\u2066-\u2069]")  # embeddings, overrides, isolates: never kept in a text
+# Menu buttons end with this mark. A glyph that Segoe UI has: the small triangle U+25BE has none, and the first
+# such glyph costs the same font search as the isolates (see `ltr`). tests/ui/test_glyphs.py guards both.
+MENU_MARK = "\N{BLACK DOWN-POINTING TRIANGLE}"
+
 
 def ltr(text) -> str:
-    """`text` wrapped in Unicode isolates so a path, file name or id keeps its left-to-right order inside
-    Hebrew text. For display only: never store, copy or export the isolate characters."""
-    return f"⁦{text}⁩"
+    """`text` as a left-to-right run inside Hebrew text, so that a path, file name, number or id keeps its order:
+    a left-to-right embedding (U+202A ... U+202C) padded with right-to-left marks (U+200F) on both sides. The
+    padding is needed (a number placed after a bare embedding lands on the wrong side) and so is the embedding
+    and not an isolate: Segoe UI has no glyph for the isolate characters U+2066-U+2069, and the first of them
+    makes Windows search every installed font, about 0.5 s and 57 MB at the first window (up to 2 s with a throttled CPU).
+    Controls of the text itself that could leave the run open or close it early are dropped. For display only:
+    never store, copy or export the wrapper characters."""
+    return f"{_RLM}{_LRE}{_BIDI_CONTROLS.sub('', str(text))}{_PDF}{_RLM}"
 
 
 def path_text(path: str) -> str:
-    """A path as shown in a list or a tooltip, in the same order whatever the direction around it: isolated left to
-    right (see `ltr`), with a left-to-right mark after every backslash that keeps consecutive Hebrew folder and file
+    """A path as shown in a list or a tooltip, in the same order whatever the direction around it: a left-to-right
+    run (see `ltr`) with a left-to-right mark after every backslash, which keeps consecutive Hebrew folder and file
     names in their order (the bidi rules would reverse them). For display only: never store or copy it."""
     return ltr(path.replace("\\", "\\\u200e"))
 
@@ -387,9 +400,6 @@ def run_in_worker(fn, *args, on_done, on_error, parent=None) -> None:
     job = next(_job_ids)
     _mailbox.jobs[job] = (on_done, on_error, parent)
     threading.Thread(target=_work, args=(_mailbox, job, fn, args), daemon=True).start()
-
-
-_BIDI_CONTROLS = re.compile("[\u202a-\u202e\u2066-\u2069]")  # embeddings, overrides, isolates
 
 
 def one_line(text: str) -> str:

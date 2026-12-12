@@ -2,7 +2,8 @@
 
 **מנהל-יסט** (manager + list) is a small, local, offline task and project manager for general use, not only for research.
 Hebrew-only, right-to-left, Windows desktop. Its data stays on this computer and it never connects to the internet.
-One program file (`Manager-ist.exe`), no installation, no Python, no database software. (The Python package in the source is
+**Version 1.0.0.** One program file (`Manager-ist.exe`) or, from the same build, the same program as a folder in
+`Manager-ist.zip` (see "Version 1.0.0" below); no installation, no Python, no database software. (The Python package in the source is
 `manager_ist`; the list of recent workspaces is kept in `%LOCALAPPDATA%\Manager-ist`.)
 
 **Status: Phase 1 (clean restart) is implemented and closed. The next phase (shared team board, import, templates, Word
@@ -41,7 +42,7 @@ Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
   clickable for any other type. The copying is the opposite: in the menu of a step row it stays and is greyed out for a type
   with a guide, and the menu of the empty space below the rows offers it only when it works. A
   new task also starts with today as the date it was received (it can be changed or cleared). The task's folder
-  ("תיקיית המשימה") sits at the top, under the status: one button "בחירה ▾" offers "בחירת תיקייה קיימת…" and "תיקייה חדשה
+  ("תיקיית המשימה") sits at the top, under the status: one button "בחירה ▼" offers "בחירת תיקייה קיימת…" and "תיקייה חדשה
   בשם המשימה…", with "פתיחה" and the box "יצירת תיקיות לפרויקט ולכל שלב" beside it (see "Folders of a task"). Choosing a
   single document is no longer offered here: documents belong to the steps. Saving a task with no folder asks "למשימה אין
   תיקייה. האם יש תיקייה למשימה?" (choose an existing folder / make a folder / no folder): not every task needs one. The
@@ -112,7 +113,7 @@ Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
   the main window ends the program; "close workspace" in the sidebar returns to the launcher.
 - **No administrator rights needed:** the exe asks Windows for none (manifest `asInvoker`, checked by every build), uses no
   registry, `Program Files` or services, and writes only to the workspace folder you choose, to `%LOCALAPPDATA%\Manager-ist`
-  (the recent list, the theme) and to `%TEMP%` (the one-file exe unpacks itself there when it starts); the only other things it
+  (the recent list, the theme) and to `%TEMP%` (the one-file exe unpacks itself there when it starts; the folder form unpacks nothing); the only other things it
   ever writes are the folders and files of "Folders of a task" (only after you confirm the preview, only in the project folder
   you point at), the small test files of the shared-folder probe, into the folders you point that probe at, and (command line
   only, no console, no `--out`) a copy of the probe's report in `%LOCALAPPDATA%\Manager-ist\probe-report-<time>.txt`.
@@ -149,19 +150,78 @@ with the permission recipe, is in [docs/PROBE_FOR_IT.md](docs/PROBE_FOR_IT.md).
 **Status: implemented in stage 1.0; NOT yet run against a real file server.** What was checked, and what was not, is in the
 table below.
 
+## Version 1.0.0: which file to use, antivirus and firewall
+
+**The computer it needs:** Windows 10 version 1809 or newer, or Windows 11, 64-bit, and 4 GB of RAM or more (the owner's target: new
+PCs and PCs with an Intel i3 that is ten to twelve years old). No Python, no installation, no administrator rights. Windows 7 and
+32-bit Windows cannot start it, and a Windows 10 older than build 16299 gets a Hebrew message and the program closes.
+
+**Two forms of the same build** (both in `dist\`, with `SHA256SUMS.txt`; the owner decides which to use):
+
+| | `Manager-ist.exe` | `Manager-ist.zip` |
+|---|---|---|
+| What it is | one file; at every start it unpacks 100 files (57 MiB) into `%TEMP%\_MEI...`, starts a second process of itself, and deletes the folder when it closes | the same program as a folder: unzip it anywhere you may write and run `Manager-ist\Manager-ist.exe` (101 files, 62.5 MB, next to an `_internal` folder); nothing is unpacked, no second process |
+| Size | 25,307,449 bytes | 25,161,793 bytes |
+| Start to the first window on the build PC (i5, SSD) | about 2.1 s (measured on an earlier build of the same kind) | 0.4 to 0.7 s (this build, a fresh unzipped copy) |
+| Avast Free 26.11 on the build PC (definitions of 2026-12-12) | every fresh copy that was started there was stopped (frozen, killed or deleted, roughly ten runs, this file included), as was a ten-line PyInstaller "hello world" exe: it is the one-file format, not this program | 4 of 4 fresh unzipped copies ran the self-test, showed the window and closed normally; the same exe was deleted when a timing script started it three times in a row and killed it by force each time (an earlier scratch build and this build, both) |
+
+The detection that Avast gave (also for the hello-world exe) is `IDP.HELU.PSD11`, a generic heuristic, not a named malware family.
+Why Avast gives it is not documented; the likely cause (not verified) is an unsigned PyInstaller bootloader that Avast has never
+seen and, for the one-file exe, a program that unpacks files and starts a copy of itself. **This says nothing about the corporate antivirus or firewall, which was never available here:** it may allow
+both files, only the zip, or neither. Before the real upload:
+
+- Give IT the SHA-256 of the file (below) and ask for a scan or an allow-list entry. A code-signing certificate and a company name
+  in the file properties are the usual fix for a reputation heuristic, and the program has neither.
+- Test the copy that the upload really delivers (written by a browser, Explorer or a share), not the build output: a file that has
+  already been allowed on the build PC passed there while a byte-identical fresh copy was stopped.
+- The zip holds `.exe` and `.dll` files, which a mail or web gateway may block by itself; that is IT's call.
+
+**What the program does, for IT** (read from the finished files, not from the source):
+
+- It is PyInstaller 6.22 with its stock bootloader (the code sections of the bootloader are byte-identical to PyInstaller's own),
+  no packer (no UPX), no console window, an `asInvoker` manifest (no elevation, no UAC prompt), Windows file properties in Hebrew
+  with version 1.0.0, and no digital signature.
+- No network code inside: the Python modules `socket`, `select`, `ssl`, `http`, `urllib.request`, `ftplib`, `smtplib`, `xmlrpc`,
+  `email`, `asyncio`, `subprocess`, `multiprocessing` and the compression modules nothing reads are not in the files (312 Python
+  modules are, and `packaging\build_check.py` fails the build if one comes back). A run of the folder form from a fresh unzipped
+  copy, in an environment with no Python, owned no TCP or UDP endpoint; six runs of the one-file exe (an earlier build of the same
+  kind) showed neither endpoints nor open socket handles. The Qt and Python DLLs and OpenSSL's
+  `libcrypto` (used only for the password hash of the lock screen) still import Windows' socket functions or contain OpenSSL's
+  own unused network code; nothing in the program calls it. The optional shared-folder probe uses ordinary Windows file calls and
+  one share-settings query, only when you use it.
+- It starts no program other than itself (the one-file exe starts a second instance of itself; the folder form starts none).
+- It writes only the workspace folder you choose, `%LOCALAPPDATA%\Manager-ist` (the recent list and the theme) and, for the
+  one-file exe, its `%TEMP%\_MEI...` folder. The folder form left nothing in `%TEMP%` and nothing in the program folder, and
+  closed by itself when its window was closed.
+- It does not touch the registry, `Program Files` or services. It reads no Python installation: all 98 modules that the folder
+  form had loaded came from its own folder, `C:\Windows` and (on the build PC) Avast's own hooks.
+
+**Files of this build** (the SHA-256 of what was tested; it is also in `dist\SHA256SUMS.txt`):
+
+```
+6377f342e29e26ac3e56d3735a964e3c8a804cf76dd99214e29ca1495dab57c3 *Manager-ist.exe
+ae0505686b0f8d08d2b0bc02ef9783276ab47e6628566bc782b573e222737d3a *Manager-ist.zip
+```
+
+A rebuild gives other hashes (the build writes its time into the files); the release branch `release-1.0.0` holds exactly these two
+files and their checksums.
+
 ## Verified status (what was actually run)
 
-All of this ran on one machine: Windows 11 Home x64, 16 GB, 11 and 12 December 2026.
+All of this ran on one machine: Windows 11 Home x64, 16 GB (an Intel i5-11400H), 11 to 13 December 2026.
 
 | Check | Result |
 |---|---|
-| `uv run pytest -q` (offscreen Qt, run by `build.bat`) | 2230 tests collected; pytest exited 0 and its progress output shows no failed, errored or skipped test |
+| `uv run pytest -q` (offscreen Qt) | 2647 tests collected; the whole suite ran on the final tree of 2026-12-13, pytest exited 0 and its progress output shows no failed, errored or skipped test |
 | `uv run ruff check .` | clean |
-| `dist\Manager-ist.exe` | one file, 37.8 MB (37,805,510 bytes), SHA-256 `389071da59bef79ae4a941967a77dad3c8d5eb3bc60c1a7254b43e18fd551fce` (also in `dist\SHA256SUMS.txt`) |
-| Bundle audit (`packaging\build_check.py`) | OK: Qt Windows plugin, SVG, SQLite, Excel library, Hebrew translation, icon set (48 icons) present; no test code, no database files, no ssl / tkinter |
-| `Manager-ist.exe --self-test` | passed (8 checks: SQLite, rules, Qt and icons, Excel round trip, backup and reopen, main window painting, the probe's Win32 calls, no network modules loaded) |
+| `dist\Manager-ist.exe` | one file, 25.3 MB (25,307,449 bytes), SHA-256 `6377f342e29e26ac3e56d3735a964e3c8a804cf76dd99214e29ca1495dab57c3`; it unpacks 100 files (60.0 MB) at every start; 87.8 MiB and 248 files before the old-hardware work, 26.4 MB and 105 files before the network code was taken out |
+| `dist\Manager-ist.zip` | the folder form: 25.2 MB (25,161,793 bytes), SHA-256 `ae0505686b0f8d08d2b0bc02ef9783276ab47e6628566bc782b573e222737d3a`, one top folder `Manager-ist\`, 101 files |
+| Bundle audit (`packaging\build_check.py`) | OK: 413 parts; Qt Windows plugin, SVG, SQLite, Excel library, Hebrew translation, icon set (48 icons) and all 30 modules of `manager_ist` are in; no test code, no database files, no ssl / tkinter, no socket / http / ftp / subprocess / multiprocessing module or extension, no packer, `asInvoker`, for the exe and for the folder form |
+| `Manager-ist.exe --self-test` | passed, 9 checks: SQLite, rules (with the password hash), Qt and icons, Excel round trip, backup and reopen, main window painted in both themes, the probe's Win32 calls, every module of `manager_ist` imports, no network modules loaded. Run by `build.bat` on the exe and on the folder after unzipping it, and again on a fresh unzipped copy of the zip in an environment with no Python (`PATH` = System32 and Windows only; `where python` finds nothing): exit code 0 in 5 s |
 | Without administrator rights | the test session was not elevated (Medium integrity), so tests, build, exe self-test and start-up all ran without them; creating a workspace in `C:\Program Files` or `C:\Windows` gives a Hebrew message and leaves nothing behind; a read-only database of the current version opens and a save gives a Hebrew message (an older read-only one cannot be upgraded and is refused with a message, leaving no copy) |
-| Start-up to first window (the exe, three runs) | 2.31 / 2.30 / 2.28 s (this build, measured right after it was made, in a temporary settings folder, by polling for the exe's window title; the previous builds measured 2.36 / 2.41 / 2.39 s, 2.23 / 2.28 / 2.28 s, 2.64 / 2.42 / 2.53 s, 2.32 / 2.29 / 2.26 s and 2.25 / 2.18 / 2.20 s, and an early one 1.4 s, on the same PC with a different way of polling, so the small difference is not a proven slowdown; the causes of the differences were not investigated; the probe is imported only when it is used, not at start-up) |
+| Start-up to first window | folder form: 0.42, 0.44 and 0.69 s (a fresh unzipped copy of this build; 0.46 to 0.53 s on a scratch build of the same kind) and 0.38 s in the monitored run; one-file exe: 2.11 to 2.13 s over three runs of an earlier build of the same kind (a fresh copy of this exe is deleted by the Avast of the build PC at its first run, see above); polled by the window title in a temporary settings folder |
+| Runtime of the folder form (fresh unzipped copy, environment without Python) | one process, no TCP or UDP endpoint owned, 98 loaded modules (29 from its folder, 67 from `C:\Windows`, 2 from Avast), 70 MB working set at the window, closed by the window's close message with exit code 0, afterwards 0 files in `%TEMP%`, `%LOCALAPPDATA%`, `%APPDATA%` and the user profile and the program folder unchanged. For the one-file exe, an earlier build of the same kind was monitored in six runs: no socket handle, no endpoint, two processes (the bootloader and its child), the `_MEI` folder created at 0.35 s and removed at close, 79.5 MB |
+| Old-PC emulation (a CPU cap of 30 % of one core on two logical processors, on this Windows 11 PC; **not** a real old PC) | a fictional 76-task workspace, before and after the removal of the font-search stall (7 runs of each, interleaved): building the main window and drawing the dashboard and the tasks page took 3.0 to 3.6 s and now takes 1.3 to 1.9 s; unthrottled, 1.15 to 1.3 s and now 0.6 s, and the working set after the whole window flow fell from 180 MB to 122 MB. The cap does not slow the disk, the memory bus or the graphics, so it is a lower bound of how slow an old PC is |
 | Dark theme in the exe | the exe started in the remembered dark theme (dark window and title bar); the theme button of the launcher was clicked in the real exe through UI Automation: window and title bar switched to dark and back and the choice was saved (to a temporary settings folder). The main window of the exe is painted in both themes by `--self-test`. Looked at on this PC only (Windows 11); checked on an earlier build and not repeated on this one |
 | Name of the exe | Windows shows the Hebrew product name in the file properties and `Manager-ist.exe` as the original file name; the launcher window title is "מנהל-יסט"; a copy renamed to `מנהל-יסט.exe` also ran and passed its self-test (checked on the previous build; the file name does not matter to the program) |
 | Stage 1.0: shared-folder probe | Covered by its own tests (some inject Win32 error codes instead of using a real server). Run by hand on this PC against local NTFS folders only, one non-elevated account: a hardened layout made with built-in groups, a plain Modify folder and a folder with an explicit deny. The permission lines of `docs/PROBE_FOR_IT.md` ran without error on empty throw-away folders (nothing was written inside them). The finished exe was run once with `--probe` (suites 1, 2 and 4) on empty throw-away local folders: exit code 1 (the expected "board not hardened" of a plain folder), a Hebrew report written to `--out`, both folders empty afterwards; a wrong suite number and a missing `--out` folder gave exit code 2. NOT run: a real file server, share-level permissions, a second Windows account, two real PCs, a real cable pull, Windows 10; Ctrl+C in a console (emulated with an interrupt only); the probe dialog was not clicked in the finished exe (tested offscreen) |
@@ -169,7 +229,15 @@ All of this ran on one machine: Windows 11 Home x64, 16 GB, 11 and 12 December 2
 **Not verified:** the shared-folder probe against a real file server, a second Windows account, two real PCs and a real cable pull (none was
 available), and the exact claims of `docs/PROBE_FOR_IT.md` that need them (stated there), the upgrade of an older workspace and its notice, the "+" button of the enterer, the steps with their documents and folders in the task dialog, and the engineering project (the stages a new task starts with, "התאמת שלבים", the "?" explanations, the folders group, the menu of the right mouse button and the removal questions), in the finished exe (they were tested with real widgets offscreen and on databases made by the previous code, not clicked in the exe); the one-time copy before an upgrade runs on the GUI thread and was not measured on a large database or a network folder; Windows 10 on a clean machine, a managed computer's own rules (software allow-lists, a blocked or read-only `%TEMP%`, SmartScreen or antivirus on an unsigned exe), native file dialogs (tests replace them), opening the exported
 files in real Microsoft Excel, high-DPI scaling, a really unreachable network share, emoji rendering. The tests drive real Qt widgets without a display; a person has not yet clicked
-through the finished exe. The new people prompt ("אחר..." and the "+" button), the folder question, the "בחירה ▾" button, the step lists with their documents and folders (add, open, remove after a question, reorder from the menu, save and reload) and the settings password lock screen were tested with real widgets offscreen (the question boxes and the native pickers are replaced by test doubles, the text box itself is tested for real) but not clicked in the finished exe.
+through the finished exe. The new people prompt ("אחר..." and the "+" button), the folder question, the "בחירה ▼" button, the step lists with their documents and folders (add, open, remove after a question, reorder from the menu, save and reload) and the settings password lock screen were tested with real widgets offscreen (the question boxes and the native pickers are replaced by test doubles, the text box itself is tested for real) but not clicked in the finished exe.
+
+**Not verified in version 1.0.0 (nobody had the machine for it):** a real old PC (the old-hardware work was only emulated with a CPU
+cap, never "tested on an old PC"), Windows 10 of any build, 4 GB of RAM (only a memory cap was tried in earlier stages), a corporate
+antivirus, firewall, allow-list or AppLocker rule (a blocked or read-only `%TEMP%` stops the one-file exe; the folder form does not
+need it), Microsoft Defender (it was switched off on the build PC: no scan result exists; nothing was uploaded to any online
+scanner), a real file server, OneDrive and very long paths, a remote desktop or virtual machine without a graphics adapter (Qt draws
+with its raster engine and the 20 MB software-OpenGL DLL was left out, but it was not run without a GPU), the Hebrew box of a too old
+Windows on a real old Windows (the decision was tested with faked build numbers), and a person clicking through the finished files.
 
 ## Run, test, build (developer machine)
 
@@ -179,7 +247,8 @@ Everything goes through [uv](https://docs.astral.sh/uv/). On this machine TLS on
 run.bat                          run from source
 uv run pytest -q                 the test suite (offscreen Qt)
 uv run ruff check .              lint (must stay clean)
-build.bat                        tests + one-file exe + bundle audit + exe self-test  ->  dist\Manager-ist.exe
+build.bat                        tests + one-file exe + folder form + bundle audit + self-test of the exe and of the unzipped folder
+                                 ->  dist\Manager-ist.exe, dist\Manager-ist.zip, dist\SHA256SUMS.txt
 build.bat fast                   the same without the unit tests
 dist\Manager-ist.exe --self-test --self-test-out result.txt
 uv run python tools\make_demo_workspace.py <empty folder>     a FICTIONAL demo workspace (80 tasks)
@@ -209,7 +278,7 @@ manager_ist/ui/                Qt screens (one module per screen or toolkit part
 tests/                         pytest; tests/ui needs no display
 tools/make_demo_workspace.py   developer tool, not part of the program
 tools/make_app_icon.py         developer tool: rebuilds resources/app.ico from packaging/app_icon_source.png
-packaging/                     PyInstaller spec, bundle audit, version resource, licenses
+packaging/                     PyInstaller spec (the exe and the folder), bundle audit, version resource, the old-Windows hook, licenses
 ```
 
 ## Restoring a backup
@@ -249,4 +318,10 @@ folder, copy the backup file into it, rename the copy to `workspace.db`, then op
   for confirmation (default: cancel). Two people must not open the same workspace at the same time: there is no
   shared (simultaneous) editing, no lock and no refresh of other people's changes. It is a requested next stage.
 - Excel files are limited to 50,000 rows.
-- No code signing: Windows SmartScreen may show a warning on first start of a downloaded exe.
+- No code signing and no company name in the file properties: Windows SmartScreen may show a warning on the first start of a
+  downloaded file, and an antivirus that judges unknown files by reputation may stop the one-file exe (see "Version 1.0.0"). A
+  signing certificate would be the usual fix; the program has none.
+- An `.xlsx` file whose parts are compressed with bzip2 or lzma (Excel and openpyxl always use deflate) is reported as unreadable
+  with a Hebrew message: those two compression modules are not in the program, so that no unused code stays in it.
+- A text that holds a symbol that Segoe UI lacks (an emoji, a Chinese name) makes Windows search every installed font the first time
+  it is drawn: about 0.7 s and 58 MB once per run on the build PC, longer on a slow one. The program's own texts hold no such symbol.

@@ -23,7 +23,9 @@ SPEC_COLUMNS = [
     "מספר משימה", "שם המשימה", "סוג משימה", "נושא", "נותן המשימה", "מזין המשימה", "אחראי משימה",
     "מועד יעד", "ימים שנותרו", "עדיפות", "סטטוס", "התקדמות", "מצב מועד יעד",
 ]  # fmt: skip
-ISOLATES = dict.fromkeys(map(ord, "⁦⁧⁨⁩‎‏"))
+RUN_START = "\N{RIGHT-TO-LEFT MARK}\N{LEFT-TO-RIGHT EMBEDDING}"  # what ltr() puts before and after a text
+RUN_END = "\N{POP DIRECTIONAL FORMATTING}\N{RIGHT-TO-LEFT MARK}"
+MARKS = dict.fromkeys(map(ord, RUN_START + RUN_END + "\N{LEFT-TO-RIGHT MARK}"))
 
 
 def make_row(task_id: int, days: int | None = None, kind: str = "in_progress", **fields) -> TaskRow:
@@ -48,7 +50,7 @@ def ids(table: TaskTable) -> list[int]:
 
 def plain(text: str) -> str:
     """Display text without the invisible direction marks."""
-    return text.translate(ISOLATES)
+    return text.translate(MARKS)
 
 
 def click_header(qtbot, table: TaskTable, key: str) -> None:
@@ -188,10 +190,10 @@ def test_days_left_is_empty_when_closed_or_without_deadline(table):
     assert column_of(table, "deadline") == ["הושלם", "ללא מועד יעד", "היום", "עוד יומיים"]
 
 
-def test_negative_days_are_isolated_so_the_minus_sign_stays_on_the_left(table):
+def test_negative_days_are_a_left_to_right_run_so_the_minus_sign_stays_on_the_left(table):
     table.set_rows([make_row(1, days=-3)])
     text = cell(table, 0, "days_left")
-    assert text.startswith("⁦") and text.endswith("⁩") and plain(text) == "-3"
+    assert text.startswith(RUN_START) and text.endswith(RUN_END) and plain(text) == "-3"
 
 
 @pytest.mark.parametrize(

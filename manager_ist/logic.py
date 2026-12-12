@@ -214,7 +214,8 @@ _NIQQUD = re.compile("[֑-ׇ]")
 _FINALS = (("ך", "כ"), ("ם", "מ"), ("ן", "נ"), ("ף", "פ"), ("ץ", "צ"))  # final letter -> regular letter
 
 
-_FORBIDDEN_IN_NAMES = re.compile("[<>:\"/\\\\|?*\x00-\x1f\u202a-\u202e\u2066-\u2069]")
+# What Windows forbids, and the bidi marks, embeddings and isolates (those that ui.widgets.ltr adds to a shown text).
+_FORBIDDEN_IN_NAMES = re.compile("[<>:\"/\\\\|?*\x00-\x1f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 _RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
 
 

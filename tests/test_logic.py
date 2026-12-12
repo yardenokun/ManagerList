@@ -871,6 +871,14 @@ def test_safe_folder_name_drops_what_windows_forbids():
     assert logic.safe_folder_name("עם\u2067בקרה\u2069 ו\x07פעמון") == "עם בקרה ו פעמון"  # bidi and control characters
 
 
+def test_safe_folder_name_drops_the_characters_that_a_displayed_path_or_name_carries():
+    """What `ui.widgets.ltr` and `path_text` put around a text (a message box can be copied into a task title)."""
+    rlm, lrm = "\N{RIGHT-TO-LEFT MARK}", "\N{LEFT-TO-RIGHT MARK}"
+    lre, pdf = "\N{LEFT-TO-RIGHT EMBEDDING}", "\N{POP DIRECTIONAL FORMATTING}"
+    assert logic.safe_folder_name(f"{rlm}{lre}דוח סופי{pdf}{rlm}") == "דוח סופי"
+    assert logic.safe_folder_name(f"דוח{lrm}") == "דוח" and logic.safe_folder_name(f"{rlm}{lrm}") == ""
+
+
 def test_safe_folder_name_has_no_trailing_dots_or_spaces_and_no_device_names():
     assert logic.safe_folder_name("דוח...") == "דוח"
     assert logic.safe_folder_name("...") == "" and logic.safe_folder_name("   ") == "" and logic.safe_folder_name("???") == ""

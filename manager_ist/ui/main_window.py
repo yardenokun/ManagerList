@@ -31,7 +31,7 @@ from manager_ist.ui.context import AppContext
 from manager_ist.ui.dashboard import DashboardPage
 from manager_ist.ui.settings_page import SettingsPage
 from manager_ist.ui.tasks_page import NO_MENU_ARROW_QSS, TasksPage
-from manager_ist.ui.widgets import SearchBox, error
+from manager_ist.ui.widgets import MENU_MARK, SearchBox, error
 
 def _nav_style() -> str:
     """The stylesheet of the sidebar and header, in the colours of the current theme."""
@@ -93,7 +93,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(root)
         for button in (self.import_button, self.export_button):
             # Measured here, where the style sheet (its padding) applies. The layout takes a tool button for narrower than
-            # that and squeezes it first when the header is tight: "ייבוא ▾" would be drawn as "…".
+            # that and squeezes it first when the header is tight: the text of the import button would be drawn as "…".
             button.setMinimumWidth(button.sizeHint().width())
         self._refresh_header()
         self._sync_search()  # after a theme switch the filters are still set
@@ -176,7 +176,7 @@ class MainWindow(QMainWindow):
         self.search.text_changed.connect(lambda text: self.ctx.filters.set(text=text))
         row.addWidget(self.search)
 
-        self.add_button = QPushButton("הוספת משימה ▾")  # a menu: new task, tasks from Excel, the Excel template
+        self.add_button = QPushButton(f"הוספת משימה {MENU_MARK}")  # a menu: new task, tasks from Excel, the Excel template
         self.add_button.setObjectName("primary")
         self.add_button.setAccessibleName("הוספת משימה")
         self.add_button.setIcon(icon("plus", COLORS["accent_text"]))
@@ -193,7 +193,7 @@ class MainWindow(QMainWindow):
     def _menu_button(self, text: str, icon_name: str, actions: list[tuple[str, object]]) -> QToolButton:
         button = QToolButton()
         button.setObjectName("menuButton")
-        button.setText(f"{text} \u25be")  # the small triangle tells that a menu opens
+        button.setText(f"{text} {MENU_MARK}")  # the mark tells that a menu opens
         button.setIcon(icon(icon_name, COLORS["muted"]))
         button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)

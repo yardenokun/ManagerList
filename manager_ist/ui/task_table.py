@@ -101,7 +101,7 @@ def _cell_text(row: TaskRow, key: str) -> str:
     if key == "due":
         return fmt_date(row.current_due)
     if key == "days_left":
-        return "" if row.days_left is None else ltr(str(row.days_left))  # isolated: "-3" must not read "3-"
+        return "" if row.days_left is None else ltr(str(row.days_left))  # left to right: "-3" must not read "3-"
     if key == "progress":
         return f"{row.progress}%"
     if key == "deadline":

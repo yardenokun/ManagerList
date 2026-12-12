@@ -179,7 +179,8 @@ def test_no_unexpected_latin_text(demo_ctx, qtbot):
         texts += [widget.item(i).text() for i in range(widget.count())]
     for widget in page.findChildren(QTabBar):
         texts += [widget.tabText(i) for i in range(widget.count())]
-    latin = [re.findall("[A-Za-z]+", re.sub("\u2066.*?\u2069", "", text)) for text in texts]
+    run = "\N{LEFT-TO-RIGHT EMBEDDING}.*?\N{POP DIRECTIONAL FORMATTING}"  # what ltr() wraps a text in
+    latin = [re.findall("[A-Za-z]+", re.sub(run, "", text)) for text in texts]
     assert [found for found in latin if found] == []
 
 
@@ -994,7 +995,7 @@ def test_backup_now_creates_a_file_and_lists_it(page, ctx, qtbot):
     files = workspace.list_backups(ws)
     assert len(files) == 1 and files[0].is_file() and files[0].stat().st_size > 0
     assert paths.backups.rowCount() == 1
-    strip = lambda text: text.strip("\u2066\u2069")  # noqa: E731
+    strip = lambda text: text.strip(widgets.ltr(""))  # noqa: E731  (the characters that ltr() adds, at both ends)
     assert strip(paths.backups.item(0, 0).text()) == files[0].name
     assert re.fullmatch(r"\d+ KB|[\d.]+ MB", strip(paths.backups.item(0, 1).text()))
     assert re.fullmatch(r"\d\d/\d\d/\d{4} \d\d:\d\d", strip(paths.backups.item(0, 2).text()))

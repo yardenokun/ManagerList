@@ -1,7 +1,8 @@
 # מנהל-יסט (Manager-ist) — working conventions
 
 Small, local-first, LAN-only (no internet), **Hebrew-only RTL** Windows desktop app for GENERAL task and project management
-(not only research), PySide6 + SQLite, shipped as one `Manager-ist.exe`. Its name for users is **מנהל-יסט**
+(not only research), PySide6 + SQLite, shipped as one `Manager-ist.exe` and also, from the same build, as a folder in `Manager-ist.zip` (DESIGN section 2: a one-file
+exe is stopped by antivirus heuristics and starts slowly; the owner decides which to use). Its name for users is **מנהל-יסט**
 (`manager_ist.APP_NAME`). This is a **clean restart**: the first implementation is archived (git tag `legacy-v1`, reference
 copy in `..\TheTaskManager_legacy_v1`). Requirements: `docs/PHASE1_SPEC.md` (the user's words win). Design/contract:
 `docs/DESIGN.md`. **Phase 1 is closed. The next phase (shared team board, import, templates, Word documents) is
@@ -14,7 +15,7 @@ which are built; the shared board and the Word documents (stage 3.1) are not sta
 ## Commands (always through uv)
 - `set UV_SYSTEM_CERTS=1` (pip/uv TLS fails on this machine without it) and `set PYTHONUTF8=1`
 - `uv run pytest -q` (offscreen Qt; use a shell `timeout`) / `uv run ruff check .` must stay clean
-- `run.bat` runs from source; `build.bat` builds `dist\Manager-ist.exe` and self-tests it
+- `run.bat` runs from source; `build.bat` builds `dist\Manager-ist.exe` and `dist\Manager-ist.zip` and self-tests both
 
 ## Rules
 1. Keep it small and readable: plain functions, few classes, no future-phase code, no empty modules, no dead code.
@@ -32,3 +33,10 @@ which are built; the shared board and the Word documents (stage 3.1) are not sta
 7. Qt pitfalls are listed in `docs/DESIGN.md` section 7 - read them before touching the UI.
 8. Python 3.12, ruff line length 110, type hints, `encoding=` on every text open, parameterised SQL only.
 9. Commit at verified checkpoints, with the trailer `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`.
+10. Hardware target (the owner, 2026-12-12, replaces "8-16 GB" in PHASE1_SPEC section 3): new PCs AND old ones (an Intel
+    i3 10-12 years old), at least 4 GB of RAM, Windows 10 version 1809 or newer / Windows 11, 64-bit. So: no work for a
+    page nobody sees, heavy modules imported on first use, nothing slow on the GUI thread, a start-up that stays short.
+    Only a CPU cap that EMULATES a slow processor was used (a real old PC was never available): never write "tested
+    on an old PC".
+11. Version 1.0.0 goes through a corporate firewall and antivirus: keep the one exe small, with no packer, and with no
+    network-capable or process-spawning code inside it (`packaging/build_check.py` fails the build if one comes back).

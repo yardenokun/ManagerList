@@ -8,8 +8,8 @@ are reused, files are created with exclusive-create mode, and the one thing that
 that this very call created and could not finish. Known and accepted: a hard kill in the middle of a copy can leave a
 truncated file that later runs take for a file that is already there, and two steps may be planned the same path.
 
-Every Hebrew message made here shows each path, file name and system message between left-to-right isolates (_ltr),
-so the screens that show them must not isolate them again.
+Every Hebrew message made here shows each path, file name and system message as a left-to-right run (_ltr), so the
+screens that show them must not wrap them again.
 """
 
 from __future__ import annotations
@@ -35,6 +35,9 @@ _MAX_FILE_PATH = 259  # no file is made when its own full path is longer (260 is
 _MAX_FILES = 100  # formats copied into one folder
 _MAX_BYTES = 50 * 1024 * 1024  # the largest format file that is copied
 _RLM = "\u200f"  # makes a line right-to-left in Notepad, also a line that starts with an English abbreviation
+_LRE = "\N{LEFT-TO-RIGHT EMBEDDING}"
+_PDF = "\N{POP DIRECTIONAL FORMATTING}"
+_BIDI_CONTROLS = dict.fromkeys([*range(0x202A, 0x202F), *range(0x2066, 0x206A)])  # embeddings, overrides, isolates
 _LEADING_NUMBER = re.compile(r"[0-9]+[\s._-]+")
 # 1-3 digits and a separator: a year (4 digits) is not a step, and neither is a date or a decimal ("12.03.2024",
 # "05-01-25", "1.2"): the digits must not be followed by "." or "-" and another digit. The "_" after the number is
@@ -93,9 +96,10 @@ class Link(NamedTuple):
 
 
 def _ltr(text: object) -> str:
-    """Text between left-to-right isolates, so that a path, a file name or a system message keeps its order inside
-    a Hebrew sentence (display only)."""
-    return f"\u2066{text}\u2069"
+    """Text as a left-to-right run, so that a path, a file name or a system message keeps its order inside a Hebrew
+    sentence (display only). The same as `ui.widgets.ltr` (an embedding padded with right-to-left marks, never the
+    isolate characters: see there), which this Qt-free module cannot import."""
+    return f"{_RLM}{_LRE}{str(text).translate(_BIDI_CONTROLS)}{_PDF}{_RLM}"
 
 
 def _length(path: str) -> int:

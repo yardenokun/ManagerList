@@ -423,7 +423,7 @@ def test_the_preview_says_visibly_why_no_formats_are_offered(ctx, qtbot, dialogs
     dlg.save_button.click()
     text, visible, can_create = seen[0]
     assert visible and can_create and "ספריית הפורמטים אינה זמינה" in text and "[Errno 5] Access is denied" in text
-    assert text.endswith("לכן ייווצרו רק קבצי ההסבר") and "\u2066[Errno 5] Access is denied\u2069" in text
+    assert text.endswith("לכן ייווצרו רק קבצי ההסבר") and ltr("[Errno 5] Access is denied") in text
     assert dlg.result() == dlg.DialogCode.Accepted and listing(base / "מערכת מדידה" / STAGE_DIRS[0]) == [
         folders.README_STAGE]  # the user can still create the folders
 
@@ -704,10 +704,11 @@ def test_the_preview_lists_every_folder_with_its_state_and_what_is_added(qtbot, 
     assert not table.item(0, 0).flags() & Qt.ItemFlag.ItemIsUserCheckable  # the project folder is always part of it
     assert table.item(1, 0).flags() & Qt.ItemFlag.ItemIsUserCheckable
     tip = table.item(1, 0).toolTip()
-    assert "".join(c for c in tip if c not in "\u200e\u2066\u2069").endswith(r"\פרויקט\04_מפרט ותוכנית עבודה")
+    marks = "\N{LEFT-TO-RIGHT MARK}" + ltr("")  # the mark after every backslash and what wraps the path
+    assert "".join(c for c in tip if c not in marks).endswith(r"\פרויקט\04_מפרט ותוכנית עבודה")
 
 
-def test_the_tooltip_of_the_added_files_isolates_every_name(qtbot, base):
+def test_the_tooltip_of_the_added_files_wraps_every_name(qtbot, base):
     library = base / "lib" / PROJECT / STAGE_DIRS[3]
     library.mkdir(parents=True)
     (library / "תכולת עבודה (SOW).docx").write_bytes(b"x")

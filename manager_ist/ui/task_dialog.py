@@ -42,7 +42,7 @@ from manager_ist.ui import folders_dialog, widgets
 from manager_ist.ui.app import COLORS, DEADLINE_COLORS, icon
 from manager_ist.ui.settings_lists import make_tool_button
 from manager_ist.ui.steps_editor import ROW_HEIGHT, StepsEditor, guide_steps
-from manager_ist.ui.widgets import LtrLineEdit, NullableDateEdit, SearchBox, ltr
+from manager_ist.ui.widgets import MENU_MARK, LtrLineEdit, NullableDateEdit, SearchBox, ltr
 
 ARCHIVED = " (בארכיון)"
 SAVED = "המשימה נשמרה"
@@ -192,9 +192,9 @@ class TaskDialog(QDialog):
         self.browse_action.triggered.connect(self._browse)
         self.create_folder_action = choices.addAction(icon("folder-plus"), "תיקייה חדשה בשם המשימה…")
         self.create_folder_action.triggered.connect(self._create_folder)
-        self.choose_button = _button("בחירה  ▾")
+        self.choose_button = _button(f"בחירה  {MENU_MARK}")
         self.choose_button.setMenu(choices)
-        self.choose_button.setStyleSheet("QPushButton::menu-indicator { image: none; width: 0px; }")  # the ▾ shows it
+        self.choose_button.setStyleSheet("QPushButton::menu-indicator { image: none; width: 0px; }")  # the menu mark shows it
         self.choose_button.setToolTip("בחירת תיקייה קיימת, או תיקייה חדשה בשם המשימה")
         self.choose_button.setAccessibleName("בחירת תיקייה")
         self.open_button = _button("פתיחה", "folder-open")

@@ -255,7 +255,8 @@ def test_recents_show_name_path_and_the_fixed_status(qtbot, launcher):
     widget = launcher.recent_list.itemWidget(launcher.recent_list.item(0))
     path_label = next(w for w in widget.findChildren(QLabel) if isinstance(w, LtrLabel))
     assert path_label.layoutDirection() == Qt.LayoutDirection.LeftToRight
-    assert not any(c in path_label.text() for c in "\u2066\u2069")  # display isolation only: nothing stored
+    wrapper = "\N{RIGHT-TO-LEFT MARK}\N{LEFT-TO-RIGHT EMBEDDING}\N{POP DIRECTIONAL FORMATTING}"
+    assert not any(c in path_label.text() for c in wrapper)  # display wrapping only: nothing stored
     assert launcher.recent_list.currentRow() == 0  # Enter works at once
     assert not launcher.clear_button.isHidden() and launcher.clear_button.isEnabled()
     assert launcher.recent_list.isVisible() and launcher.empty_label.isHidden()

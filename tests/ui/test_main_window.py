@@ -17,7 +17,7 @@ from manager_ist import excel
 from manager_ist.ui.dashboard import DashboardPage
 from manager_ist.ui.main_window import MainWindow
 from manager_ist.ui.settings_page import SettingsPage
-from manager_ist.ui.widgets import ltr
+from manager_ist.ui.widgets import MENU_MARK, ltr
 
 ADD_MENU = ["משימה חדשה", "העלאת רשימת משימות מקובץ Excel…", "הורדת תבנית לרשימת משימות…"]
 
@@ -58,7 +58,7 @@ def pop_up(button) -> list[str]:
 
 def test_the_add_button_opens_a_menu_instead_of_the_dialog(window, edits):
     button = window.add_button
-    assert button.text() == "הוספת משימה ▾" and button.accessibleName() == "הוספת משימה"
+    assert button.text() == f"הוספת משימה {MENU_MARK}" and button.accessibleName() == "הוספת משימה"
     assert button.objectName() == "primary" and not button.icon().isNull()
     assert pop_up(button) == ADD_MENU == [a.text() for a in button.menu().actions()]
     assert edits == []  # nothing opened by pressing the button
@@ -92,7 +92,7 @@ def test_ctrl_n_still_opens_the_new_task_dialog_directly(window, edits):
 
 def test_the_add_menu_survives_a_theme_switch(window, edits):
     window.build()  # what switching the theme does: the header is built again
-    assert window.add_button.text() == "הוספת משימה ▾"
+    assert window.add_button.text() == f"הוספת משימה {MENU_MARK}"
     assert [a.text() for a in window.add_button.menu().actions()] == ADD_MENU
     window.add_button.menu().actions()[0].trigger()
     assert edits == [(None, window)]
@@ -123,7 +123,7 @@ def test_at_the_minimum_width_no_header_button_is_squeezed_below_its_size_hint(w
     buttons = [window.stale_button, window.add_button, window.import_button, window.export_button]
     for button in buttons:  # a narrower button draws its text as "…"
         assert button.width() >= button.sizeHint().width(), button.text()
-    assert window.import_button.text() == "ייבוא \u25be" and window.export_button.text() == "ייצוא \u25be"
+    assert window.import_button.text() == f"ייבוא {MENU_MARK}" and window.export_button.text() == f"ייצוא {MENU_MARK}"
     assert window.stale_button.toolTip() == "חוברת העבודה לא מעודכנת - לחיצה מרעננת אותה"  # the full sentence
 
 

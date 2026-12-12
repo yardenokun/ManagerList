@@ -198,7 +198,7 @@ def latin_leftovers():
     """`latin_leftovers(widget)` -> the texts in a widget tree that contain Latin letters although they are not
     the product name, a path or an id (values shown through ltr() / LtrLabel / LtrLineEdit are exempt, and so are
     the tags of a rich-text tooltip)."""
-    isolated = re.compile("\u2066.*?\u2069", re.S)
+    isolated = re.compile("\N{LEFT-TO-RIGHT EMBEDDING}.*?\N{POP DIRECTIONAL FORMATTING}", re.S)  # what ltr() makes
     tags = re.compile("<[^>]*>")
 
     def texts(w: QWidget) -> list[str]:

@@ -51,7 +51,9 @@ def _check_logic(ctx) -> str:
     assert (summary.total, summary.done, summary.overdue) == (2, 1, 1), summary
     open_task = next(r for r in rows if r.title == "משימה פתוחה")
     assert open_task.progress == 50 and open_task.deadline == logic.DEADLINE_OVERDUE, open_task
-    return "2 tasks, summary and progress as expected"
+    stored = logic.hash_password("סיסמה")  # PBKDF2 needs OpenSSL's libcrypto, which the exe carries for it
+    assert logic.check_password("סיסמה", stored), "the password hash does not round-trip"
+    return "2 tasks, summary and progress as expected, password hash round trip"
 
 
 def _check_qt_and_icons(ctx) -> str:
@@ -162,8 +164,27 @@ def _check_probe(ctx) -> str:
     return "suite 1 created, flushed and read back a file, and cleaned up"
 
 
+def _check_every_module_imports(_ctx) -> str:
+    """Every module of our package imports in the exe, also the ones that only a menu or a worker loads: a module
+    that the build excluded from something it imports fails here and not at the user. (A module that the build left
+    out altogether is not listed by the walk: build_check.py finds it.)"""
+    import importlib
+    import pkgutil
+
+    names: dict[str, None] = {}  # manager_ist.ui has no __init__.py: only the exe lists it from the package above
+    for package in ("manager_ist", "manager_ist.ui"):
+        path = importlib.import_module(package).__path__
+        names.update(dict.fromkeys(m.name for m in pkgutil.walk_packages(path, package + ".")))
+    assert "manager_ist.ui.main_window" in names, f"the walk found {list(names)}"
+    for name in names:
+        importlib.import_module(name)
+    return f"{len(names)} modules of manager_ist imported"
+
+
 def _check_no_network_code(_ctx) -> str:
-    leaked = sorted(m for m in sys.modules if m in ("PySide6.QtNetwork", "ssl", "http.client", "urllib.request"))
+    names = ("PySide6.QtNetwork", "ssl", "socket", "_socket", "select", "selectors", "http.client", "urllib.request",
+             "subprocess", "multiprocessing")
+    leaked = sorted(m for m in sys.modules if m in names)
     assert not leaked, f"network modules were loaded: {leaked}"
     return "no network modules loaded"
 
@@ -176,6 +197,7 @@ CHECKS = (
     ("backup-and-reopen", _check_backup_and_reopen),
     ("main-window", _check_main_window),
     ("probe", _check_probe),
+    ("every-module-imports", _check_every_module_imports),  # before the last check: it sees what these loaded
     ("no-network", _check_no_network_code),
 )
 

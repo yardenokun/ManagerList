@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QToolTip, QVBoxL
 
 from manager_ist.logic import Slice
 from manager_ist.ui.app import COLORS, theme_name
-from manager_ist.ui.widgets import ltr, one_line
+from manager_ist.ui.widgets import one_line
 
 PALETTE = [
     "#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9",
@@ -46,7 +46,9 @@ def count_text(n: int) -> str:
 def percent_text(percent: float) -> str:
     """'33.3%', '50%': at most one decimal. A non-empty slice never shows as 0%."""
     if 0 < percent < 0.05:
-        return ltr("<0.1%")  # isolated so that the '<' does not jump to the other side of the number
+        # A left-to-right mark, not `ltr`: the tooltip is a plain label whose direction is that of its first strong
+        # letter, and the right-to-left marks of `ltr` would break "Alpha: משימה אחת (<0.1%)" in a Latin-first label.
+        return "\N{LEFT-TO-RIGHT MARK}<0.1%"
     return f"{percent:.1f}".removesuffix(".0") + "%"
 
 
