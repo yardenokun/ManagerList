@@ -8,8 +8,10 @@ Requirements: `docs/PHASE1_SPEC.md` (the user's words; they win over this file).
   dependency injection, event buses, "managers", config frameworks. If a helper has one caller, inline it.
   Target: the whole app in about 15 modules, none above ~700 lines, readable by an engineer who knows Python.
   **This target is exceeded and is not edited here.** Before stage 1.0 the package already had 20 modules (not counting
-  `__init__.py` and `main.py`) and `ui/task_dialog.py` has about 960 lines; stage 1.0 adds three more (`winfile.py` about 280 lines, `probe.py` about 980,
-  `ui/probe_dialog.py` about 390), 23 in all; `probe.py` is now the largest module of the package. `docs/PHASE2_PLAN.md` section 7 lists raising the budget among the rule amendments the
+  `__init__.py` and `main.py`); stage 1.0 added three more (`winfile.py` about 280 lines, `probe.py` about 980,
+  `ui/probe_dialog.py` about 390), and the step catalog of a task type three more (`catalog.py` about 230,
+  `ui/steps_editor.py` about 525, `ui/stage_picker.py` about 390; the steps editor left `ui/task_dialog.py`, now about
+  740), 26 in all; `probe.py` is the largest module of the package. `docs/PHASE2_PLAN.md` section 7 lists raising the budget among the rule amendments the
   owner still has to approve (before stage 1.3).
 - **No future code.** Nothing for phases 2+ (no workflow/approval/Gantt/AI/email/resources tables, no empty
   modules, no unused parameters, no placeholder pages).
@@ -33,6 +35,8 @@ manager_ist/
   winfile.py                  Win32 file calls for the probe (ctypes, workers only)
   probe.py                    the four probe suites and the Hebrew report (no Qt)
   logic.py                    Pure rules + TaskRow/Filters dataclasses (read it first)
+  catalog.py                  the built-in step catalogs of task types: the stages and folders of the engineering
+                              project guide with their explanations (data only, no Qt)
   db.py                       schema, create/connect/header check, default data
   repo.py                     class Repo: all SQL
   workspace.py                workspace folder, backups, recents, path warnings
@@ -47,6 +51,8 @@ manager_ist/
   ui/dashboard.py             DashboardPage
   ui/tasks_page.py            TasksPage
   ui/task_dialog.py           TaskDialog (add / edit): form + tabs on one side, the steps with their documents always visible beside it
+  ui/steps_editor.py          StepsEditor: the steps of the dialog (folders group, card with explanation and documents)
+  ui/stage_picker.py          StagePicker: choosing catalog stages and folders; the delegate that draws "?" on a row
   ui/settings_page.py         SettingsPage (12 sections, behind an optional password lock screen)
   ui/settings_lists.py        the list editors the settings sections are made of
   ui/excel_ui.py              import wizard, export/refresh dialogs
@@ -78,7 +84,7 @@ No administrator rights are needed anywhere: the exe's manifest is `asInvoker` (
 program writes only to the chosen workspace folder, `%LOCALAPPDATA%\Manager-ist` and `%TEMP%` (PyInstaller's unpacking),
 plus the probe's small test files in the folders the user points it at (section 9).
 
-## 3. Database (`db.py`, user_version = 3, application_id = 0x52444D31)
+## 3. Database (`db.py`, user_version = 4, application_id = 0x52444D31)
 Pragmas on every connection: `foreign_keys=ON`, `journal_mode=DELETE` (no -wal files: friendlier to cloud/network
 folders), `synchronous=FULL`, `busy_timeout=5000`. Connections are used on the GUI thread only. Dates are ISO
 `YYYY-MM-DD` text guarded by `CHECK(x IS NULL OR date(x) IS x)`; timestamps `YYYY-MM-DDTHH:MM:SS` local time text.
@@ -90,6 +96,7 @@ setting(key TEXT PRIMARY KEY, value TEXT NOT NULL)                 -- workspace_
 -- one shape for every simple list: id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, sort INTEGER NOT NULL,
 -- archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)), CHECK(trim(name) <> '')
 subject, task_type, priority                                     -- (+ the extras below)
+task_type   (+ catalog TEXT NOT NULL DEFAULT '')                 -- key of a built-in catalog (catalog.CATALOGS), '' = none
 status      (+ kind TEXT NOT NULL CHECK(kind IN (<logic.STATUS_KINDS>)))
 project     (+ folder TEXT NOT NULL DEFAULT '')
 subtopic    (+ subject_id INTEGER NOT NULL REFERENCES subject; UNIQUE(subject_id, name) instead of UNIQUE(name))
@@ -109,7 +116,9 @@ task(id INTEGER PRIMARY KEY, title TEXT NOT NULL CHECK(trim(title)<>''), descrip
 task_person(task_id REFERENCES task ON DELETE CASCADE, person_id REFERENCES person, PRIMARY KEY(task_id, person_id))
                                                                    -- additional participants (not the responsible one)
 task_step(id, task_id REFERENCES task ON DELETE CASCADE, position INTEGER NOT NULL, title TEXT NOT NULL,
-          done INTEGER NOT NULL DEFAULT 0 CHECK(done IN (0,1)))
+          done INTEGER NOT NULL DEFAULT 0 CHECK(done IN (0,1)),
+          kind TEXT NOT NULL DEFAULT 'step' CHECK(kind IN ('step','folder') AND (kind = 'step' OR done = 0)),
+          ref TEXT NOT NULL DEFAULT '')                          -- catalog entry "<catalog>/<code>", '' = typed by hand
 step_document(id, step_id REFERENCES task_step ON DELETE CASCADE, position INTEGER NOT NULL,
               path TEXT NOT NULL CHECK(trim(path) <> ''))        -- the documents and folders linked to a step
 ```
@@ -117,10 +126,14 @@ step_document(id, step_id REFERENCES task_step ON DELETE CASCADE, position INTEG
 copied or opened by the program except through "פתיחה" (Explorer on the folder, never the file). `save_task` replaces
 the steps of a task together with their documents (a step gets a new id on every save), so documents always travel
 with the list of steps; deleting a step or a task deletes its documents.
+A `folder` row is a cross-cutting folder of a catalog (a place for documents, not work): it is never done, not counted in
+the progress, not exported to Excel and cannot be ticked. `ref` only names the catalog entry; its explanation is read
+from `catalog.py` when it is shown (never stored), so a renamed step keeps its "?" and nothing is created on disk.
 Create indexes only where a query needs them (task.status_id, task.current_due, task_step.task_id, step_document.step_id).
 **Defaults seeded into every new workspace (configuration, not data):** 6 statuses (טרם החל / ממתין לאישור / בתהליך /
 מעוכב / הושלם / בוטל with kinds not_started / waiting / in_progress / blocked / done / cancelled), 5 priorities (מיידי,
-גבוה, בינוני, נמוך, ללא דחיפות), the 10 starter task types of spec §14 with the 6 default steps for ניהול ניסויים, `warn_days=3`,
+גבוה, בינוני, נמוך, ללא דחיפות), the 10 starter task types of spec §14 with the 6 default steps for ניהול ניסויים, then
+the type פרויקט הנדסי with the catalog `engineering_project` (no default steps: they are chosen in the picker), `warn_days=3`,
 `urgency_rules=logic.DEFAULT_URGENCY`, `urgent_limit=8`. **No** people, subjects, projects or tasks:
 nothing organisational is hard-coded and real workspaces never contain demo data. An existing workspace keeps the
 lists it has (they are the user's data and editable in settings); only new workspaces get these defaults.
@@ -130,7 +143,9 @@ integrity-check, then `os.replace`/rename).
 **Schema versions.** `SCHEMA` always describes the newest version (new workspaces get it directly); `db._UPGRADES` maps
 each version to the statements that turn the previous one into it. Version 1 -> 2 added `task.enterer_id` (nullable,
 so every old row stays valid) and its index; version 2 -> 3 added the `step_document` table and its index (no old row
-changes). `open_workspace` upgrades an older database in place through
+changes); version 3 -> 4 added `task_type.catalog`, `task_step.kind` and `task_step.ref` (every old step stays a typed
+step) and the type פרויקט הנדסי at the end of the list, or, when a type of that name already exists, gives that type the
+catalog. An `_UPGRADES` entry is a list of SQL strings or `(sql, params)` tuples, so names are bound parameters. `open_workspace` upgrades an older database in place through
 `db.upgrade(conn, before)`: `BEGIN IMMEDIATE` first (a locked or write-protected file fails here, before anything is
 copied), the version is read inside that lock (an instance that lost a race finds the work done), then `before(version)`
 makes the copy `backups\old-v<old>-<time>.db` through a second connection (short name, because every file in `backups\`
@@ -142,8 +157,8 @@ numbered backups. The workbook is marked stale before the change. `check_workspa
 refuses newer ones, so an older program never opens an upgraded workspace. The copy runs on the GUI thread, once in the
 life of a workspace (not measured on a large database or a network folder). Tests build their version-1 database from
 `tests/frozen_schema_v1.sql`, a frozen copy of the old schema, and a version-2 database from that file plus
-`_UPGRADES[2]` (never by editing the current schema), so the next schema change needs a version 4 entry in `_UPGRADES`
-and its own test, and nothing else.
+`_UPGRADES[2]`, and a version-3 one by adding `_UPGRADES[3]` (never by editing the current schema), so the next schema
+change needs a version 5 entry in `_UPGRADES` and its own test, and nothing else.
 
 ## 4. Repository API (`repo.py`)
 `Repo(conn, on_change=None)`; every committed write calls `on_change()` (the context uses it to refresh the UI and to
@@ -158,7 +173,7 @@ get_setting(key, default=None) -> str | None;  set_setting(key, value: str)
 warn_days() -> int;  set_warn_days(n);  urgency_rules() -> list[str];  set_urgency_rules(list);  urgent_limit() -> int;  set_urgent_limit(n)
 workspace_name() -> str;  set_workspace_name(name)
 has_settings_password() -> bool;  settings_password_ok(password) -> bool;  set_settings_password(current, new)  # new "" removes it
-# lookups (rows are dicts: id, name, sort, archived, + extras: status.kind, project.folder)
+# lookups (rows are dicts: id, name, sort, archived, + extras: status.kind, project.folder, task_type.catalog)
 list_items(table, include_archived=False) -> list[dict]
 add_item(table, name, **extras) -> int;  update_item(table, item_id, **fields);  set_archived(table, item_id, flag: bool)
 move_item(table, item_id, delta: int)            # -1 up / +1 down in the sort order
@@ -170,12 +185,15 @@ type_steps(type_id) -> list[str];  set_type_steps(type_id, titles: list[str])   
 usage_count(table, item_id) -> int               # tasks that reference it (UI warns before archiving)
 # tasks
 all_tasks(today: date, warn_days: int | None = None) -> list[logic.TaskRow]   # every task incl. archived, derived fields set
-get_task(task_id) -> dict      # task columns + "participants": [person ids] + "steps": [{"id","title","done","documents"}]
+get_task(task_id) -> dict      # task columns + "participants": [person ids]
+                               # + "steps": [{"id","title","done","documents","kind","ref"}]
 save_task(data: dict, participants: list[int], steps: list[dict]) -> int   # insert when data has no "id", else update
-                               # steps: [{"title": str, "done": bool, "documents": [path, ...]}] in display order (replaces
-                               # the task's steps and their documents; "documents" may be left out)
+                               # steps: [{"title": str, "done": bool, "documents": [path, ...], "kind": "step"|"folder",
+                               # "ref": str}] in display order (replaces the task's steps and their documents;
+                               # "documents", "kind" and "ref" may be left out; a folder is saved not done; an unknown
+                               # kind raises ValueError and nothing is saved)
 set_task_done(task_id)                    # status := first non-archived status of kind 'done'; completed_date := today if empty
-set_step_done(step_id, done: bool)
+set_step_done(step_id, done: bool)        # a folder row is left as it is
 set_task_archived(task_id, flag: bool)
 find_task_ids(title, responsible_id, current_due) -> list[int]   # duplicate detection for the import
 ```
@@ -239,6 +257,8 @@ Network/sync paths: warn with a confirmation (default = cancel); never silently 
   created (or matched by name) and its tasks attached. It runs inside an open workspace (menu "ייבוא"). The launcher
   has no import button: the owner dropped the spec's launcher item "ייבוא פרויקט" (2026-12-10).
 - Read workbooks with `read_only=True, data_only=True`; parse in a worker thread; commit on the GUI thread.
+- The steps column of an export lists the steps only (✓ before a done one): catalog folders and catalog entries are not
+  exported, so an imported task has typed steps without a "?" explanation.
 
 ## 7. UI rules
 - Two themes, light (the default, the spec's "initial default") and dark grey, chosen with the sidebar button
@@ -259,9 +279,10 @@ Network/sync paths: warn with a confirmation (default = cancel); never silently 
 - RTL: `app.setLayoutDirection(Qt.RightToLeft)`, locale he_IL; sidebar on the right; forms right-aligned; table
   headers right-aligned; Hebrew text never reversed by hand. Paths, file names, ids and e-mail like values are shown
   left-to-right through `widgets.ltr()` / `LtrLabel` / `LtrLineEdit` (display only - never store isolate characters).
-  A path inside a list row (the documents of a step) goes through `widgets.path_text()` instead, which puts a
-  left-to-right mark after every backslash so that Hebrew folder names keep their order; the row carries the exact path
-  in its data. An icon that must stay coloured when its row is selected gets its own `QIcon.Mode.Selected` pixmap (copy
+  A path inside a list row or a tooltip (the documents of a step) goes through `widgets.path_text()` instead, which
+  isolates it left to right and puts a left-to-right mark after every backslash, so that Hebrew folder names keep their
+  order from the drive to the file in a left-to-right list and in a right-to-left tooltip (both measured by a test); the
+  row carries the exact path in its data. An icon that must stay coloured when its row is selected gets its own `QIcon.Mode.Selected` pixmap (copy
   the cached `icon()` first: it is one shared object).
 - Qt pitfalls we already paid for: (1) `QDateEdit` shows `yyyy/MM/dd` under RTL -> force the field LeftToRight
   *before* `setDisplayFormat("dd/MM/yyyy")`; (2) digit-only or Latin-only QLabel text jumps to the wrong edge in RTL
@@ -270,7 +291,10 @@ Network/sync paths: warn with a confirmation (default = cancel); never silently 
   must return `None`, never `""`, for "not found"; (5) Qt objects are created and destroyed on the GUI thread only -
   worker threads receive plain data and return plain data, never touch Qt objects or the sqlite connection;
   (6) every `QFileDialog` call gets an explicit safe start directory and uses the native dialog; (7) tests must patch
-  `widgets.say/ask/error/pick_*` - a real modal box hangs the test run forever; always use a shell `timeout`.
+  `widgets.say/ask/error/pick_*` - a real modal box hangs the test run forever; always use a shell `timeout`;
+  (8) the columns of a rich-text `<table>` are NOT mirrored in a right-to-left QTextBrowser or tooltip (measured): write
+  the cells in the order they must appear from left to right (`stage_picker.details` puts the acronym cell last);
+  (9) `stage_picker.choose` opens a modal dialog: the UI tests replace it (`picker` fixture in `tests/ui/conftest.py`).
 - Qt standard strings (context menus, standard buttons) come from `resources/qt_translations/qtbase_he.qm` plus a
   small gap translator (copy the idea from the legacy `i18n/qt_gaps.py`); our own dialogs use explicit Hebrew
   button texts.

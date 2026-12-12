@@ -37,8 +37,20 @@ Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
   same people list and never filled in automatically (only "save and add another" carries it over to the next task of the
   same series, like the issuer); it has a filter, a grouping and an optional table column like the issuer, and
   it is in the Excel export and import.
+- **Engineering projects (task type "פרויקט הנדסי"):** the type carries the owner's engineering-project guide: 12 stages
+  (01-12) and 5 cross-cutting folders (00, 13-16). In the task dialog of such a task, "בחירת שלבים ותיקיות…" opens a
+  picker (the 12 stages are ticked, the folders are not; quick choices "פרויקט מלא", "בלי רכש", "רכישת מוצר מדף"). Every
+  row shows the Hebrew name, the English name (for example "Specification & Plan") and a "?": resting the mouse on it
+  explains the stage and lists its documents with their short English names (SOW, RFI, PDR, ...). The chosen stages
+  become steps of the task in the guide's order, without dates of their own (only the task has a deadline). The chosen
+  folders sit in a folded group "תיקיות רוחביות" under the steps: they hold documents and folders like a step but have
+  no tick box and do not count in the progress. The selected step shows a card with "מה נדרש בשלב" (its explanation)
+  and "מסמכים ותיקיות (N)". Nothing is created on disk (only links are kept, as everywhere). A renamed stage keeps its
+  explanation; steps typed by hand work as before. The explanations are drafts written from the guide, for the owner to
+  check.
 - **Upgrading a workspace:** a workspace made by an earlier version is brought up to date when it is opened (version 2
-  added "מזין המשימה", version 3 the documents and folders of the steps). The write lock is taken first, then a copy of
+  added "מזין המשימה", version 3 the documents and folders of the steps, version 4 the task type "פרויקט הנדסי" with its
+  guide; a workspace that already has a type of that name keeps it, and the guide is attached to it). The write lock is taken first, then a copy of
   the old database is saved as `backups\old-v<old version>-<date>.db` (it is not one of the 10 rotating backups, so nothing deletes it, and the name of an existing
   file is never reused), the change is made in one transaction, and a notice names the copy. A workspace that cannot be
   written (write-protected, or locked by another program) is not touched and no copy is made. Older versions of the
@@ -59,7 +71,8 @@ Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
   ever writes are the small test files of the shared-folder probe, into the folders you point that probe at, and (command line
   only, no console, no `--out`) a copy of the probe's report in `%LOCALAPPDATA%\Manager-ist\probe-report-<time>.txt`.
 
-Screenshots (fictional demo data) are in [docs/screenshots](docs/screenshots).
+Screenshots (fictional demo data) are in [docs/screenshots](docs/screenshots) (`task_dialog_project.png` and
+`stage_picker.png` show an engineering project).
 
 ## Shared-folder probe (stage 1.0 of the next phase)
 
@@ -95,19 +108,19 @@ All of this ran on one machine: Windows 11 Home x64, 16 GB, 11 and 12 December 2
 
 | Check | Result |
 |---|---|
-| `uv run pytest -q` (offscreen Qt, run by `build.bat`) | 2165 tests collected; pytest exited 0 and its progress output shows no failed, errored or skipped test |
+| `uv run pytest -q` (offscreen Qt, run by `build.bat`) | 2222 tests collected; pytest exited 0 and its progress output shows no failed, errored or skipped test |
 | `uv run ruff check .` | clean |
-| `dist\Manager-ist.exe` | one file, 37.8 MB (37,769,170 bytes), SHA-256 `eceee8d4290a9fab6117d20ae1ab6471ca9673a978992548f42bee18bf63c849` (also in `dist\SHA256SUMS.txt`) |
+| `dist\Manager-ist.exe` | one file, 37.8 MB (37,807,077 bytes), SHA-256 `dc0b3a35447667b1b59313a45ef50f82c74635fcf6a1e5a67372023f1d6a7b3f` (also in `dist\SHA256SUMS.txt`) |
 | Bundle audit (`packaging\build_check.py`) | OK: Qt Windows plugin, SVG, SQLite, Excel library, Hebrew translation, icon set (48 icons) present; no test code, no database files, no ssl / tkinter |
 | `Manager-ist.exe --self-test` | passed (8 checks: SQLite, rules, Qt and icons, Excel round trip, backup and reopen, main window painting, the probe's Win32 calls, no network modules loaded) |
 | Without administrator rights | the test session was not elevated (Medium integrity), so tests, build, exe self-test and start-up all ran without them; creating a workspace in `C:\Program Files` or `C:\Windows` gives a Hebrew message and leaves nothing behind; a read-only database of the current version opens and a save gives a Hebrew message (an older read-only one cannot be upgraded and is refused with a message, leaving no copy) |
-| Start-up to first window (the exe, three runs) | 2.23 / 2.28 / 2.28 s (this build, measured right after it was made, in a temporary settings folder, by polling for the exe's window title; the previous builds measured 2.64 / 2.42 / 2.53 s, 2.32 / 2.29 / 2.26 s and 2.25 / 2.18 / 2.20 s, and an early one 1.4 s, on the same PC with a different way of polling, so the small difference is not a proven slowdown; the causes of the differences were not investigated; the probe is imported only when it is used, not at start-up) |
+| Start-up to first window (the exe, three runs) | 2.36 / 2.41 / 2.39 s (this build, measured right after it was made, in a temporary settings folder, by polling for the exe's window title; the previous builds measured 2.23 / 2.28 / 2.28 s, 2.64 / 2.42 / 2.53 s, 2.32 / 2.29 / 2.26 s and 2.25 / 2.18 / 2.20 s, and an early one 1.4 s, on the same PC with a different way of polling, so the small difference is not a proven slowdown; the causes of the differences were not investigated; the probe is imported only when it is used, not at start-up) |
 | Dark theme in the exe | the exe started in the remembered dark theme (dark window and title bar); the theme button of the launcher was clicked in the real exe through UI Automation: window and title bar switched to dark and back and the choice was saved (to a temporary settings folder). The main window of the exe is painted in both themes by `--self-test`. Looked at on this PC only (Windows 11); checked on an earlier build and not repeated on this one |
 | Name of the exe | Windows shows the Hebrew product name in the file properties and `Manager-ist.exe` as the original file name; the launcher window title is "מנהל-יסט"; a copy renamed to `מנהל-יסט.exe` also ran and passed its self-test (checked on the previous build; the file name does not matter to the program) |
 | Stage 1.0: shared-folder probe | Covered by its own tests (some inject Win32 error codes instead of using a real server). Run by hand on this PC against local NTFS folders only, one non-elevated account: a hardened layout made with built-in groups, a plain Modify folder and a folder with an explicit deny. The permission lines of `docs/PROBE_FOR_IT.md` ran without error on empty throw-away folders (nothing was written inside them). The finished exe was run once with `--probe` (suites 1, 2 and 4) on empty throw-away local folders: exit code 1 (the expected "board not hardened" of a plain folder), a Hebrew report written to `--out`, both folders empty afterwards; a wrong suite number and a missing `--out` folder gave exit code 2. NOT run: a real file server, share-level permissions, a second Windows account, two real PCs, a real cable pull, Windows 10; Ctrl+C in a console (emulated with an interrupt only); the probe dialog was not clicked in the finished exe (tested offscreen) |
 
 **Not verified:** the shared-folder probe against a real file server, a second Windows account, two real PCs and a real cable pull (none was
-available), and the exact claims of `docs/PROBE_FOR_IT.md` that need them (stated there), the upgrade of an older workspace and its notice, the "+" button of the enterer, and the steps with their documents and folders in the task dialog, in the finished exe (they were tested with real widgets offscreen and on databases made by the previous code, not clicked in the exe); the one-time copy before an upgrade runs on the GUI thread and was not measured on a large database or a network folder; Windows 10 on a clean machine, a managed computer's own rules (software allow-lists, a blocked or read-only `%TEMP%`, SmartScreen or antivirus on an unsigned exe), native file dialogs (tests replace them), opening the exported
+available), and the exact claims of `docs/PROBE_FOR_IT.md` that need them (stated there), the upgrade of an older workspace and its notice, the "+" button of the enterer, the steps with their documents and folders in the task dialog, and the engineering project (the picker, the "?" explanations, the folders group), in the finished exe (they were tested with real widgets offscreen and on databases made by the previous code, not clicked in the exe); the one-time copy before an upgrade runs on the GUI thread and was not measured on a large database or a network folder; Windows 10 on a clean machine, a managed computer's own rules (software allow-lists, a blocked or read-only `%TEMP%`, SmartScreen or antivirus on an unsigned exe), native file dialogs (tests replace them), opening the exported
 files in real Microsoft Excel, high-DPI scaling, a really unreachable network share, emoji rendering. The tests drive real Qt widgets without a display; a person has not yet clicked
 through the finished exe. The new people prompt ("אחר..." and the "+" button), the documents question, the document and folder buttons, the step lists with their documents and folders (add, open, remove, reorder, save and reload) and the settings password lock screen were tested with real widgets offscreen (the question boxes and the native pickers are replaced by test doubles, the text box itself is tested for real) but not clicked in the finished exe.
 
@@ -137,10 +150,12 @@ manager_ist/db.py              SQLite schema and connection
 manager_ist/repo.py            all reads and writes; Hebrew UserError messages
 manager_ist/workspace.py       workspace folder, backups, recents, path warnings
 manager_ist/excel.py           workbook export / import (no Qt)
+manager_ist/catalog.py         the guide of a task type: stages, folders and their explanations (no Qt)
 manager_ist/winfile.py         Win32 file calls for the probe (ctypes, worker threads only)
 manager_ist/probe.py           the four probe suites and the Hebrew report (no Qt)
 manager_ist/selftest.py        what the exe checks about itself
-manager_ist/ui/                Qt screens (one module per screen or toolkit part; probe_dialog.py is the probe dialog)
+manager_ist/ui/                Qt screens (one module per screen or toolkit part; probe_dialog.py is the probe dialog,
+                               steps_editor.py the steps of the task dialog, stage_picker.py the guide's picker)
 tests/                         pytest; tests/ui needs no display
 tools/make_demo_workspace.py   developer tool, not part of the program
 tools/make_app_icon.py         developer tool: rebuilds resources/app.ico from packaging/app_icon_source.png
@@ -166,10 +181,11 @@ folder, copy the backup file into it, rename the copy to `workspace.db`, then op
 - A path with two Hebrew folders in a row (for example `D:\מחקר\ישן`) is drawn with those two names in reverse order,
   which is how Unicode and Windows lay out a backslash between Hebrew words. The stored path and the tooltip are
   exact; only the picture is affected. (Fixing it would put invisible marks into text the user can copy.) The lists of
-  documents of a step are the exception: they show such paths in order, because the exact path is kept apart from the
-  text that is drawn.
+  documents of a step and their tooltips are the exception: they show such paths in order, because the exact path is
+  kept apart from the text that is drawn. (Before this version the tooltip of such a row showed the folders reversed.)
 - The documents and folders of a step are kept in the database and shown in the task dialog only: the Excel export, the
-  workspace workbook and the import do not carry them. A step whose name is emptied is dropped when the task is saved,
+  workspace workbook and the import do not carry them. Neither do the cross-cutting folders of an engineering project
+  nor the link of a step to the guide, so a task imported from Excel has plain steps without a "?". A step whose name is emptied is dropped when the task is saved,
   together with its links (the same as removing the step); the files themselves are never touched.
 - The tasks page has its own search box next to the one in the window header; both edit the same search text.
 

@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from manager_ist.ui import task_dialog, widgets
+from manager_ist.ui import steps_editor, task_dialog, widgets
 from manager_ist.ui.app import COLORS
 from manager_ist.ui.task_dialog import TaskDialog
 
@@ -58,6 +58,20 @@ def step_texts(dlg) -> list[str]:
 
 def tick_step(dlg, row: int, done: bool = True) -> None:
     dlg.steps.list.item(row).setCheckState(Qt.CheckState.Checked if done else Qt.CheckState.Unchecked)
+
+
+def start_step(editor, title: str) -> None:
+    """Presses "+ שלב" and types `title` into the new row that opens (the typing is not ended)."""
+    editor.add_button.click()
+    field = editor.list.indexWidget(editor.list.currentIndex())
+    assert isinstance(field, QLineEdit), "the new step is not open for typing"
+    field.setText(title)
+
+
+def type_step(editor, title: str) -> None:
+    """A new step typed in full (the typing ended as a click elsewhere ends it)."""
+    start_step(editor, title)
+    editor.commit_edit()
 
 
 def new_dialog(ctx, qtbot, task_id=None) -> TaskDialog:
@@ -799,10 +813,8 @@ def test_steps_are_copied_from_the_type_edited_reordered_and_completed(ctx, org,
         tick_step(dlg, row)
     assert dlg.steps.progress_label.text() == "הושלמו 3 מתוך 5 (60%)"
     dlg.steps.list.item(2).setText("ביצוע הניסוי הראשון")  # inline edit of a step that is done
-    dlg.steps.new_step.setText("שלב נוסף")
-    dlg.steps.add_button.click()
+    type_step(dlg.steps, "שלב נוסף")
     assert dlg.steps.progress_label.text() == "הושלמו 3 מתוך 6 (50%)"
-    assert dlg.steps.new_step.text() == ""
     dlg.steps.list.setCurrentRow(5)
     dlg.steps.up_button.click()
     dlg.steps.up_button.click()
@@ -823,9 +835,9 @@ def test_steps_are_copied_from_the_type_edited_reordered_and_completed(ctx, org,
 
 def test_progress_text_without_steps_follows_the_status(ctx, org, qtbot):
     dlg = new_dialog(ctx, qtbot)
-    assert dlg.steps.progress_label.text() == "אין שלבים. ההתקדמות נקבעת לפי הסטטוס (0%)"
+    assert dlg.steps.progress_label.text() == "אין שלבים: התקדמות לפי הסטטוס (0%)"
     pick(dlg.combos["status_id"], "הושלם")
-    assert dlg.steps.progress_label.text() == "אין שלבים. ההתקדמות נקבעת לפי הסטטוס (100%)"
+    assert dlg.steps.progress_label.text() == "אין שלבים: התקדמות לפי הסטטוס (100%)"
 
 
 def test_default_steps_follow_the_type_while_the_list_is_untouched(ctx, org, qtbot):
@@ -846,8 +858,7 @@ def test_default_steps_follow_the_type_while_the_list_is_untouched(ctx, org, qtb
 
 def test_default_steps_are_not_copied_once_the_user_changed_the_list(ctx, org, qtbot):
     dlg = new_dialog(ctx, qtbot)
-    dlg.steps.new_step.setText("שלב שלי")
-    dlg.steps.add_button.click()
+    type_step(dlg.steps, "שלב שלי")
     pick(dlg.combos["type_id"], "ניהול ניסויים")
     assert step_texts(dlg) == ["שלב שלי"]
     dlg.copy_steps.setChecked(False)
@@ -907,37 +918,51 @@ def test_steps_editor_buttons_follow_the_selection(ctx, org, qtbot):
     editor = dlg.steps
     assert not editor.remove_button.isEnabled() and not editor.up_button.isEnabled()
     for title in ("א", "ב", "ג"):
-        editor.new_step.setText(title)
-        editor.add_button.click()
+        type_step(editor, title)
     editor.list.setCurrentRow(0)
     assert editor.remove_button.isEnabled() and not editor.up_button.isEnabled() and editor.down_button.isEnabled()
     editor.list.setCurrentRow(2)
     assert editor.up_button.isEnabled() and not editor.down_button.isEnabled()
-    editor.new_step.setText("   ")  # blank input adds nothing
-    editor.add_button.click()
-    assert step_texts(dlg) == ["א", "ב", "ג"]
+    type_step(editor, "   ")  # a name of blanks adds nothing
+    assert step_texts(dlg) == ["א", "ב", "ג"] and editor.list.currentRow() == 2
+
+
+def test_a_new_step_left_empty_goes_away_and_is_not_a_change(ctx, org, qtbot):
+    dlg = new_dialog(ctx, qtbot)
+    editor = dlg.steps
+    type_step(editor, "א")
+    editor.touched = False
+    with qtbot.assertNotEmitted(editor.changed):
+        editor.add_button.click()
+        assert step_texts(dlg) == ["א", ""] and editor.card_title.text() == "שלב חדש"  # open for typing
+        field = editor.list.indexWidget(editor.list.currentIndex())
+        QTest.keyClick(field, Qt.Key.Key_Escape)  # nothing typed: Escape
+        qtbot.waitUntil(lambda: step_texts(dlg) == ["א"])
+    assert not editor.touched and editor.progress_label.text() == "הושלמו 0 מתוך 1 (0%)"
+
+
+def test_enter_ends_the_typing_of_a_new_step_and_does_not_save(ctx, org, qtbot):
+    dlg = new_dialog(ctx, qtbot)
+    dlg.title.setText("x")
+    start_step(dlg.steps, "שלב מהמקלדת")
+    QTest.keyClick(dlg.steps.list.indexWidget(dlg.steps.list.currentIndex()), Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: dlg.steps.list.indexWidget(dlg.steps.list.currentIndex()) is None)
+    assert step_texts(dlg) == ["שלב מהמקלדת"] and dlg.steps.touched
+    assert dlg.saved_ids == [] and ctx.repo.all_tasks(TODAY) == []
+    type_step(dlg.steps, "שלב שני")
+    assert step_texts(dlg) == ["שלב מהמקלדת", "שלב שני"]  # a new step goes after the last one
 
 
 def test_a_step_emptied_by_the_user_is_ignored(ctx, org, qtbot):
     dlg = new_dialog(ctx, qtbot)
     for title in ("א", "ב"):
-        dlg.steps.new_step.setText(title)
-        dlg.steps.add_button.click()
+        type_step(dlg.steps, title)
     dlg.steps.list.item(0).setText("   ")
-    assert dlg.steps.steps() == [{"title": "ב", "done": False, "documents": []}]
+    assert dlg.steps.steps() == [{"title": "ב", "done": False, "documents": [], "kind": "step", "ref": ""}]
     assert dlg.steps.progress_label.text() == "הושלמו 0 מתוך 1 (0%)"
     dlg.title.setText("x")
     dlg.save_button.click()
     assert [s["title"] for s in ctx.repo.get_task(dlg.saved_ids[0])["steps"]] == ["ב"]
-
-
-def test_enter_in_the_new_step_field_adds_a_step_and_does_not_save(ctx, org, qtbot):
-    dlg = new_dialog(ctx, qtbot)
-    dlg.title.setText("x")
-    dlg.steps.new_step.setText("שלב מהמקלדת")
-    QTest.keyClick(dlg.steps.new_step, Qt.Key.Key_Return)
-    assert step_texts(dlg) == ["שלב מהמקלדת"]
-    assert dlg.saved_ids == [] and ctx.repo.all_tasks(TODAY) == []
 
 
 # ------------------------------------------------------------------------------------------------ step documents
@@ -946,7 +971,7 @@ def test_enter_in_the_new_step_field_adds_a_step_and_does_not_save(ctx, org, qtb
 def document_texts(dlg) -> list[str]:
     """The stored paths of the documents listed for the selected step."""
     items = (dlg.steps.documents.item(i) for i in range(dlg.steps.documents.count()))
-    return [item.data(task_dialog.LOCATION) for item in items]
+    return [item.data(steps_editor.LOCATION) for item in items]
 
 
 def has_ink(icon) -> bool:
@@ -962,19 +987,19 @@ def ink_colours(icon, mode=QIcon.Mode.Normal) -> set[str]:
 
 
 def link_documents(dlg, dialogs, *paths: str) -> None:
-    """Presses "הוספת מסמכים" for the selected step; the picker answers with `paths`."""
+    """Chooses "הוספה" > "מסמכים…" for the selected step; the picker answers with `paths`."""
     dialogs.expect("pick_open_files", list(paths))
-    dlg.steps.add_document_button.click()
+    dlg.steps.add_documents_action.trigger()
 
 
 def add_steps(dlg, *titles: str) -> None:
     for title in titles:
-        dlg.steps.new_step.setText(title)
-        dlg.steps.add_button.click()
+        type_step(dlg.steps, title)
 
 
 def test_the_steps_and_their_documents_stay_visible_on_every_tab(ctx, org, qtbot):
     dlg = new_dialog(ctx, qtbot)
+    add_steps(dlg, "שלב")  # the card of the selected step shows its documents
     dlg.resize(dlg.minimumSize())
     dlg.show()
     qtbot.waitExposed(dlg)
@@ -983,13 +1008,12 @@ def test_the_steps_and_their_documents_stay_visible_on_every_tab(ctx, org, qtbot
     for index in range(dlg.tabs.count()):
         dlg.tabs.setCurrentIndex(index)
         qtbot.wait(10)
-        for widget in (editor, editor.new_step, editor.add_button, editor.list, editor.documents,
-                       editor.add_document_button, editor.add_folder_button, editor.open_document_button,
-                       editor.remove_document_button, editor.documents_label, editor.progress_label,
-                       dlg.copy_steps, dlg.copy_button):  # fmt: skip
+        for widget in (editor, editor.add_button, editor.list, editor.documents, editor.card_title,
+                       editor.add_document_button, editor.open_document_button, editor.remove_document_button,
+                       editor.progress_label, dlg.copy_steps, dlg.copy_button):  # fmt: skip
             inside = QRect(widget.mapTo(dlg, QPoint(0, 0)), widget.size())
             assert widget.isVisible() and not dlg.tabs.isAncestorOf(widget), (index, widget)
-            assert dlg.rect().contains(inside) and inside.width() > 40 and inside.height() >= 16, (index, widget)
+            assert dlg.rect().contains(inside) and inside.width() >= 24 and inside.height() >= 16, (index, widget)
     form_left = dlg.tabs.mapTo(dlg, QPoint(0, 0)).x()
     assert editor.mapTo(dlg, QPoint(0, 0)).x() + editor.width() < form_left  # the steps are the left-hand column
     assert editor.width() > 330 and dlg.tabs.width() > editor.width()  # in this right-to-left window
@@ -1017,7 +1041,7 @@ def test_the_steps_column_fits_the_smallest_window_without_overlap(ctx, org, qtb
             related = shown[i].isAncestorOf(shown[j]) or shown[j].isAncestorOf(shown[i])
             assert related or not first.intersects(second), (shown[i], shown[j])
     row = dlg.steps.list.viewport().height() // task_dialog.ROW_HEIGHT
-    assert row >= 4 and dlg.steps.documents.viewport().height() // task_dialog.ROW_HEIGHT >= 3  # usable lists
+    assert row >= 4 and dlg.steps.documents.viewport().height() // task_dialog.ROW_HEIGHT >= 2  # usable lists
     assert dlg.minimumSizeHint().expandedTo(dlg.minimumSize()) == dlg.minimumSize()
     dlg.hide()
 
@@ -1053,11 +1077,11 @@ def test_a_folder_can_be_linked_to_a_step(ctx, org, qtbot, dialogs):
     dlg = new_dialog(ctx, qtbot)
     add_steps(dlg, "שלב")
     dialogs.expect("pick_folder", r"D:\Data\תיקיית שלב", None, r"D:\Data\אחרת")
-    dlg.steps.add_folder_button.click()
+    dlg.steps.add_folder_action.trigger()
     assert document_texts(dlg) == [r"D:\Data\תיקיית שלב"]
-    dlg.steps.add_folder_button.click()  # cancelled: nothing changes
+    dlg.steps.add_folder_action.trigger()  # cancelled: nothing changes
     assert document_texts(dlg) == [r"D:\Data\תיקיית שלב"]
-    dlg.steps.add_folder_button.click()
+    dlg.steps.add_folder_action.trigger()
     assert document_texts(dlg) == [r"D:\Data\תיקיית שלב", r"D:\Data\אחרת"]
     assert [args for _name, args, _kw in dialogs.calls] == [
         ("בחירת תיקייה לשלב", None), ("בחירת תיקייה לשלב", "D:\\Data"), ("בחירת תיקייה לשלב", "D:\\Data")]  # fmt: skip
@@ -1079,20 +1103,22 @@ def test_without_a_step_nothing_can_be_linked(ctx, org, qtbot):
     dlg = new_dialog(ctx, qtbot)
     editor = dlg.steps
     assert editor.list.count() == 0
-    assert not any(b.isEnabled() for b in (editor.add_document_button, editor.add_folder_button,
-                                           editor.open_document_button, editor.remove_document_button))  # fmt: skip
-    assert editor.documents_label.text() == "יש להוסיף שלב כדי לצרף לו מסמכים ותיקיות"
+    assert not any(b.isEnabled() for b in (editor.add_document_button, editor.open_document_button,
+                                           editor.remove_document_button))  # fmt: skip
+    assert editor.hint.text() == "יש להוסיף שלב כדי לצרף לו מסמכים ותיקיות" and editor.card_tabs.isHidden()
     editor.add_documents([r"D:\a.docx"])  # nothing happens
     assert editor.steps() == [] and not editor.touched
     add_steps(dlg, "א")
-    assert editor.add_document_button.isEnabled() and editor.add_folder_button.isEnabled()
+    assert editor.add_document_button.isEnabled()
     assert not editor.open_document_button.isEnabled() and not editor.remove_document_button.isEnabled()
-    assert editor.documents_label.text() == "מסמכים ותיקיות של השלב הנבחר"
+    assert editor.hint.isHidden() and editor.card_title.text() == "א" and not editor.card_tabs.isHidden()
+    assert editor.card_tabs.tabText(1) == "מסמכים ותיקיות (0)" and not editor.card_tabs.isTabVisible(0)  # no guide
     editor.add_documents([r"D:\a.docx"])
     assert editor.open_document_button.isEnabled() and editor.remove_document_button.isEnabled()
+    assert editor.card_tabs.tabText(1) == "מסמכים ותיקיות (1)"
     editor.list.setCurrentRow(-1)  # steps, but none selected
     assert not editor.add_document_button.isEnabled() and document_texts(dlg) == []
-    assert editor.documents_label.text() == "יש לבחור שלב כדי לצרף לו מסמכים ותיקיות"
+    assert editor.hint.text() == "יש לבחור שלב כדי לצרף לו מסמכים ותיקיות" and editor.card_tabs.isHidden()
 
 
 def test_open_shows_the_folder_of_the_selected_document_and_never_the_file(ctx, org, qtbot, dialogs, monkeypatch):
@@ -1313,14 +1339,14 @@ def test_save_and_add_another_without_default_steps_clears_the_documents(ctx, or
     dlg.save_more_button.click()
     assert dlg.steps.list.count() == 0 and document_texts(dlg) == []
     assert not dlg.steps.open_document_button.isEnabled() and not dlg.steps.remove_document_button.isEnabled()
-    assert dlg.steps.documents_label.text() == "יש להוסיף שלב כדי לצרף לו מסמכים ותיקיות"
+    assert dlg.steps.hint.text() == "יש להוסיף שלב כדי לצרף לו מסמכים ותיקיות"
 
 
 def test_ticking_a_step_keeps_its_documents_and_both_are_saved(ctx, org, qtbot, dialogs):
     dlg = with_documents(ctx, qtbot, dialogs, A, B)
     dlg.title.setText("x")
     tick_step(dlg, 0)
-    assert dlg.steps.steps() == [{"title": "שלב", "done": True, "documents": [A, B]}]
+    assert dlg.steps.steps() == [{"title": "שלב", "done": True, "documents": [A, B], "kind": "step", "ref": ""}]
     dlg.save_button.click()
     (step,) = ctx.repo.get_task(dlg.saved_ids[0])["steps"]
     assert (step["done"], step["documents"]) == (True, [A, B])
@@ -1360,8 +1386,8 @@ def test_the_steps_widgets_are_visited_in_reading_order(ctx, org, qtbot):
     dlg.show()
     qtbot.waitExposed(dlg)
     e = dlg.steps
-    wanted = [e.new_step, e.add_button, e.list, e.remove_button, e.up_button, e.down_button, e.documents,
-              e.add_document_button, e.add_folder_button, e.open_document_button, e.remove_document_button,
+    wanted = [e.add_button, e.pick_button, e.list, e.up_button, e.down_button, e.remove_button, e.about,
+              e.add_document_button, e.open_document_button, e.remove_document_button, e.documents,
               dlg.copy_steps, dlg.copy_button, dlg.save_button]  # fmt: skip
     chain, widget = [], dlg.notes
     while widget not in chain:
@@ -1379,6 +1405,9 @@ def test_the_icon_only_step_buttons_and_both_lists_have_names(ctx, org, qtbot):
         assert button.toolTip() == button.accessibleName() == name
     assert e.list.accessibleName() == "שלבי ביצוע" and e.documents.accessibleName() == "מסמכים ותיקיות של השלב הנבחר"
     assert e.remove_document_button.toolTip() == "מסיר את הקישור בלבד. המסמך או התיקייה עצמם לא נמחקים"
+    names = [b.accessibleName() for b in (e.add_button, e.add_document_button, e.open_document_button,
+                                          e.remove_document_button)]  # fmt: skip
+    assert names == ["הוספת שלב", "הוספת מסמכים או תיקייה לשלב", "פתיחה", "הסרה מהשלב"]
 
 
 def test_hebrew_paths_are_drawn_in_order_while_the_stored_path_is_exact(ctx, org, qtbot, dialogs, monkeypatch):
@@ -1387,8 +1416,9 @@ def test_hebrew_paths_are_drawn_in_order_while_the_stored_path_is_exact(ctx, org
     path = r"D:\מחקר\אלפא\דוח סופי.docx"
     dlg = with_documents(ctx, qtbot, dialogs, path)
     item = dlg.steps.documents.item(0)
-    assert item.text() == "D:\\\u200eמחקר\\\u200eאלפא\\\u200eדוח סופי.docx" == widgets.path_text(path)
-    assert item.text().replace("\u200e", "") == path and item.data(task_dialog.LOCATION) == path
+    assert item.text() == widgets.ltr("D:\\\u200eמחקר\\\u200eאלפא\\\u200eדוח סופי.docx") == widgets.path_text(path)
+    assert item.text().replace("\u200e", "")[1:-1] == path and item.data(steps_editor.LOCATION) == path
+    assert item.toolTip() == item.text()  # the tooltip is right to left: the isolate keeps the path in order
     dlg.steps.documents.setCurrentRow(0)
     dlg.steps.open_document_button.click()
     assert opened == [path]  # the exact path, never the text that was drawn
@@ -1422,25 +1452,26 @@ def test_the_question_about_documents_looks_at_every_step(ctx, org, qtbot, dialo
         assert dlg.result() == dlg.DialogCode.Accepted
 
 
-def test_a_typed_step_that_was_not_added_counts_as_a_change_when_closing(ctx, org, qtbot, dialogs):
+def test_a_step_name_still_being_typed_counts_as_a_change_when_closing(ctx, org, qtbot, dialogs):
     dlg = new_dialog(ctx, qtbot)
-    dlg.steps.new_step.setText("  ")  # only blanks: nothing to lose
+    start_step(dlg.steps, "  ")  # only blanks: nothing to lose
     with qtbot.waitSignal(dlg.rejected, timeout=1000):
         dlg.cancel_button.click()
     assert dialogs.calls == []
     other = new_dialog(ctx, qtbot)
-    other.steps.new_step.setText("שלב שהוקלד")
+    start_step(other.steps, "שלב שהוקלד")
     dialogs.expect("ask", False)
     with qtbot.assertNotEmitted(other.rejected):
         other.reject()
     assert dialogs.texts("ask") == ["יש שינויים שלא נשמרו. לסגור את החלון ולוותר עליהם?"]
+    assert step_texts(other) == ["שלב שהוקלד"]  # the editing goes on with what was typed
 
 
 def test_the_blank_and_the_marker_icons_have_the_same_size_and_the_shared_icon_is_untouched(ctx, org, qtbot):
-    shared = task_dialog.icon("file")
+    shared = steps_editor.icon("file")
     key = shared.cacheKey()
-    blank, marker = task_dialog._marker(False), task_dialog._marker(True)
-    task_dialog._marker(True)  # again: nothing piles up anywhere
+    blank, marker = steps_editor._marker(None), steps_editor._marker("file")
+    steps_editor._marker("file")  # again: nothing piles up anywhere
     assert blank.actualSize(QSize(24, 24)) == marker.actualSize(QSize(24, 24)) and not has_ink(blank)
     assert shared.cacheKey() == key and shared.pixmap(QSize(24, 24), QIcon.Mode.Selected).cacheKey() == shared.pixmap(
         QSize(24, 24), QIcon.Mode.Selected).cacheKey()  # fmt: skip
@@ -1450,10 +1481,9 @@ def test_a_step_typed_but_not_added_is_saved_with_the_task(ctx, org, qtbot):
     dlg = new_dialog(ctx, qtbot)
     dlg.title.setText("x")
     add_steps(dlg, "ראשון")
-    dlg.steps.new_step.setText("  שני שהוקלד  ")  # Save is pressed without the add button
+    start_step(dlg.steps, "  שני שהוקלד  ")  # Save is pressed while the name is still being typed
     dlg.save_button.click()
     assert [s["title"] for s in ctx.repo.get_task(dlg.saved_ids[0])["steps"]] == ["ראשון", "שני שהוקלד"]
-    assert dlg.steps.new_step.text() == ""
 
 
 # ------------------------------------------------------------------------------------------------ save and add another
@@ -1590,7 +1620,7 @@ def test_every_kind_of_change_counts_as_dirty(ctx, org, qtbot, dialogs):
         lambda d: pick(d.combos["responsible_id"], "דנה כהן"),
         lambda d: d.dates["start_date"].set_date_iso("2026-12-01"),
         lambda d: tick(d, "יוסי לוי"),
-        lambda d: (d.steps.new_step.setText("x"), d.steps.add_button.click()),
+        lambda d: type_step(d.steps, "x"),
         lambda d: pick(d.combos["status_id"], "בתהליך"),
     ]
     for change in changes:

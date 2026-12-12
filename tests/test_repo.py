@@ -141,7 +141,9 @@ def test_default_lists(repo):
     ]
     assert [s["kind"] for s in repo.list_items("status")] == list(logic.STATUS_KINDS)
     assert [p["name"] for p in repo.list_items("priority")] == ["מיידי", "גבוה", "בינוני", "נמוך", "ללא דחיפות"]
-    assert len(repo.list_items("task_type")) == 10
+    types = repo.list_items("task_type")
+    assert len(types) == 11 and [t["catalog"] for t in types].count("") == 10
+    assert (types[-1]["name"], types[-1]["catalog"]) == ("פרויקט הנדסי", "engineering_project")
     for table in ("subject", "project"):
         assert repo.list_items(table) == []
     first = repo.list_items("priority")[0]
@@ -1090,6 +1092,55 @@ def test_set_step_done_and_progress(repo, monkeypatch):
     repo.set_step_done(steps[0]["id"], False)
     assert repo.all_tasks(TODAY)[0].progress == 40
     assert errors(repo.set_step_done, 999, True) == "השלב לא נמצא"
+
+
+def test_steps_keep_their_kind_and_catalog_entry_and_a_folder_is_never_done(repo):
+    tid = new_task(
+        repo,
+        "x",
+        steps=[
+            {"title": "01 ייזום", "done": True, "kind": "step", "ref": "engineering_project/01"},
+            {"title": "13 בקרת פרויקט", "done": True, "kind": "folder", "ref": "engineering_project/13"},
+            {"title": "שלב שהוקלד", "done": False},  # no kind and no ref: a step typed by hand
+        ],
+    )
+    steps = repo.get_task(tid)["steps"]
+    assert [(s["title"], s["done"], s["kind"], s["ref"]) for s in steps] == [
+        ("01 ייזום", True, "step", "engineering_project/01"),
+        ("13 בקרת פרויקט", False, "folder", "engineering_project/13"),
+        ("שלב שהוקלד", False, "step", ""),
+    ]
+    repo.save_task(repo.get_task(tid), [], steps)  # as the dialog gives them back: nothing changes but the ids
+    assert [{**s, "id": 0} for s in repo.get_task(tid)["steps"]] == [{**s, "id": 0} for s in steps]
+
+
+def test_a_step_of_an_unknown_kind_is_refused_and_nothing_is_saved(repo):
+    with pytest.raises(ValueError):
+        new_task(repo, "x", steps=[{"title": "א", "kind": "milestone"}])
+    assert repo.all_tasks(TODAY) == []
+    new_task(repo, "y", steps=[{"title": "  ", "kind": "milestone"}])  # a blank step is dropped before the check
+
+
+def test_folders_are_not_counted_in_the_progress_and_cannot_be_ticked(repo):
+    tid = new_task(
+        repo,
+        "x",
+        steps=[
+            {"title": "א", "done": True},
+            {"title": "תיקייה", "kind": "folder"},
+            {"title": "ב"},
+            {"title": "תיקייה 2", "kind": "folder"},
+        ],
+    )
+    row = repo.all_tasks(TODAY)[0]
+    assert (row.steps_done, row.steps_total, row.progress) == (1, 2, 50)
+    folder = repo.get_task(tid)["steps"][1]
+    repo.set_step_done(folder["id"], True)  # the "finish the steps" command ticks every step: folders stay as they are
+    assert repo.get_task(tid)["steps"][1]["done"] is False
+    assert repo.all_tasks(TODAY)[0].progress == 50
+    only_folders = new_task(repo, "y", steps=[{"title": "תיקייה", "kind": "folder"}])
+    row = next(r for r in repo.all_tasks(TODAY) if r.id == only_folders)
+    assert (row.steps_done, row.steps_total, row.progress) == (0, 0, 0)  # as a task without steps: by its status
 
 
 def test_tasks_without_steps_have_binary_progress(repo):

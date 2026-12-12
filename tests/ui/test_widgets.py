@@ -9,9 +9,10 @@ import time
 from datetime import date
 from pathlib import Path
 
+import pytest
 import shiboken6
 from PySide6.QtCore import QDate, QPoint, QPointF, Qt, QThread
-from PySide6.QtGui import QWheelEvent
+from PySide6.QtGui import QFont, QTextLayout, QTextOption, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -47,12 +48,47 @@ def test_ltr_wraps_in_isolates():
     assert ltr(5) == "\u20665\u2069"
 
 
-def test_path_text_puts_a_left_to_right_mark_after_every_backslash():
-    assert widgets.path_text("D:\\מחקר\\ישן\\דוח.docx") == "D:\\\u200eמחקר\\\u200eישן\\\u200eדוח.docx"
-    assert widgets.path_text("\\\\srv\\share") == "\\\u200e\\\u200esrv\\\u200eshare"
-    assert widgets.path_text("no backslash, no change") == "no backslash, no change" and widgets.path_text("") == ""
+def test_path_text_isolates_the_path_and_puts_a_left_to_right_mark_after_every_backslash():
+    assert widgets.path_text("D:\\מחקר\\ישן\\דוח.docx") == ltr("D:\\\u200eמחקר\\\u200eישן\\\u200eדוח.docx")
+    assert widgets.path_text("\\\\srv\\share") == ltr("\\\u200e\\\u200esrv\\\u200eshare")
+    assert widgets.path_text("no backslash") == ltr("no backslash") and widgets.path_text("") == ltr("")
     path = "D:\\מחקר\\ישן"
-    assert widgets.path_text(path).replace("\u200e", "") == path  # nothing else is added or lost
+    assert widgets.path_text(path).replace("\u200e", "")[1:-1] == path  # nothing else is added or lost
+
+
+def drawn_order(text: str, parts: list[str], direction: Qt.LayoutDirection) -> list[str]:
+    """The parts of `text` from left to right as Qt lays it out in a place of the given direction (measured inside
+    each part: the cursor positions at the edges of a run are ambiguous)."""
+    layout = QTextLayout(text, QFont("Segoe UI", 10))
+    option = QTextOption()
+    option.setTextDirection(direction)
+    layout.setTextOption(option)
+    layout.beginLayout()
+    line = layout.createLine()
+    line.setLineWidth(5000)
+    layout.endLayout()
+    centres, start = [], 0
+    for part in parts:
+        start = text.index(part, start)
+        xs = [line.cursorToX(k)[0] for k in range(start + 1, start + len(part))]
+        centres.append(((min(xs) + max(xs)) / 2, part))
+        start += len(part)
+    return [part for _, part in sorted(centres)]
+
+
+@pytest.mark.parametrize("direction", [Qt.LayoutDirection.LeftToRight, Qt.LayoutDirection.RightToLeft])
+@pytest.mark.parametrize(
+    "path, parts",
+    [
+        ("D:\\פרויקטים\\מערכת מדידה\\04\\תכולת עבודה.docx", ["D:", "פרויקטים", "מערכת מדידה", "04", "תכולת עבודה"]),
+        ("D:\\Projects\\Alpha\\פרוטוקול ניסוי.docx", ["D:", "Projects", "Alpha", "פרוטוקול ניסוי"]),
+        ("\\\\srv\\שיתוף\\צוות א\\טיוטות", ["srv", "שיתוף", "צוות א", "טיוטות"]),
+        ("D:\\Projects\\Alpha\\report.docx", ["D:", "Projects", "Alpha", "report"]),
+    ],
+)
+def test_a_path_is_drawn_from_the_drive_to_the_file_in_a_list_and_in_a_tooltip(qapp, direction, path, parts):
+    """The documents list is left to right and a tooltip is right to left: the path reads the same in both."""
+    assert drawn_order(widgets.path_text(path), parts, direction) == parts
 
 
 def test_ltr_label_keeps_the_value_unchanged(qtbot):

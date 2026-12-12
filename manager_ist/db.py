@@ -13,10 +13,10 @@ import struct
 from collections.abc import Callable
 from pathlib import Path
 
-from manager_ist import logic
+from manager_ist import catalog, logic
 
 APPLICATION_ID = 0x52444D31  # "RDM1": tells our workspace databases apart from every other SQLite file
-USER_VERSION = 3
+USER_VERSION = 4
 
 _DATE_OK = "CHECK ({col} IS NULL OR date({col}) IS {col})"
 
@@ -34,11 +34,18 @@ def _lookup(table: str, extra: str = "") -> str:
 
 _KINDS = ", ".join(f"'{kind}'" for kind in logic.STATUS_KINDS)
 _TASK_DATES = ("received_date", "start_date", "original_due", "current_due", "completed_date")
+# Columns added in version 4, written once so that a new database and an upgraded one get the very same rules.
+_TYPE_CATALOG = "catalog TEXT NOT NULL DEFAULT ''"  # the catalog of stages the type offers ('' = none)
+_STEP_KIND = (  # a cross-cutting folder of a catalog is listed with the steps but is never done
+    "kind TEXT NOT NULL DEFAULT 'step' CHECK (kind IN ('step', 'folder') AND (kind = 'step' OR done = 0))"
+)
+_STEP_REF = "ref TEXT NOT NULL DEFAULT ''"  # the catalog entry a step was chosen from ('' = typed by hand)
 
 SCHEMA = (
     """
     CREATE TABLE setting (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;"""
-    + "".join(_lookup(t) for t in ("subject", "task_type", "priority"))
+    + "".join(_lookup(t) for t in ("subject", "priority"))
+    + _lookup("task_type", f",\n        {_TYPE_CATALOG}")
     + _lookup("status", f",\n        kind TEXT NOT NULL CHECK (kind IN ({_KINDS}))")
     + _lookup("project", ",\n        folder TEXT NOT NULL DEFAULT ''")
     + """
@@ -98,7 +105,10 @@ SCHEMA = (
         task_id INTEGER NOT NULL REFERENCES task(id) ON DELETE CASCADE,
         position INTEGER NOT NULL,
         title TEXT NOT NULL,
-        done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1))
+        done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1)),
+        """
+    + f"{_STEP_KIND},\n        {_STEP_REF}"
+    + """
     ) STRICT;
 
     CREATE TABLE step_document (
@@ -210,6 +220,8 @@ def _seed(conn: sqlite3.Connection, name: str) -> None:
             "INSERT INTO task_type_step (type_id, position, title) VALUES (?, ?, ?)",
             [(type_id, i, title) for i, title in enumerate(EXPERIMENT_STEPS, 1)],
         )
+        for statement, parameters in _CATALOG_TYPES:
+            conn.execute(statement, parameters)
         conn.executemany(
             "INSERT INTO setting (key, value) VALUES (?, ?)",
             [
@@ -221,7 +233,23 @@ def _seed(conn: sqlite3.Connection, name: str) -> None:
         )
 
 
-# What each schema version added to the one before it: version -> statements. SCHEMA always describes the newest.
+# Every catalog has its task type, with that name: added at the end of the list unless a type of that name exists
+# (which then offers the catalog). Run for a new database and by the upgrade to version 4: (statement, parameters).
+_CATALOG_TYPES = tuple(
+    pair
+    for key, offered in catalog.CATALOGS.items()
+    for pair in (
+        (
+            "INSERT INTO task_type (name, sort) SELECT ?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM task_type) "
+            "WHERE NOT EXISTS (SELECT 1 FROM task_type WHERE name = ?)",
+            (offered.type_name, offered.type_name),
+        ),
+        ("UPDATE task_type SET catalog = ? WHERE name = ? AND catalog = ''", (key, offered.type_name)),
+    )
+)
+
+# What each schema version added to the one before it: version -> statements (a text, or a statement with its
+# parameters). SCHEMA always describes the newest.
 _UPGRADES = {
     2: (  # the person who entered the task (the issuer is who gave it)
         "ALTER TABLE task ADD COLUMN enterer_id INTEGER REFERENCES person(id)",
@@ -235,6 +263,12 @@ _UPGRADES = {
             path TEXT NOT NULL CHECK (trim(path) <> '')
         ) STRICT""",
         "CREATE INDEX step_document_step ON step_document(step_id)",
+    ),
+    4: (  # stages and cross-cutting folders chosen from a catalog (the folders do not count in the progress)
+        f"ALTER TABLE task_type ADD COLUMN {_TYPE_CATALOG}",
+        f"ALTER TABLE task_step ADD COLUMN {_STEP_KIND}",
+        f"ALTER TABLE task_step ADD COLUMN {_STEP_REF}",
+        *_CATALOG_TYPES,
     ),
 }
 
@@ -257,7 +291,7 @@ def upgrade(conn: sqlite3.Connection, before: Callable[[int], None] = lambda ver
         before(version)
         for target in range(version + 1, USER_VERSION + 1):
             for statement in _UPGRADES[target]:
-                conn.execute(statement)
+                conn.execute(*statement) if isinstance(statement, tuple) else conn.execute(statement)
         conn.execute(f"PRAGMA user_version = {USER_VERSION}")
         conn.execute("COMMIT")
     except BaseException:

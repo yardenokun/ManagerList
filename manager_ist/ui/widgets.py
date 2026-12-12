@@ -39,16 +39,17 @@ from manager_ist.ui.app import icon
 # ------------------------------------------------------------------------------------------------ LTR text
 
 
-def path_text(path: str) -> str:
-    """A path as shown in a list: a left-to-right mark after every backslash keeps consecutive Hebrew folder and
-    file names in their order (the bidi rules would reverse them). For display only: never store or copy it."""
-    return path.replace("\\", "\\\u200e")
-
-
 def ltr(text) -> str:
     """`text` wrapped in Unicode isolates so a path, file name or id keeps its left-to-right order inside
     Hebrew text. For display only: never store, copy or export the isolate characters."""
     return f"⁦{text}⁩"
+
+
+def path_text(path: str) -> str:
+    """A path as shown in a list or a tooltip, in the same order whatever the direction around it: isolated left to
+    right (see `ltr`), with a left-to-right mark after every backslash that keeps consecutive Hebrew folder and file
+    names in their order (the bidi rules would reverse them). For display only: never store or copy it."""
+    return ltr(path.replace("\\", "\\\u200e"))
 
 
 class LtrLabel(QLabel):

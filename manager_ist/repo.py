@@ -22,6 +22,7 @@ class UserError(Exception):
 
 # Simple lists that share one table shape (id, name, sort, archived).
 LOOKUPS = ("subject", "task_type", "priority", "status", "project")
+STEP_KINDS = ("step", "folder")  # a step of the work, or a cross-cutting folder of a catalog (not counted)
 SETTINGS_LOCK_KEY = "settings_lock"  # in the setting table: the hash of the settings password, never the password
 _EXTRAS = {"status": ("kind",), "project": ("folder",)}  # columns besides name/sort/archived
 
@@ -81,7 +82,8 @@ LEFT JOIN person iss ON iss.id = t.issuer_id
 LEFT JOIN person ent ON ent.id = t.enterer_id
 LEFT JOIN person res ON res.id = t.responsible_id
 LEFT JOIN priority pi ON pi.id = t.priority_id
-LEFT JOIN (SELECT task_id, SUM(done) AS done, COUNT(*) AS total FROM task_step GROUP BY task_id) s
+LEFT JOIN (SELECT task_id, SUM(done) AS done, COUNT(*) AS total FROM task_step WHERE kind = 'step'
+           GROUP BY task_id) s
        ON s.task_id = t.id
 ORDER BY t.id
 """
@@ -254,7 +256,8 @@ class Repo:
     # ----------------------------------------------------------------------------------------- lookups
 
     def list_items(self, table: str, include_archived: bool = False) -> list[dict]:
-        """Items in their sort order: id, name, sort, archived (+ kind for status, folder for project)."""
+        """Items in their sort order: id, name, sort, archived (+ kind for status, folder for project, catalog for
+        a task type)."""
         where = "" if include_archived else "WHERE archived = 0"
         sql = f"SELECT * FROM {_lookup_table(table)} {where} ORDER BY sort, id"
         return [dict(r) for r in self.conn.execute(sql)]
@@ -444,8 +447,9 @@ class Repo:
         return rows
 
     def get_task(self, task_id: int) -> dict:
-        """The task's columns plus "participants" (person ids) and "steps" ([{id, title, done, documents}]: the
-        locations of the documents and folders linked to the step, in order)."""
+        """The task's columns plus "participants" (person ids) and "steps" ([{id, title, done, documents, kind,
+        ref}]: the locations of the documents and folders linked to the step, in order; kind "step" or "folder"
+        (a cross-cutting folder of a catalog, never done); ref: the catalog entry, "" for a step typed by hand)."""
         row = self.conn.execute("SELECT * FROM task WHERE id = ?", (task_id,)).fetchone()
         if row is None:
             raise UserError("המשימה לא נמצאה")
@@ -455,7 +459,7 @@ class Repo:
         )
         task["participants"] = [r["person_id"] for r in people]
         steps = self.conn.execute(
-            "SELECT id, title, done FROM task_step WHERE task_id = ? ORDER BY position, id", (task_id,)
+            "SELECT id, title, done, kind, ref FROM task_step WHERE task_id = ? ORDER BY position, id", (task_id,)
         ).fetchall()
         documents: dict[int, list[str]] = {}
         for d in self.conn.execute(
@@ -464,9 +468,10 @@ class Repo:
         ):
             documents.setdefault(d["step_id"], []).append(d["path"])
         task["steps"] = [
-            {"id": s["id"], "title": s["title"], "done": bool(s["done"]), "documents": documents.get(s["id"], [])}
+            {"id": s["id"], "title": s["title"], "done": bool(s["done"]), "documents": documents.get(s["id"], []),
+             "kind": s["kind"], "ref": s["ref"]}
             for s in steps
-        ]
+        ]  # fmt: skip
         return task
 
     # ----------------------------------------------------------------------------------------- writing tasks
@@ -475,13 +480,16 @@ class Repo:
         """Insert a task (no "id" in data) or replace an existing one; returns its id.
 
         `data` holds the task columns, `participants` the additional people, `steps` [{"title", "done",
-        "documents"}] in display order (they replace the task's steps and their documents; blank titles and
-        blank or repeated document locations are dropped; "documents" may be left out).
+        "documents", "kind", "ref"}] in display order (they replace the task's steps and their documents; blank
+        titles and blank or repeated document locations are dropped; everything but the title may be left out;
+        a folder is never done).
         """
         old = self.get_task(data["id"]) if data.get("id") is not None else None
         row = self._validated_task_row(data, old)
         people = self._validated_participants(participants, row["responsible_id"], old)
         kept = [s for s in steps if (s.get("title") or "").strip()]
+        if any(s.get("kind", "step") not in STEP_KINDS for s in kept):
+            raise ValueError("a step is either a 'step' or a 'folder'")
         now = _now()
         with self._write():
             if old is None:
@@ -504,10 +512,12 @@ class Repo:
             )
             self.conn.execute("DELETE FROM task_step WHERE task_id = ?", (task_id,))  # and their documents (cascade)
             for position, step in enumerate(kept, 1):
+                kind = step.get("kind", "step")
                 step_id = self.conn.execute(
-                    "INSERT INTO task_step (task_id, position, title, done) VALUES (?, ?, ?, ?)",
-                    (task_id, position, step["title"].strip(), int(bool(step.get("done")))),
-                ).lastrowid
+                    "INSERT INTO task_step (task_id, position, title, done, kind, ref) VALUES (?, ?, ?, ?, ?, ?)",
+                    (task_id, position, step["title"].strip(), int(kind == "step" and bool(step.get("done"))),
+                     kind, str(step.get("ref") or "")),
+                ).lastrowid  # fmt: skip
                 self.conn.executemany(
                     "INSERT INTO step_document (step_id, position, path) VALUES (?, ?, ?)",
                     [(step_id, i, path) for i, path in enumerate(logic.clean_paths(step.get("documents")), 1)],
@@ -611,9 +621,10 @@ class Repo:
             )
 
     def set_step_done(self, step_id: int, done: bool) -> None:
+        """Ticks a step off (or back). A cross-cutting folder is never done: it is left as it is."""
         self._require("task_step", step_id, "השלב לא נמצא")
         with self._write():
-            self.conn.execute("UPDATE task_step SET done = ? WHERE id = ?", (int(done), step_id))
+            self.conn.execute("UPDATE task_step SET done = ? WHERE id = ? AND kind = 'step'", (int(done), step_id))
             self.conn.execute(
                 "UPDATE task SET updated_at = ? WHERE id = (SELECT task_id FROM task_step WHERE id = ?)",
                 (_now(), step_id),

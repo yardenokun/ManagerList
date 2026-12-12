@@ -97,7 +97,8 @@ def export_rows(repo: Repo, rows: list[logic.TaskRow]) -> list[dict]:
     out = []
     for r in rows:
         task = repo.get_task(r.id)
-        steps = [(f"{DONE_MARK} " if s["done"] else "") + s["title"] for s in task["steps"]]
+        work = [s for s in task["steps"] if s["kind"] == "step"]  # cross-cutting folders are not steps
+        steps = [(f"{DONE_MARK} " if s["done"] else "") + s["title"] for s in work]
         out.append({
             "id": r.id, "title": r.title, "description": r.description, "type": r.type_name,
             "subject": r.subject_name, "subtopic": r.subtopic_name, "project": r.project_name,

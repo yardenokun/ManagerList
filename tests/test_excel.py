@@ -85,7 +85,11 @@ def seeded(ws):
         start_date="2026-11-02",
         current_due="2026-12-05",
         participants=[ids["yoav"]],
-        steps=[{"title": "הכנה", "done": True}, {"title": "ביצוע", "done": False}],
+        steps=[
+            {"title": "הכנה", "done": True},
+            {"title": "13 בקרת פרויקט", "kind": "folder", "ref": "engineering_project/13"},
+            {"title": "ביצוע", "done": False},
+        ],
     )
     ids["t2"] = add_task(repo, "כיול מד הספק", responsible_id=ids["yoav"], current_due="2026-12-31")
     ids["t3"] = add_task(repo, "משימה ישנה")
@@ -165,7 +169,7 @@ def test_export_cells_are_typed(seeded, tmp_path):
     assert cell("מזין המשימה").value == "גיל שחר" and cell("מזין המשימה", 3).value is None
     assert cell("משתתפים נוספים").value == "יואב ברק"
     assert cell("תת־נושא").value == "יישור קרן"
-    assert cell("שלבי ביצוע").value == "✓ הכנה\nביצוע"
+    assert cell("שלבי ביצוע").value == "✓ הכנה\nביצוע"  # (the cross-cutting folder of t1 is not a step)
     assert cell("התקדמות").value == 0.5 and cell("התקדמות").number_format == "0%"
     for header, expected in (("תאריך קבלה", date(2026, 11, 1)), ("מועד יעד נוכחי", date(2026, 12, 5))):
         assert cell(header).is_date and cell(header).number_format == "dd/mm/yyyy"
@@ -938,7 +942,7 @@ def comparable(repo):
                 t.project_name, t.issuer_name, t.enterer_name, t.responsible_name, t.priority_name, t.status_name,
                 t.received_date, t.start_date, t.original_due, t.current_due, t.completed_date,
                 sorted(people[i] for i in task["participants"]),
-                [(s["title"], s["done"]) for s in task["steps"]],
+                [(s["title"], s["done"]) for s in task["steps"] if s["kind"] == "step"],  # folders are not exported
             )
         )  # fmt: skip
     return rows

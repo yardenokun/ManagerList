@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (  # noqa: E402
 )
 
 from manager_ist import APP_NAME  # noqa: E402
-from manager_ist.ui import widgets  # noqa: E402
+from manager_ist.ui import stage_picker, widgets  # noqa: E402
 from manager_ist.ui.app import apply_theme, configure_application  # noqa: E402
 from manager_ist.ui.context import AppContext  # noqa: E402
 
@@ -83,6 +83,30 @@ class Dialogs:
 @pytest.fixture(autouse=True)
 def dialogs(monkeypatch):
     return Dialogs(monkeypatch)
+
+
+class Picker:
+    """Stands in for the stage picker, a modal dialog too: `picker.answer(entries)` is what its next opening
+    returns; an opening the test did not expect fails it. `picker.opened` lists (catalog, present refs)."""
+
+    def __init__(self, monkeypatch):
+        self.opened: list[tuple[str, set[str]]] = []
+        self._answers: list[list] = []
+        monkeypatch.setattr(stage_picker, "choose", self._choose)
+
+    def answer(self, *answers: list) -> None:
+        self._answers.extend(answers)
+
+    def _choose(self, parent, catalog_key: str, present: set[str]) -> list:
+        self.opened.append((catalog_key, set(present)))
+        if not self._answers:
+            pytest.fail(f"unexpected stage picker of {catalog_key}")
+        return self._answers.pop(0)
+
+
+@pytest.fixture(autouse=True)
+def picker(monkeypatch):
+    return Picker(monkeypatch)
 
 
 FOLDER_QUESTION = "למשימה אין תיקייה או מסמך"
@@ -163,8 +187,10 @@ def type_text():
 @pytest.fixture
 def latin_leftovers():
     """`latin_leftovers(widget)` -> the texts in a widget tree that contain Latin letters although they are not
-    the product name, a path or an id (values shown through ltr() / LtrLabel / LtrLineEdit are exempt)."""
+    the product name, a path or an id (values shown through ltr() / LtrLabel / LtrLineEdit are exempt, and so are
+    the tags of a rich-text tooltip)."""
     isolated = re.compile("\u2066.*?\u2069", re.S)
+    tags = re.compile("<[^>]*>")
 
     def texts(w: QWidget) -> list[str]:
         found = [w.toolTip(), w.accessibleName()]
@@ -188,7 +214,7 @@ def latin_leftovers():
             if isinstance(w, (widgets.LtrLabel, widgets.LtrLineEdit)):
                 continue
             for text in texts(w):
-                bare = isolated.sub("", text).replace(APP_NAME, "")
+                bare = tags.sub("", isolated.sub("", text)).replace(APP_NAME, "")
                 if re.search("[A-Za-z]", bare):
                     leftovers.append(text)
         return leftovers

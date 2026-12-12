@@ -46,7 +46,7 @@ def test_app_data_is_redirected_away_from_the_real_profile(app_data):
 
 def test_new_database_has_our_identity(conn):
     assert conn.execute("PRAGMA application_id").fetchone()[0] == db.APPLICATION_ID == 0x52444D31
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == db.USER_VERSION == 3
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == db.USER_VERSION == 4
 
 
 def test_new_database_has_exactly_the_expected_tables(conn):
@@ -90,10 +90,11 @@ def test_default_configuration_is_seeded(conn):
     ]  # fmt: skip
     priorities = [r["name"] for r in conn.execute("SELECT name FROM priority ORDER BY sort")]
     assert priorities == ["מיידי", "גבוה", "בינוני", "נמוך", "ללא דחיפות"]
-    types = [r["name"] for r in conn.execute("SELECT name FROM task_type ORDER BY sort")]
+    types = [(r["name"], r["catalog"]) for r in conn.execute("SELECT name, catalog FROM task_type ORDER BY sort")]
     assert types == [
-        "משימה כללית", "מחקר ופיתוח", "ניהול ניסויים", "פיתוח הנדסי", "מחקר חישובי",
-        "רכש", "תחזוקה", "מנהלה", "תיעוד ודוחות", "משימה אישית",
+        ("משימה כללית", ""), ("מחקר ופיתוח", ""), ("ניהול ניסויים", ""), ("פיתוח הנדסי", ""),
+        ("מחקר חישובי", ""), ("רכש", ""), ("תחזוקה", ""), ("מנהלה", ""), ("תיעוד ודוחות", ""),
+        ("משימה אישית", ""), ("פרויקט הנדסי", "engineering_project"),
     ]  # fmt: skip
     steps = [
         r["title"]
@@ -404,6 +405,15 @@ def documents_shape(conn):
     return text("step_document"), strict, keys, indexes
 
 
+def catalog_shape(conn):
+    """The columns of the task types and of the steps as an upgrade must reproduce them (the rule that a folder is
+    never done is tested by what it refuses)."""
+    return {
+        table: [(r["name"], r["type"], r["notnull"], r["dflt_value"]) for r in conn.execute(f"PRAGMA table_info({table})")]
+        for table in ("task_type", "task_step")
+    }
+
+
 @pytest.fixture
 def make_version_2(make_version_1, tmp_path):
     """The path of a version-2 database as the previous program wrote it: the frozen version 1 plus the version-2
@@ -418,6 +428,24 @@ def make_version_2(make_version_1, tmp_path):
     return path
 
 
+@pytest.fixture
+def make_version_3(make_version_2):
+    """The path of a version-3 database: the version-2 one plus the version-3 steps."""
+    conn = sqlite3.connect(make_version_2)
+    for statement in db._UPGRADES[3]:
+        conn.execute(statement)
+    conn.execute("PRAGMA user_version = 3")
+    conn.commit()
+    conn.close()
+    return make_version_2
+
+
+def add_task(conn):
+    return conn.execute(
+        "INSERT INTO task (title, status_id, created_at, updated_at) VALUES ('מ', (SELECT MIN(id) FROM status), 'x', 'x')"
+    ).lastrowid
+
+
 def test_upgrading_a_version_1_database_gives_the_schema_of_a_new_one(version_1_folder, tmp_path):
     db.create_database(tmp_path / "new.db", "חדשה")
     new = db.connect(tmp_path / "new.db")
@@ -428,8 +456,9 @@ def test_upgrading_a_version_1_database_gives_the_schema_of_a_new_one(version_1_
         assert db.upgrade(old) is True
         assert old.execute("PRAGMA user_version").fetchone()[0] == db.USER_VERSION
         assert schema_of(old) == schema_of(new)  # the same columns, keys and indexes (and what the indexes cover)
-        assert documents_shape(old) == documents_shape(new)  # the chain 1 -> 2 -> 3 is complete, rules and all
+        assert documents_shape(old) == documents_shape(new)  # the chain 1 -> 2 -> 3 -> 4 is complete, rules and all
         assert "step_document_step" in documents_shape(old)[3]  # and the index is really there
+        assert catalog_shape(old) == catalog_shape(new)
         assert old.execute("PRAGMA foreign_key_check").fetchall() == []
         assert old.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     finally:
@@ -470,6 +499,64 @@ def test_upgrading_version_2_adds_the_step_documents_and_keeps_every_step(make_v
     finally:
         old.close()
         new.close()
+
+
+def test_upgrading_version_3_adds_the_catalog_type_and_every_old_step_stays_a_step(make_version_3, tmp_path):
+    db.create_database(tmp_path / "new.db", "חדשה")
+    new, old = db.connect(tmp_path / "new.db"), db.connect(make_version_3)
+    try:
+        assert old.execute("PRAGMA user_version").fetchone()[0] == 3
+        old.execute("INSERT INTO task_type (name, sort) VALUES ('רכש', 7)")
+        old.execute("INSERT INTO task_step (task_id, position, title, done) VALUES (?, 1, 'שלב', 1)", (add_task(old),))
+        old.commit()
+        assert db.upgrade(old) is True
+        assert tuple(old.execute("SELECT title, done, kind, ref FROM task_step").fetchone()) == ("שלב", 1, "step", "")
+        types = [tuple(r) for r in old.execute("SELECT name, catalog, sort FROM task_type ORDER BY sort")]
+        assert types == [("רכש", "", 7), ("פרויקט הנדסי", "engineering_project", 8)]  # added at the end
+        assert catalog_shape(old) == catalog_shape(new)
+        assert old.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert old.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    finally:
+        old.close()
+        new.close()
+
+
+def test_a_type_that_already_has_the_name_offers_the_catalog_and_is_not_repeated(make_version_3):
+    conn = db.connect(make_version_3)
+    try:
+        conn.execute("INSERT INTO task_type (name, sort, archived) VALUES ('פרויקט הנדסי', 3, 1)")
+        conn.commit()
+        db.upgrade(conn)
+        types = [tuple(r) for r in conn.execute("SELECT name, catalog, sort, archived FROM task_type")]
+        assert types == [("פרויקט הנדסי", "engineering_project", 3, 1)]  # kept as the owner left it, archived too
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("made", ["new", "upgraded"])
+def test_a_folder_is_never_done_and_a_step_has_a_known_kind(made, conn, make_version_3):
+    target = conn if made == "new" else db.connect(make_version_3)
+    try:
+        db.upgrade(target)
+        task = add_task(target)
+        target.execute(
+            "INSERT INTO task_step (task_id, position, title, kind, ref) VALUES (?, 1, 'תיקייה', 'folder', 'a/13')",
+            (task,),
+        )
+        target.execute("INSERT INTO task_step (task_id, position, title, done) VALUES (?, 2, 'שלב', 1)", (task,))
+        for statement in (
+            "INSERT INTO task_step (task_id, position, title, done, kind) VALUES (?, 3, 'ת', 1, 'folder')",
+            "INSERT INTO task_step (task_id, position, title, kind) VALUES (?, 3, 'ת', 'other')",
+            "INSERT INTO task_step (task_id, position, title, kind) VALUES (?, 3, 'ת', NULL)",
+            "INSERT INTO task_step (task_id, position, title, ref) VALUES (?, 3, 'ת', NULL)",
+            "UPDATE task_step SET done = 1 WHERE task_id = ? AND kind = 'folder'",
+        ):
+            with pytest.raises(sqlite3.IntegrityError):
+                target.execute(statement, (task,))
+        assert target.execute("SELECT COUNT(*) FROM task_step").fetchone()[0] == 2
+    finally:
+        if target is not conn:
+            target.close()
 
 
 def test_a_failure_in_the_last_step_of_a_chain_changes_nothing(version_1_folder, monkeypatch):
