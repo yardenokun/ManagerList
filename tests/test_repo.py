@@ -988,6 +988,71 @@ def test_steps_keep_their_order_and_done_flags(repo):
     assert len({s["id"] for s in steps}) == 3
 
 
+def test_the_documents_of_a_step_keep_their_order_and_stay_with_their_step(repo):
+    tid = new_task(
+        repo,
+        "x",
+        steps=[
+            {"title": "א", "documents": [r"C:\docs\b.docx", r"\\server\share\folder"]},
+            {"title": "ב"},
+            {"title": "ג", "documents": ["C:/c.xlsx"]},
+        ],
+    )
+    steps = repo.get_task(tid)["steps"]
+    assert [s["documents"] for s in steps] == [[r"C:\docs\b.docx", r"\\server\share\folder"], [], ["C:/c.xlsx"]]
+
+
+def test_step_documents_are_stripped_and_a_repeated_location_is_kept_once(repo):
+    documents = ["  C:/a.docx ", "", "   ", "c:/A.DOCX", "C:/b.docx"]
+    tid = new_task(repo, "x", steps=[{"title": "א", "documents": documents}])
+    assert repo.get_task(tid)["steps"][0]["documents"] == ["C:/a.docx", "C:/b.docx"]
+
+
+def test_saving_again_replaces_the_documents_and_a_removed_step_takes_its_documents(repo):
+    tid = new_task(repo, "x", steps=[{"title": "א", "documents": ["C:/1"]}, {"title": "ב", "documents": ["C:/2"]}])
+    task = repo.get_task(tid)
+    task["steps"][0]["documents"].append("C:/3")  # as the dialog gives them back
+    repo.save_task(task, task["participants"], task["steps"][:1])  # step "ב" is removed
+    assert [s["documents"] for s in repo.get_task(tid)["steps"]] == [["C:/1", "C:/3"]]
+    assert repo.conn.execute("SELECT COUNT(*) FROM step_document").fetchone()[0] == 2  # nothing left of "ב"
+    repo.save_task({"id": tid, "title": "x"}, [], [{"title": "א"}])  # a save with no "documents" clears them
+    assert repo.get_task(tid)["steps"][0]["documents"] == []
+    assert repo.conn.execute("SELECT COUNT(*) FROM step_document").fetchone()[0] == 0
+
+
+def test_the_documents_of_a_dropped_blank_titled_step_go_with_it(repo):
+    tid = new_task(repo, "x", steps=[{"title": "  ", "documents": ["C:/gone"]}, {"title": "ב"}])
+    assert [s["documents"] for s in repo.get_task(tid)["steps"]] == [[]]  # not attached to the next step
+    assert repo.conn.execute("SELECT COUNT(*) FROM step_document").fetchone()[0] == 0
+
+
+def test_the_documents_of_done_and_open_steps_are_saved_with_their_flags(repo):
+    steps = [{"title": "א", "done": True, "documents": ["C:/1"]}, {"title": "ב", "done": False, "documents": ["C:/2"]}]
+    tid = new_task(repo, "x", steps=steps)
+    assert [(s["done"], s["documents"]) for s in repo.get_task(tid)["steps"]] == [(True, ["C:/1"]), (False, ["C:/2"])]
+
+
+def test_documents_keep_their_order_when_it_is_not_alphabetical(repo):
+    paths = ["C:/z", "C:/a", "C:/m"]
+    tid = new_task(repo, "x", steps=[{"title": "א", "documents": paths}])
+    assert repo.get_task(tid)["steps"][0]["documents"] == paths
+
+
+def test_the_documents_of_other_tasks_are_untouched(repo):
+    first = new_task(repo, "ראשונה", steps=[{"title": "שלב", "documents": ["C:/first"]}])
+    second = new_task(repo, "שנייה", steps=[{"title": "שלב", "documents": ["C:/second"]}])
+    repo.save_task({"id": first, "title": "ראשונה"}, [], [{"title": "אחר", "documents": ["C:/other"]}])
+    assert repo.get_task(second)["steps"][0]["documents"] == ["C:/second"]
+    assert repo.get_task(first)["steps"][0]["documents"] == ["C:/other"]
+
+
+def test_deleting_a_task_deletes_the_documents_of_its_steps(repo):
+    tid = new_task(repo, "x", steps=[{"title": "שלב", "documents": ["C:/a", "C:/b"]}])
+    with repo.conn:  # the program only archives tasks; a real delete must still leave nothing behind
+        repo.conn.execute("DELETE FROM task WHERE id = ?", (tid,))
+    assert repo.conn.execute("SELECT COUNT(*) FROM step_document").fetchone()[0] == 0
+
+
 def test_steps_are_replaced_and_blank_titles_dropped(repo):
     tid = new_task(repo, "x", steps=[{"title": "ישן 1"}, {"title": "ישן 2"}])
     repo.save_task(

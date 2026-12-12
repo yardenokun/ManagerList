@@ -8,7 +8,7 @@ Requirements: `docs/PHASE1_SPEC.md` (the user's words; they win over this file).
   dependency injection, event buses, "managers", config frameworks. If a helper has one caller, inline it.
   Target: the whole app in about 15 modules, none above ~700 lines, readable by an engineer who knows Python.
   **This target is exceeded and is not edited here.** Before stage 1.0 the package already had 20 modules (not counting
-  `__init__.py` and `main.py`) and `ui/task_dialog.py` has 812 lines; stage 1.0 adds three more (`winfile.py` about 280 lines, `probe.py` about 980,
+  `__init__.py` and `main.py`) and `ui/task_dialog.py` has about 960 lines; stage 1.0 adds three more (`winfile.py` about 280 lines, `probe.py` about 980,
   `ui/probe_dialog.py` about 390), 23 in all; `probe.py` is now the largest module of the package. `docs/PHASE2_PLAN.md` section 7 lists raising the budget among the rule amendments the
   owner still has to approve (before stage 1.3).
 - **No future code.** Nothing for phases 2+ (no workflow/approval/Gantt/AI/email/resources tables, no empty
@@ -46,7 +46,7 @@ manager_ist/
   ui/donut.py                 DonutChart widget
   ui/dashboard.py             DashboardPage
   ui/tasks_page.py            TasksPage
-  ui/task_dialog.py           TaskDialog (add / edit)
+  ui/task_dialog.py           TaskDialog (add / edit): form + tabs on one side, the steps with their documents always visible beside it
   ui/settings_page.py         SettingsPage (12 sections, behind an optional password lock screen)
   ui/settings_lists.py        the list editors the settings sections are made of
   ui/excel_ui.py              import wizard, export/refresh dialogs
@@ -78,7 +78,7 @@ No administrator rights are needed anywhere: the exe's manifest is `asInvoker` (
 program writes only to the chosen workspace folder, `%LOCALAPPDATA%\Manager-ist` and `%TEMP%` (PyInstaller's unpacking),
 plus the probe's small test files in the folders the user points it at (section 9).
 
-## 3. Database (`db.py`, user_version = 2, application_id = 0x52444D31)
+## 3. Database (`db.py`, user_version = 3, application_id = 0x52444D31)
 Pragmas on every connection: `foreign_keys=ON`, `journal_mode=DELETE` (no -wal files: friendlier to cloud/network
 folders), `synchronous=FULL`, `busy_timeout=5000`. Connections are used on the GUI thread only. Dates are ISO
 `YYYY-MM-DD` text guarded by `CHECK(x IS NULL OR date(x) IS x)`; timestamps `YYYY-MM-DDTHH:MM:SS` local time text.
@@ -110,8 +110,14 @@ task_person(task_id REFERENCES task ON DELETE CASCADE, person_id REFERENCES pers
                                                                    -- additional participants (not the responsible one)
 task_step(id, task_id REFERENCES task ON DELETE CASCADE, position INTEGER NOT NULL, title TEXT NOT NULL,
           done INTEGER NOT NULL DEFAULT 0 CHECK(done IN (0,1)))
+step_document(id, step_id REFERENCES task_step ON DELETE CASCADE, position INTEGER NOT NULL,
+              path TEXT NOT NULL CHECK(trim(path) <> ''))        -- the documents and folders linked to a step
 ```
-Create indexes only where a query needs them (task.status_id, task.current_due, task_step.task_id).
+`step_document.path` is a location only, like `task.folder`: it is stored as typed or picked, never checked, read,
+copied or opened by the program except through "פתיחה" (Explorer on the folder, never the file). `save_task` replaces
+the steps of a task together with their documents (a step gets a new id on every save), so documents always travel
+with the list of steps; deleting a step or a task deletes its documents.
+Create indexes only where a query needs them (task.status_id, task.current_due, task_step.task_id, step_document.step_id).
 **Defaults seeded into every new workspace (configuration, not data):** 6 statuses (טרם החל / ממתין לאישור / בתהליך /
 מעוכב / הושלם / בוטל with kinds not_started / waiting / in_progress / blocked / done / cancelled), 5 priorities (מיידי,
 גבוה, בינוני, נמוך, ללא דחיפות), the 10 starter task types of spec §14 with the 6 default steps for ניהול ניסויים, `warn_days=3`,
@@ -123,7 +129,8 @@ only `create` uses `mode=rwc`, and only for a path that does not exist yet (buil
 integrity-check, then `os.replace`/rename).
 **Schema versions.** `SCHEMA` always describes the newest version (new workspaces get it directly); `db._UPGRADES` maps
 each version to the statements that turn the previous one into it. Version 1 -> 2 added `task.enterer_id` (nullable,
-so every old row stays valid) and its index. `open_workspace` upgrades an older database in place through
+so every old row stays valid) and its index; version 2 -> 3 added the `step_document` table and its index (no old row
+changes). `open_workspace` upgrades an older database in place through
 `db.upgrade(conn, before)`: `BEGIN IMMEDIATE` first (a locked or write-protected file fails here, before anything is
 copied), the version is read inside that lock (an instance that lost a race finds the work done), then `before(version)`
 makes the copy `backups\old-v<old>-<time>.db` through a second connection (short name, because every file in `backups\`
@@ -134,8 +141,9 @@ path (None when nothing was upgraded); the launcher names it in a notice, becaus
 numbered backups. The workbook is marked stale before the change. `check_workspace` accepts versions 1..USER_VERSION and
 refuses newer ones, so an older program never opens an upgraded workspace. The copy runs on the GUI thread, once in the
 life of a workspace (not measured on a large database or a network folder). Tests build their version-1 database from
-`tests/frozen_schema_v1.sql`, a frozen copy of the old schema, so the next schema change needs a version 3 entry in
-`_UPGRADES` and its own test, and nothing else.
+`tests/frozen_schema_v1.sql`, a frozen copy of the old schema, and a version-2 database from that file plus
+`_UPGRADES[2]` (never by editing the current schema), so the next schema change needs a version 4 entry in `_UPGRADES`
+and its own test, and nothing else.
 
 ## 4. Repository API (`repo.py`)
 `Repo(conn, on_change=None)`; every committed write calls `on_change()` (the context uses it to refresh the UI and to
@@ -162,9 +170,10 @@ type_steps(type_id) -> list[str];  set_type_steps(type_id, titles: list[str])   
 usage_count(table, item_id) -> int               # tasks that reference it (UI warns before archiving)
 # tasks
 all_tasks(today: date, warn_days: int | None = None) -> list[logic.TaskRow]   # every task incl. archived, derived fields set
-get_task(task_id) -> dict      # task columns + "participants": [person ids] + "steps": [{"id","title","done"}]
+get_task(task_id) -> dict      # task columns + "participants": [person ids] + "steps": [{"id","title","done","documents"}]
 save_task(data: dict, participants: list[int], steps: list[dict]) -> int   # insert when data has no "id", else update
-                               # steps: [{"title": str, "done": bool}] in display order (replaces the task's steps)
+                               # steps: [{"title": str, "done": bool, "documents": [path, ...]}] in display order (replaces
+                               # the task's steps and their documents; "documents" may be left out)
 set_task_done(task_id)                    # status := first non-archived status of kind 'done'; completed_date := today if empty
 set_step_done(step_id, done: bool)
 set_task_archived(task_id, flag: bool)
@@ -186,7 +195,7 @@ class Workspace:  folder, db_path, workbook_path, backup_dir, conn, repo, prefs 
 create_workspace(parent_dir: str, name: str) -> Workspace    # creates <parent_dir>/<name>; refuses an existing non-empty
                                                              # folder; invalid Windows file-name characters -> UserError
 check_workspace(folder: str) -> None                         # ALL validation (folder exists and is readable, workspace.db present,
-                                                             # SQLite header, application_id, user_version <= 2, quick_check on a
+                                                             # SQLite header, application_id, user_version <= USER_VERSION, quick_check on a
                                                              # short-lived connection); raises UserError(Hebrew). Thread-safe: the
                                                              # launcher calls it in a worker thread before opening
 open_workspace(folder: str) -> Workspace                     # check_workspace + connect (GUI thread); never creates a database;
@@ -250,6 +259,10 @@ Network/sync paths: warn with a confirmation (default = cancel); never silently 
 - RTL: `app.setLayoutDirection(Qt.RightToLeft)`, locale he_IL; sidebar on the right; forms right-aligned; table
   headers right-aligned; Hebrew text never reversed by hand. Paths, file names, ids and e-mail like values are shown
   left-to-right through `widgets.ltr()` / `LtrLabel` / `LtrLineEdit` (display only - never store isolate characters).
+  A path inside a list row (the documents of a step) goes through `widgets.path_text()` instead, which puts a
+  left-to-right mark after every backslash so that Hebrew folder names keep their order; the row carries the exact path
+  in its data. An icon that must stay coloured when its row is selected gets its own `QIcon.Mode.Selected` pixmap (copy
+  the cached `icon()` first: it is one shared object).
 - Qt pitfalls we already paid for: (1) `QDateEdit` shows `yyyy/MM/dd` under RTL -> force the field LeftToRight
   *before* `setDisplayFormat("dd/MM/yyyy")`; (2) digit-only or Latin-only QLabel text jumps to the wrong edge in RTL
   -> set alignment explicitly; (3) never call `QTableView.selectRow`/`selectColumn` in RTL (blank selection) -> use

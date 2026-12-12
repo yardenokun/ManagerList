@@ -38,7 +38,9 @@ from manager_ist.ui import widgets  # noqa: E402
 from manager_ist.ui.app import apply_theme, configure_application  # noqa: E402
 from manager_ist.ui.context import AppContext  # noqa: E402
 
-HELPERS = ("say", "ask", "error", "choose", "ask_text", "pick_folder", "pick_open_file", "pick_save_file")
+HELPERS = (
+    "say", "ask", "error", "choose", "ask_text", "pick_folder", "pick_open_file", "pick_open_files", "pick_save_file"
+)  # fmt: skip
 
 
 class Dialogs:

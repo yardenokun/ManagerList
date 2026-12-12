@@ -1,7 +1,8 @@
 """TaskDialog: add a task or edit an existing one (spec section 12).
 
 What may be saved is decided by Repo.save_task; the dialog shows its UserError under the form and stays open.
-The dialog's own logic is convenience only: defaults, fields that fill themselves in, and the steps list.
+The dialog's own logic is convenience only: defaults, fields that fill themselves in, and the steps list with the
+documents of each step. The form (title, essentials, tabs) is on one side and the steps are always visible beside it.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ import os
 from itertools import pairwise
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -108,11 +110,31 @@ def _set_items(
 
 # ------------------------------------------------------------------------------------------------ steps
 
+DOCUMENTS = Qt.ItemDataRole.UserRole  # what a step item carries besides its title: its documents and folders
+LOCATION = Qt.ItemDataRole.UserRole  # what a document item carries: the stored path (its text is for display)
+
+
+def _marker(has_documents: bool) -> QIcon:
+    """The icon that marks a step with documents. The other steps get a blank one of the same size, so every title
+    starts at the same place; the marker keeps its colour on the selected row."""
+    if not has_documents:
+        blank = QPixmap(48, 48)  # the size of icon(): 24 px at twice the resolution
+        blank.fill(Qt.GlobalColor.transparent)
+        blank.setDevicePixelRatio(2)
+        return QIcon(blank)
+    marker = QIcon(icon("file"))  # a copy: icon() hands out one shared object
+    marker.addPixmap(marker.pixmap(QSize(24, 24), 2.0), QIcon.Mode.Selected)
+    return marker
+
 
 class StepsEditor(QWidget):
-    """The execution steps of a task: tick off, rename in place, add, remove, reorder; shows the progress."""
+    """The execution steps of a task, each with its own documents and folders.
 
-    changed = Signal()  # the user changed the list
+    Steps are ticked off, renamed in place, added, removed and reordered. The lower list belongs to the selected
+    step. Only locations are kept: no file is read, copied or looked up (a path may lie on a share that is gone).
+    """
+
+    changed = Signal()  # the user changed the steps or the documents of a step
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -125,16 +147,38 @@ class StepsEditor(QWidget):
         self.list = QListWidget()
         self.list.setEditTriggers(QListWidget.EditTrigger.DoubleClicked | QListWidget.EditTrigger.EditKeyPressed)
         self.list.itemChanged.connect(lambda _item: self._edited())  # ticked or renamed
-        self.list.currentRowChanged.connect(self._update_buttons)
+        self.list.currentRowChanged.connect(lambda _row: self._show_documents())
         self.add_button = _button("הוספה", "plus")
         self.add_button.clicked.connect(self.add)
-        self.remove_button = _button("הסרה", "trash")
-        self.remove_button.clicked.connect(self.remove)
-        self.up_button = _button("הזזה למעלה", "arrow-up")
-        self.up_button.clicked.connect(lambda: self.move(-1))
-        self.down_button = _button("הזזה למטה", "arrow-down")
-        self.down_button.clicked.connect(lambda: self.move(1))
+        self.remove_button = make_tool_button("trash", "הסרת השלב", self.remove)
+        self.up_button = make_tool_button("arrow-up", "הזזת השלב למעלה", lambda: self.move(-1))
+        self.down_button = make_tool_button("arrow-down", "הזזת השלב למטה", lambda: self.move(1))
 
+        self.list.setAccessibleName("שלבי ביצוע")
+        self.documents_label = QLabel()
+        self.documents = QListWidget()  # a path is shown left to right, shortened in the middle when it is long
+        self.documents.setAccessibleName("מסמכים ותיקיות של השלב הנבחר")
+        self.documents.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.documents.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.documents.currentRowChanged.connect(self._update_buttons)
+        self.documents.itemDoubleClicked.connect(self.open_document)
+        self.add_document_button = _button("הוספת מסמכים", "file")
+        self.add_document_button.clicked.connect(self._pick_documents)
+        self.add_folder_button = _button("הוספת תיקייה", "folder")
+        self.add_folder_button.clicked.connect(self._pick_folder)
+        self.open_document_button = _button("פתיחה", "folder-open")
+        self.open_document_button.setToolTip("פותח את התיקייה, או את התיקייה שבה נמצא המסמך")
+        self.open_document_button.clicked.connect(lambda: self.open_document(self.documents.currentItem()))
+        self.remove_document_button = _button("הסרה מהשלב", "trash")
+        self.remove_document_button.setToolTip("מסיר את הקישור בלבד. המסמך או התיקייה עצמם לא נמחקים")
+        self.remove_document_button.clicked.connect(self.remove_document)
+
+        heading = QLabel("שלבי ביצוע")
+        heading.setObjectName("subheading")
+        title_row = QHBoxLayout()
+        title_row.addWidget(heading)
+        title_row.addStretch(1)
+        title_row.addWidget(self.progress_label)
         add_row = QHBoxLayout()
         add_row.addWidget(self.new_step, 1)
         add_row.addWidget(self.add_button)
@@ -142,34 +186,46 @@ class StepsEditor(QWidget):
         for button in (self.remove_button, self.up_button, self.down_button):
             side.addWidget(button)
         side.addStretch(1)
-        body = QHBoxLayout()
-        body.addWidget(self.list, 1)
-        body.addLayout(side)
+        steps_row = QHBoxLayout()
+        steps_row.addWidget(self.list, 1)
+        steps_row.addLayout(side)
+        buttons = QGridLayout()
+        for index, button in enumerate(
+            (self.add_document_button, self.add_folder_button, self.open_document_button, self.remove_document_button)
+        ):
+            buttons.addWidget(button, index // 2, index % 2)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
-        layout.addWidget(self.progress_label)
+        layout.addLayout(title_row)
         layout.addLayout(add_row)
-        layout.addLayout(body, 1)
+        layout.addLayout(steps_row, 3)
+        layout.addWidget(self.documents_label)
+        layout.addWidget(self.documents, 2)
+        layout.addLayout(buttons)
         self._refresh()
+        self._show_documents()
 
     def steps(self) -> list[dict]:
-        """[{"title", "done"}] in display order (blank titles left out)."""
+        """[{"title", "done", "documents"}] in display order (blank titles left out)."""
         out = []
         for row in range(self.list.count()):
             item = self.list.item(row)
             if item.text().strip():
-                out.append({"title": item.text().strip(), "done": item.checkState() == Qt.CheckState.Checked})
+                done = item.checkState() == Qt.CheckState.Checked
+                out.append({"title": item.text().strip(), "done": done, "documents": self._documents_of(item)})
         return out
 
     def set_steps(self, steps: list[dict]) -> None:
-        """Replaces the list (not a change made by the user)."""
+        """Replaces the list (not a change made by the user) and selects the first step."""
         self.list.blockSignals(True)
         self.list.clear()
         for step in steps:
-            self.list.addItem(self._item(step["title"], step.get("done", False)))
+            self.list.addItem(self._item(step["title"], step.get("done", False), step.get("documents", [])))
         self.list.blockSignals(False)
         self._refresh()
+        self.list.setCurrentRow(0)  # no step yet: nothing happens
+        self._show_documents()
 
     def set_status_kind(self, kind: str) -> None:
         self.status_kind = kind
@@ -180,24 +236,36 @@ class StepsEditor(QWidget):
         have = {logic.norm(step["title"]) for step in self.steps()}
         new = [t for t in titles if logic.norm(t) not in have]
         for title in new:
-            self.list.addItem(self._item(title, False))
+            self.list.addItem(self._item(title, False, []))
         if new:
             self._edited()
 
     @staticmethod
-    def _item(title: str, done: bool) -> QListWidgetItem:
+    def _item(title: str, done: bool, documents: list[str]) -> QListWidgetItem:
         item = QListWidgetItem(title)
         flags = Qt.ItemFlag
         item.setFlags(flags.ItemIsEnabled | flags.ItemIsSelectable | flags.ItemIsUserCheckable | flags.ItemIsEditable)
         item.setCheckState(Qt.CheckState.Checked if done else Qt.CheckState.Unchecked)
         item.setSizeHint(QSize(0, ROW_HEIGHT))
+        StepsEditor._set_documents(item, documents)
         return item
+
+    @staticmethod
+    def _documents_of(item: QListWidgetItem) -> list[str]:
+        return list(item.data(DOCUMENTS) or [])
+
+    @staticmethod
+    def _set_documents(item: QListWidgetItem, documents: list[str]) -> None:
+        """Stores the documents of a step; a step that has some shows a document icon."""
+        item.setData(DOCUMENTS, documents)
+        item.setIcon(_marker(bool(documents)))
+        item.setToolTip(f"מסמכים ותיקיות בשלב: {len(documents)}" if documents else "")
 
     def add(self) -> None:
         title = self.new_step.text().strip()
         if not title:
             return
-        self.list.addItem(self._item(title, False))
+        self.list.addItem(self._item(title, False, []))
         self.list.setCurrentRow(self.list.count() - 1)
         self.new_step.clear()
         self._edited()
@@ -217,6 +285,64 @@ class StepsEditor(QWidget):
         self.list.blockSignals(False)
         self.list.setCurrentRow(row + delta)
         self._edited()
+
+    # ------------------------------------------------------------------------------ documents of the selected step
+
+    def add_documents(self, paths: list[str]) -> None:
+        """Links documents or folders to the selected step; one that is linked already is not added twice."""
+        item = self.list.currentItem()
+        if item is None:
+            return
+        before = self._documents_of(item)
+        after = logic.clean_paths(before + paths)
+        if after != before:
+            self._store(item, after, select=len(after) - 1)
+
+    def remove_document(self) -> None:
+        """Unlinks the selected document or folder from the selected step (the file itself stays where it is)."""
+        item, row = self.list.currentItem(), self.documents.currentRow()
+        if item is not None and row >= 0:
+            documents = self._documents_of(item)
+            del documents[row]
+            self._store(item, documents, select=min(row, len(documents) - 1))
+
+    def open_document(self, item: QListWidgetItem | None) -> None:
+        """Shows the folder of a listed document (or the folder itself) in Explorer; a file is never opened."""
+        if item is not None:
+            widgets.open_folder_in_explorer(self, item.data(LOCATION))
+
+    def _store(self, item: QListWidgetItem, documents: list[str], select: int) -> None:
+        self.list.blockSignals(True)  # one change, not one per property
+        self._set_documents(item, documents)
+        self.list.blockSignals(False)
+        self._show_documents()
+        self.documents.setCurrentRow(select)
+        self._edited()
+
+    def _start_folder(self) -> str | None:
+        """Where a picker starts: the folder of the document added last to this step."""
+        documents = self._documents_of(self.list.currentItem())
+        return os.path.dirname(documents[-1]) if documents else None
+
+    def _pick_documents(self) -> None:
+        self.add_documents(widgets.pick_open_files(self, "בחירת מסמכים לשלב", "כל הקבצים (*.*)", self._start_folder()))
+
+    def _pick_folder(self) -> None:
+        path = widgets.pick_folder(self, "בחירת תיקייה לשלב", self._start_folder())
+        if path:
+            self.add_documents([path])
+
+    def _show_documents(self) -> None:
+        """Lists the documents of the selected step, as the locations that were saved (nothing is looked up)."""
+        item = self.list.currentItem()
+        self.documents.clear()
+        for path in self._documents_of(item) if item is not None else []:
+            row = QListWidgetItem(widgets.path_text(path))
+            row.setData(LOCATION, path)
+            row.setToolTip(widgets.path_text(path))
+            row.setSizeHint(QSize(0, ROW_HEIGHT))
+            self.documents.addItem(row)
+        self._update_buttons()
 
     def _edited(self) -> None:
         self.touched = True
@@ -238,6 +364,15 @@ class StepsEditor(QWidget):
         self.remove_button.setEnabled(row >= 0)
         self.up_button.setEnabled(row > 0)
         self.down_button.setEnabled(0 <= row < count - 1)
+        self.documents_label.setText(
+            "מסמכים ותיקיות של השלב הנבחר" if row >= 0
+            else "יש לבחור שלב כדי לצרף לו מסמכים ותיקיות" if count
+            else "יש להוסיף שלב כדי לצרף לו מסמכים ותיקיות"
+        )  # fmt: skip
+        for button in (self.add_document_button, self.add_folder_button):
+            button.setEnabled(row >= 0)
+        for button in (self.open_document_button, self.remove_document_button):
+            button.setEnabled(self.documents.currentRow() >= 0)
 
 
 # ------------------------------------------------------------------------------------------------ dialog
@@ -260,8 +395,8 @@ class TaskDialog(QDialog):
         self.setWindowTitle("הוספת משימה" if task_id is None else f"עריכת משימה #{task_id}")
         self.setModal(True)
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowMinMaxButtonsHint)
-        self.setMinimumSize(780, 600)
-        self.resize(900, 640)
+        self.setMinimumSize(1000, 620)
+        self.resize(1100, 680)
         self._statuses = {s["id"]: s for s in self.repo.list_items("status", include_archived=True)}
         self._people = {p["id"]: p for p in self.repo.list_people(include_archived=True)}
         self._build()
@@ -296,6 +431,8 @@ class TaskDialog(QDialog):
         self.steps = StepsEditor()
         self.copy_steps = QCheckBox("העתק שלבי ברירת מחדל של סוג המשימה")
         self.copy_steps.setChecked(True)
+        self.copy_button = _button("העתק שלבי ברירת מחדל", "copy")
+        self.copy_button.clicked.connect(self._copy_default_steps)
         self.due_note = QLabel()
         self.due_note.setObjectName("muted")
         for combo in self.combos.values():
@@ -311,7 +448,6 @@ class TaskDialog(QDialog):
         self.tabs.addTab(self._details_tab(), "פרטים")
         self.tabs.addTab(self._people_tab(), "אחריות")
         self.tabs.addTab(self._dates_tab(), "תאריכים")
-        self.tabs.addTab(self._steps_tab(), "שלבי ביצוע")
         self.tabs.addTab(self._notes_tab(), "הערות")
 
         self.message = QLabel()  # error (red), warning (amber) or "saved" (green); never takes extra room
@@ -334,8 +470,15 @@ class TaskDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 12)
         layout.setSpacing(12)
-        layout.addLayout(self._essentials())
-        layout.addWidget(self.tabs, 1)
+        form = QVBoxLayout()  # the right-hand column of this right-to-left window
+        form.setSpacing(12)
+        form.addLayout(self._essentials())
+        form.addWidget(self.tabs, 1)
+        columns = QHBoxLayout()
+        columns.setSpacing(16)
+        columns.addLayout(form, 3)
+        columns.addLayout(self._steps_column(), 2)
+        layout.addLayout(columns, 1)
         layout.addWidget(self.message)
         layout.addLayout(buttons)
         if self.task_id is not None:  # these exist only for a new task (hidden after they are in the layout)
@@ -367,7 +510,8 @@ class TaskDialog(QDialog):
         self._pair(grid, row, column, LABELS[field], self.combos.get(field) or self.dates[field])
 
     def _essentials(self) -> QGridLayout:
-        """What is always visible: title, type, responsible, current due date, priority, status, folder or document."""
+        """What is always visible on the form side: title, type, responsible, current due date, priority, status,
+        folder or document."""
         grid = self._grid()
         self.title.setAccessibleName("שם המשימה")
         title_label = QLabel(f'שם המשימה <span style="color:{COLORS["danger"]}">*</span>')
@@ -383,12 +527,13 @@ class TaskDialog(QDialog):
         grid.addWidget(self.due_note, 3, 2, 1, 2)
         caption = QLabel("תיקייה או מסמך")
         caption.setBuddy(self.folder)
-        folder_row = QHBoxLayout()
-        folder_row.addWidget(self.folder, 1)
+        folder_buttons = QHBoxLayout()  # under the path: the form column is too narrow for all of them in one row
         for button in (self.document_button, self.browse_button, self.create_folder_button, self.open_button):
-            folder_row.addWidget(button)
+            folder_buttons.addWidget(button)
+        folder_buttons.addStretch(1)
         grid.addWidget(caption, 4, 0)
-        grid.addLayout(folder_row, 4, 1, 1, 3)
+        grid.addWidget(self.folder, 4, 1, 1, 3)
+        grid.addLayout(folder_buttons, 5, 1, 1, 3)
         return grid
 
     def _details_tab(self) -> QWidget:
@@ -433,18 +578,17 @@ class TaskDialog(QDialog):
         grid.setRowStretch(3, 1)
         return page
 
-    def _steps_tab(self) -> QWidget:
-        page = QWidget()
-        self.copy_button = _button("העתק שלבי ברירת מחדל", "copy")
-        self.copy_button.clicked.connect(self._copy_default_steps)
-        bottom = QHBoxLayout()
-        bottom.addWidget(self.copy_steps)
-        bottom.addStretch(1)
-        bottom.addWidget(self.copy_button)
-        layout = QVBoxLayout(page)
-        layout.addWidget(self.steps, 1)
-        layout.addLayout(bottom)
-        return page
+    def _steps_column(self) -> QVBoxLayout:
+        """The steps with their documents, always visible, and the way to copy the default steps of the type."""
+        column = QVBoxLayout()
+        column.setSpacing(8)
+        column.addWidget(self.steps, 1)
+        column.addWidget(self.copy_steps)
+        copy_row = QHBoxLayout()
+        copy_row.addWidget(self.copy_button)
+        copy_row.addStretch(1)  # first in a right-to-left row = the right side, under the box
+        column.addLayout(copy_row)
+        return column
 
     def _notes_tab(self) -> QWidget:
         page = QWidget()
@@ -464,9 +608,10 @@ class TaskDialog(QDialog):
             combos["issuer_id"], self.add_issuer_button, combos["enterer_id"], self.add_enterer_button,
             self.participant_search, self.participants,
             dates["received_date"], dates["start_date"], dates["original_due"], dates["completed_date"],
-            steps.new_step, steps.add_button, steps.list, steps.remove_button, steps.up_button,
-            steps.down_button, self.copy_steps, self.copy_button,
             self.notes,
+            steps.new_step, steps.add_button, steps.list, steps.remove_button, steps.up_button, steps.down_button,
+            steps.documents, steps.add_document_button, steps.add_folder_button, steps.open_document_button,
+            steps.remove_document_button, self.copy_steps, self.copy_button,
             self.save_button, self.save_more_button, self.cancel_button,
         ]  # fmt: skip
         chain = []
@@ -740,8 +885,8 @@ class TaskDialog(QDialog):
         return data, people, self.steps.steps()
 
     def _location_chosen(self) -> bool:
-        """A task with no folder or document: asks whether it has documents. Not every task needs one.
-        True = go on saving (a document or folder is linked now, or the task has none)."""
+        """A task with no folder, document or step documents: asks whether it has documents. Not every task needs
+        one. True = go on saving (a document or folder is linked now, or the task has none)."""
         answer = widgets.choose(
             self, "למשימה אין תיקייה או מסמך.\nהאם יש מסמכים למשימה?",
             ["בחירת מסמך...", "יצירת תיקייה למשימה...", "אין מסמכים"], default=2,
@@ -755,8 +900,10 @@ class TaskDialog(QDialog):
         return bool(self.folder.text().strip())
 
     def _save(self, add_another: bool) -> None:
+        self.steps.add()  # a step that was typed but not added yet is not lost
         data, participants, steps = self._collect()
-        if data["title"].strip() and not data["folder"].strip() and not self._location_chosen():
+        has_documents = any(step["documents"] for step in steps)
+        if data["title"].strip() and not data["folder"].strip() and not has_documents and not self._location_chosen():
             self.folder.setFocus()
             return
         data["folder"] = self.folder.text()  # the prompt may have set it
@@ -793,7 +940,8 @@ class TaskDialog(QDialog):
 
     def reject(self) -> None:
         """Closes without saving; asks first when the form holds changes."""
-        if self._collect() != self._initial and not widgets.ask(
+        changed = self._collect() != self._initial or bool(self.steps.new_step.text().strip())  # typed, not added
+        if changed and not widgets.ask(
             self, "יש שינויים שלא נשמרו. לסגור את החלון ולוותר עליהם?", yes="סגירה ללא שמירה", no="המשך עריכה"
         ):
             return

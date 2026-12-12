@@ -16,7 +16,7 @@ from pathlib import Path
 from manager_ist import logic
 
 APPLICATION_ID = 0x52444D31  # "RDM1": tells our workspace databases apart from every other SQLite file
-USER_VERSION = 2
+USER_VERSION = 3
 
 _DATE_OK = "CHECK ({col} IS NULL OR date({col}) IS {col})"
 
@@ -101,6 +101,13 @@ SCHEMA = (
         done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1))
     ) STRICT;
 
+    CREATE TABLE step_document (
+        id INTEGER PRIMARY KEY,
+        step_id INTEGER NOT NULL REFERENCES task_step(id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        path TEXT NOT NULL CHECK (trim(path) <> '')
+    ) STRICT;
+
     CREATE INDEX task_status ON task(status_id);
     CREATE INDEX task_current_due ON task(current_due);
     CREATE INDEX task_responsible ON task(responsible_id);
@@ -108,6 +115,7 @@ SCHEMA = (
     CREATE INDEX task_enterer ON task(enterer_id);
     CREATE INDEX task_person_person ON task_person(person_id);
     CREATE INDEX task_step_task ON task_step(task_id);
+    CREATE INDEX step_document_step ON step_document(step_id);
     """
 )
 
@@ -218,6 +226,15 @@ _UPGRADES = {
     2: (  # the person who entered the task (the issuer is who gave it)
         "ALTER TABLE task ADD COLUMN enterer_id INTEGER REFERENCES person(id)",
         "CREATE INDEX task_enterer ON task(enterer_id)",
+    ),
+    3: (  # the documents and folders linked to a step of a task (only their locations)
+        """CREATE TABLE step_document (
+            id INTEGER PRIMARY KEY,
+            step_id INTEGER NOT NULL REFERENCES task_step(id) ON DELETE CASCADE,
+            position INTEGER NOT NULL,
+            path TEXT NOT NULL CHECK (trim(path) <> '')
+        ) STRICT""",
+        "CREATE INDEX step_document_step ON step_document(step_id)",
     ),
 }
 

@@ -46,14 +46,14 @@ def test_app_data_is_redirected_away_from_the_real_profile(app_data):
 
 def test_new_database_has_our_identity(conn):
     assert conn.execute("PRAGMA application_id").fetchone()[0] == db.APPLICATION_ID == 0x52444D31
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == db.USER_VERSION == 2
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == db.USER_VERSION == 3
 
 
 def test_new_database_has_exactly_the_expected_tables(conn):
     names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert names == {
         "setting", "subject", "task_type", "priority", "status", "project",
-        "subtopic", "person", "task_type_step", "task", "task_person", "task_step",
+        "subtopic", "person", "task_type_step", "task", "task_person", "task_step", "step_document",
     }  # fmt: skip
 
 
@@ -71,7 +71,7 @@ def test_people_and_tasks_have_no_branch_department_or_group(conn):
 
 def test_all_tables_are_strict(conn):
     strict = {r["name"]: r["strict"] for r in conn.execute("PRAGMA table_list") if r["schema"] == "main"}
-    for name in ("task", "person", "status", "setting", "task_step"):
+    for name in ("task", "person", "status", "setting", "task_step", "step_document"):
         assert strict[name] == 1
 
 
@@ -135,6 +135,7 @@ def test_status_kinds_match_the_logic_module(conn):
         "task",
         "task_person",
         "task_step",
+        "step_document",
     ],
 )
 def test_no_organisational_data_is_hard_coded(conn, table):
@@ -391,6 +392,32 @@ def schema_of(conn):
     return columns, keys, indexes
 
 
+def documents_shape(conn):
+    """The step_document table as an upgrade must reproduce it: its text (so CHECK and STRICT too), the foreign
+    keys, and every index with its text."""
+    def text(name):
+        return " ".join(conn.execute("SELECT sql FROM sqlite_master WHERE name = ?", (name,)).fetchone()[0].split())
+
+    keys = {(r["from"], r["table"], r["on_delete"]) for r in conn.execute("PRAGMA foreign_key_list(step_document)")}
+    indexes = {r["name"]: text(r["name"]) for r in conn.execute("PRAGMA index_list(step_document)")}
+    strict = {r["name"]: r["strict"] for r in conn.execute("PRAGMA table_list")}["step_document"]
+    return text("step_document"), strict, keys, indexes
+
+
+@pytest.fixture
+def make_version_2(make_version_1, tmp_path):
+    """The path of a version-2 database as the previous program wrote it: the frozen version 1 plus the version-2
+    steps (so it stays version 2 whatever the newest schema becomes)."""
+    path = make_version_1(tmp_path) / "workspace.db"
+    conn = sqlite3.connect(path)
+    for statement in db._UPGRADES[2]:
+        conn.execute(statement)
+    conn.execute("PRAGMA user_version = 2")
+    conn.commit()
+    conn.close()
+    return path
+
+
 def test_upgrading_a_version_1_database_gives_the_schema_of_a_new_one(version_1_folder, tmp_path):
     db.create_database(tmp_path / "new.db", "חדשה")
     new = db.connect(tmp_path / "new.db")
@@ -401,6 +428,8 @@ def test_upgrading_a_version_1_database_gives_the_schema_of_a_new_one(version_1_
         assert db.upgrade(old) is True
         assert old.execute("PRAGMA user_version").fetchone()[0] == db.USER_VERSION
         assert schema_of(old) == schema_of(new)  # the same columns, keys and indexes (and what the indexes cover)
+        assert documents_shape(old) == documents_shape(new)  # the chain 1 -> 2 -> 3 is complete, rules and all
+        assert "step_document_step" in documents_shape(old)[3]  # and the index is really there
         assert old.execute("PRAGMA foreign_key_check").fetchall() == []
         assert old.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     finally:
@@ -422,6 +451,72 @@ def test_an_upgrade_keeps_every_row_and_leaves_the_new_field_empty(make_version_
             conn.execute("UPDATE task SET enterer_id = 999")
     finally:
         conn.close()
+
+
+def test_upgrading_version_2_adds_the_step_documents_and_keeps_every_step(make_version_2, tmp_path):
+    db.create_database(tmp_path / "new.db", "חדשה")
+    new, old = db.connect(tmp_path / "new.db"), db.connect(make_version_2)
+    try:
+        assert old.execute("PRAGMA user_version").fetchone()[0] == 2
+        task = old.execute("INSERT INTO task (title, status_id, created_at, updated_at) VALUES ('מ', (SELECT MIN(id) FROM status), 'x', 'x')").lastrowid
+        old.execute("INSERT INTO task_step (task_id, position, title, done) VALUES (?, 1, 'שלב', 1)", (task,))
+        old.commit()
+        assert db.upgrade(old) is True
+        assert tuple(old.execute("SELECT position, title, done FROM task_step").fetchone()) == (1, "שלב", 1)
+        assert old.execute("SELECT COUNT(*) FROM step_document").fetchone()[0] == 0
+        assert documents_shape(old) == documents_shape(new)
+        assert old.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert old.execute("PRAGMA user_version").fetchone()[0] == db.USER_VERSION
+    finally:
+        old.close()
+        new.close()
+
+
+def test_a_failure_in_the_last_step_of_a_chain_changes_nothing(version_1_folder, monkeypatch):
+    conn = db.connect(version_1_folder / "workspace.db")
+    try:
+        last = db.USER_VERSION
+        monkeypatch.setitem(db._UPGRADES, last, (*db._UPGRADES[last], "THIS IS NOT SQL"))  # the earlier steps ran
+        with pytest.raises(sqlite3.Error):
+            db.upgrade(conn)
+        assert conn.in_transaction is False and conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert "enterer_id" not in schema_of(conn)[0]  # version 2 was rolled back too
+        assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'step_document'").fetchall()
+    finally:
+        conn.close()
+
+
+def test_an_upgraded_database_enforces_the_same_rules_as_a_new_one(make_version_2):
+    conn = db.connect(make_version_2)
+    try:
+        db.upgrade(conn)
+        task = conn.execute("INSERT INTO task (title, status_id, created_at, updated_at) VALUES ('מ', (SELECT MIN(id) FROM status), 'x', 'x')").lastrowid
+        step = conn.execute("INSERT INTO task_step (task_id, position, title) VALUES (?, 1, 'שלב')", (task,)).lastrowid
+        for statement, values in (
+            ("INSERT INTO step_document (step_id, position, path) VALUES (?, 1, '  ')", (step,)),  # CHECK
+            ("INSERT INTO step_document (step_id, position, path) VALUES (?, 1, X'4142')", (step,)),  # STRICT: a blob is not text
+            ("INSERT INTO step_document (step_id, position, path) VALUES (999, 1, 'C:/a')", ()),  # no such step
+        ):
+            with pytest.raises(sqlite3.IntegrityError):
+                conn.execute(statement, values)
+    finally:
+        conn.close()
+
+
+def test_a_step_document_needs_a_step_and_a_location_and_goes_with_its_step(conn):
+    task = conn.execute("INSERT INTO task (title, status_id, created_at, updated_at) VALUES ('מ', (SELECT MIN(id) FROM status), 'x', 'x')").lastrowid
+    step = conn.execute("INSERT INTO task_step (task_id, position, title) VALUES (?, 1, 'שלב')", (task,)).lastrowid
+    with pytest.raises(sqlite3.IntegrityError):  # no such step
+        conn.execute("INSERT INTO step_document (step_id, position, path) VALUES (999, 1, 'C:/a')")
+    with pytest.raises(sqlite3.IntegrityError):  # a blank location
+        conn.execute("INSERT INTO step_document (step_id, position, path) VALUES (?, 1, '  ')", (step,))
+    with pytest.raises(sqlite3.IntegrityError):  # no location, no step
+        conn.execute("INSERT INTO step_document (step_id, position, path) VALUES (?, 1, NULL)", (step,))
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO step_document (step_id, position, path) VALUES (NULL, 1, 'C:/a')")
+    conn.execute("INSERT INTO step_document (step_id, position, path) VALUES (?, 1, 'C:/a')", (step,))
+    conn.execute("DELETE FROM task WHERE id = ?", (task,))  # the task, its steps and their documents go together
+    assert conn.execute("SELECT COUNT(*) FROM step_document").fetchone()[0] == 0
 
 
 def test_upgrading_a_current_database_does_nothing_and_does_not_call_before(conn):

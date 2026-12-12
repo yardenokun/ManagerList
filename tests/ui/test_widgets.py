@@ -29,9 +29,10 @@ from manager_ist.ui.widgets import LtrLabel, LtrLineEdit, NullableDateEdit, Sear
 # The real helpers: the autouse `dialogs` fixture replaces the module attributes during every test.
 real_say, real_ask, real_error, real_choose = widgets.say, widgets.ask, widgets.error, widgets.choose
 real_ask_text = widgets.ask_text
-real_pick_folder, real_pick_open_file, real_pick_save_file = (
+real_pick_folder, real_pick_open_file, real_pick_open_files, real_pick_save_file = (
     widgets.pick_folder,
     widgets.pick_open_file,
+    widgets.pick_open_files,
     widgets.pick_save_file,
 )
 
@@ -44,6 +45,14 @@ ISOLATES = "\u2066\u2067\u2068\u2069"
 def test_ltr_wraps_in_isolates():
     assert ltr(r"C:\מחקר\a.db") == "\u2066C:\\מחקר\\a.db\u2069"
     assert ltr(5) == "\u20665\u2069"
+
+
+def test_path_text_puts_a_left_to_right_mark_after_every_backslash():
+    assert widgets.path_text("D:\\מחקר\\ישן\\דוח.docx") == "D:\\\u200eמחקר\\\u200eישן\\\u200eדוח.docx"
+    assert widgets.path_text("\\\\srv\\share") == "\\\u200e\\\u200esrv\\\u200eshare"
+    assert widgets.path_text("no backslash, no change") == "no backslash, no change" and widgets.path_text("") == ""
+    path = "D:\\מחקר\\ישן"
+    assert widgets.path_text(path).replace("\u200e", "") == path  # nothing else is added or lost
 
 
 def test_ltr_label_keeps_the_value_unchanged(qtbot):
@@ -503,6 +512,11 @@ class FakeFileDialog:
         return cls.answer, ""
 
     @classmethod
+    def getOpenFileNames(cls, parent, title, start, name_filter):
+        cls.calls.append(("open-many", title, start, name_filter))
+        return cls.answer, ""
+
+    @classmethod
     def getSaveFileName(cls, parent, title, start, name_filter):
         cls.calls.append(("save", title, start, name_filter))
         return cls.answer, ""
@@ -538,6 +552,18 @@ def test_pick_open_file_returns_a_normal_windows_path(monkeypatch, tmp_path):
     assert calls == [("open", "פתיחה", str(tmp_path), "Excel (*.xlsx)")]
     fake_dialog(monkeypatch, "")
     assert real_pick_open_file(None, "פתיחה", "Excel (*.xlsx)") is None
+
+
+def test_pick_open_files_returns_normal_windows_paths_and_starts_in_a_safe_folder(monkeypatch, tmp_path):
+    chosen = [str(tmp_path / "א.docx").replace("\\", "/"), str(tmp_path / "ב.xlsx").replace("\\", "/")]
+    calls = fake_dialog(monkeypatch, chosen)
+    assert real_pick_open_files(None, "בחירה", "הכול (*.*)", start=str(tmp_path)) == [
+        str(tmp_path / "א.docx"), str(tmp_path / "ב.xlsx")]  # fmt: skip
+    assert calls == [("open-many", "בחירה", str(tmp_path), "הכול (*.*)")]
+    real_pick_open_files(None, "בחירה", "הכול (*.*)", start=r"\\server\share\folder")  # network: not a safe start
+    assert calls[1][2] == str(Path.home())
+    fake_dialog(monkeypatch, [])
+    assert real_pick_open_files(None, "בחירה", "הכול (*.*)") == []  # cancelled
 
 
 def test_pick_save_file_proposes_the_name_and_adds_the_extension(monkeypatch, tmp_path):

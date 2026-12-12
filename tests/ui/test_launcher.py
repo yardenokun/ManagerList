@@ -673,7 +673,7 @@ def test_opening_an_older_workspace_tells_the_user_that_it_was_updated(qtbot, la
         (text,) = dialogs.texts("say")
         assert "עודכנה" in text and "backups" in text and "גרסאות ישנות" in text
         assert opened_ws.upgrade_copy.name in text and opened_ws.upgrade_copy.is_file()  # it names the copy
-        assert opened_ws.conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert opened_ws.conn.execute("PRAGMA user_version").fetchone()[0] == db.USER_VERSION
     finally:
         opened_ws.close()
 

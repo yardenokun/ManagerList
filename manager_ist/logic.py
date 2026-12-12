@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ntpath
 import re
 import secrets
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 
@@ -240,6 +242,21 @@ def safe_folder_name(title: str, limit: int = 80) -> str:
     spaces, no reserved device names, at most `limit` characters. Empty when nothing usable is left."""
     name = " ".join(_FORBIDDEN_IN_NAMES.sub(" ", title or "").split())[:limit].rstrip(" .")
     return f"_{name}" if name.split(".")[0].upper() in _RESERVED_NAMES else name
+
+
+def clean_paths(paths: Iterable[str] | None) -> list[str]:
+    """Locations of documents and folders as they are kept: stripped, blanks dropped, a location that is listed
+    twice (ignoring letter case and the direction of slashes, as Windows does) kept once, in its first place.
+    Nothing is looked up on disk."""
+    seen: set[str] = set()
+    cleaned = []
+    for path in paths or ():
+        path = path.strip()
+        key = ntpath.normcase(path)
+        if path and key not in seen:
+            seen.add(key)
+            cleaned.append(path)
+    return cleaned
 
 
 def norm(text: str) -> str:

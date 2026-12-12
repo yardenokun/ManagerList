@@ -785,6 +785,16 @@ def test_status_kinds_and_labels_are_consistent():
 # ------------------------------------------------------------------------------------------ folder names
 
 
+def test_clean_paths_strips_drops_blanks_and_keeps_a_location_once():
+    assert logic.clean_paths(None) == [] and logic.clean_paths([]) == []
+    assert logic.clean_paths(["  C:/a.docx ", "", "   ", "\t"]) == ["C:/a.docx"]
+    assert logic.clean_paths(["C:/A.docx", "c:/a.DOCX", "C:/b.docx", " C:/A.docx"]) == ["C:/A.docx", "C:/b.docx"]
+    assert logic.clean_paths(iter(["x", "y", "x"])) == ["x", "y"]  # any iterable; the first place wins
+    assert logic.clean_paths(["C:\\a\\b.docx", "C:/a/b.docx", "c:/A\\B.docx"]) == ["C:\\a\\b.docx"]  # slash direction
+    assert logic.clean_paths(["D:\\Straße.docx", "D:\\strasse.docx"]) == ["D:\\Straße.docx", "D:\\strasse.docx"]  # NTFS: two
+    assert logic.clean_paths(["\\\\srv\\share\\א", "\\\\SRV\\share\\א"]) == ["\\\\srv\\share\\א"]  # Hebrew too
+
+
 def test_safe_folder_name_drops_what_windows_forbids():
     assert logic.safe_folder_name('בדיקה: "יציבות" / שלב 2?') == "בדיקה יציבות שלב 2"
     assert logic.safe_folder_name("  שני   רווחים\t וטאב ") == "שני רווחים וטאב"

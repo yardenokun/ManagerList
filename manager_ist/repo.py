@@ -444,7 +444,8 @@ class Repo:
         return rows
 
     def get_task(self, task_id: int) -> dict:
-        """The task's columns plus "participants" (person ids) and "steps" ([{id, title, done}])."""
+        """The task's columns plus "participants" (person ids) and "steps" ([{id, title, done, documents}]: the
+        locations of the documents and folders linked to the step, in order)."""
         row = self.conn.execute("SELECT * FROM task WHERE id = ?", (task_id,)).fetchone()
         if row is None:
             raise UserError("המשימה לא נמצאה")
@@ -455,8 +456,17 @@ class Repo:
         task["participants"] = [r["person_id"] for r in people]
         steps = self.conn.execute(
             "SELECT id, title, done FROM task_step WHERE task_id = ? ORDER BY position, id", (task_id,)
-        )
-        task["steps"] = [{"id": s["id"], "title": s["title"], "done": bool(s["done"])} for s in steps]
+        ).fetchall()
+        documents: dict[int, list[str]] = {}
+        for d in self.conn.execute(
+            "SELECT step_id, path FROM step_document "
+            "WHERE step_id IN (SELECT id FROM task_step WHERE task_id = ?) ORDER BY position, id", (task_id,)
+        ):
+            documents.setdefault(d["step_id"], []).append(d["path"])
+        task["steps"] = [
+            {"id": s["id"], "title": s["title"], "done": bool(s["done"]), "documents": documents.get(s["id"], [])}
+            for s in steps
+        ]
         return task
 
     # ----------------------------------------------------------------------------------------- writing tasks
@@ -464,14 +474,14 @@ class Repo:
     def save_task(self, data: dict, participants: list[int], steps: list[dict]) -> int:
         """Insert a task (no "id" in data) or replace an existing one; returns its id.
 
-        `data` holds the task columns, `participants` the additional people, `steps` [{"title", "done"}] in
-        display order (they replace the task's steps; blank titles are dropped).
+        `data` holds the task columns, `participants` the additional people, `steps` [{"title", "done",
+        "documents"}] in display order (they replace the task's steps and their documents; blank titles and
+        blank or repeated document locations are dropped; "documents" may be left out).
         """
         old = self.get_task(data["id"]) if data.get("id") is not None else None
         row = self._validated_task_row(data, old)
         people = self._validated_participants(participants, row["responsible_id"], old)
         kept = [s for s in steps if (s.get("title") or "").strip()]
-        step_rows = [(i, s["title"].strip(), int(bool(s.get("done")))) for i, s in enumerate(kept, 1)]
         now = _now()
         with self._write():
             if old is None:
@@ -492,11 +502,16 @@ class Repo:
             self.conn.executemany(
                 "INSERT INTO task_person (task_id, person_id) VALUES (?, ?)", [(task_id, p) for p in people]
             )
-            self.conn.execute("DELETE FROM task_step WHERE task_id = ?", (task_id,))
-            self.conn.executemany(
-                "INSERT INTO task_step (task_id, position, title, done) VALUES (?, ?, ?, ?)",
-                [(task_id, *s) for s in step_rows],
-            )
+            self.conn.execute("DELETE FROM task_step WHERE task_id = ?", (task_id,))  # and their documents (cascade)
+            for position, step in enumerate(kept, 1):
+                step_id = self.conn.execute(
+                    "INSERT INTO task_step (task_id, position, title, done) VALUES (?, ?, ?, ?)",
+                    (task_id, position, step["title"].strip(), int(bool(step.get("done")))),
+                ).lastrowid
+                self.conn.executemany(
+                    "INSERT INTO step_document (step_id, position, path) VALUES (?, ?, ?)",
+                    [(step_id, i, path) for i, path in enumerate(logic.clean_paths(step.get("documents")), 1)],
+                )
         return task_id
 
     def _validated_task_row(self, data: dict, old: dict | None) -> dict:

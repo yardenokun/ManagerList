@@ -39,6 +39,12 @@ from manager_ist.ui.app import icon
 # ------------------------------------------------------------------------------------------------ LTR text
 
 
+def path_text(path: str) -> str:
+    """A path as shown in a list: a left-to-right mark after every backslash keeps consecutive Hebrew folder and
+    file names in their order (the bidi rules would reverse them). For display only: never store or copy it."""
+    return path.replace("\\", "\\\u200e")
+
+
 def ltr(text) -> str:
     """`text` wrapped in Unicode isolates so a path, file name or id keeps its left-to-right order inside
     Hebrew text. For display only: never store, copy or export the isolate characters."""
@@ -307,6 +313,12 @@ def pick_open_file(parent, title: str, name_filter: str, start: str | None = Non
     """Native open-file dialog (`name_filter` like 'Excel (*.xlsx)'), started in a safe local folder."""
     path, _ = QFileDialog.getOpenFileName(parent, title, workspace.safe_start_dir(start), name_filter)
     return os.path.normpath(path) if path else None
+
+
+def pick_open_files(parent, title: str, name_filter: str, start: str | None = None) -> list[str]:
+    """Native open-file dialog that lets several files be chosen; an empty list when it is cancelled."""
+    paths, _ = QFileDialog.getOpenFileNames(parent, title, workspace.safe_start_dir(start), name_filter)
+    return [os.path.normpath(path) for path in paths]
 
 
 def pick_save_file(parent, title: str, name_filter: str, default_name: str, start: str | None = None) -> str | None:
