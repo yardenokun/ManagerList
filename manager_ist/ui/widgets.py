@@ -398,8 +398,19 @@ def one_line(text: str) -> str:
     return " ".join(_BIDI_CONTROLS.sub("", text).split())
 
 
+class _RefuseClose(QObject):
+    """Event filter: a window waiting for a worker is not closed (a disabled window still gets the title bar's X)."""
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.Close:
+            event.ignore()
+            return True
+        return False
+
+
 def run_and_wait(parent, fn, *args):
-    """Run fn(*args) in a worker thread and wait for it. The window stays painted but disabled, the cursor busy.
+    """Run fn(*args) in a worker thread and wait for it. The window stays painted but disabled and cannot be
+    closed, the cursor busy.
 
     Returns the result or raises the exception of fn. fn must not touch Qt objects or the sqlite connection.
     """
@@ -415,8 +426,10 @@ def run_and_wait(parent, fn, *args):
 
     window = parent.window() if parent is not None else None
     was_enabled = window.isEnabled() if window is not None else True
+    refuse_close = _RefuseClose()
     if window is not None:
         window.setEnabled(False)
+        window.installEventFilter(refuse_close)
     QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
     try:
         run_in_worker(fn, *args, on_done=stored("result"), on_error=stored("error"))
@@ -424,6 +437,7 @@ def run_and_wait(parent, fn, *args):
     finally:
         QApplication.restoreOverrideCursor()
         if window is not None:
+            window.removeEventFilter(refuse_close)
             window.setEnabled(was_enabled)
     if "error" in outcome:
         raise outcome["error"]

@@ -1435,7 +1435,7 @@ def test_the_step_buttons_and_both_lists_have_names(ctx, org, qtbot):
     e = dlg.steps
     assert e.list.accessibleName() == "שלבי ביצוע" and e.documents.accessibleName() == "מסמכים ותיקיות של השלב הנבחר"
     names = [b.accessibleName() for b in (e.add_button, e.add_document_button, dlg.choose_button)]
-    assert names == ["הוספת שלב", "הוספת מסמכים או תיקייה לשלב", "בחירת תיקייה או מסמך"]
+    assert names == ["הוספת שלב", "הוספת מסמכים או תיקייה לשלב", "בחירת תיקייה"]
     assert [a.text() for a in e.add_document_button.menu().actions()] == ["מסמכים…", "תיקייה…"]
 
 
@@ -1835,14 +1835,14 @@ def test_the_folder_sits_at_the_top_under_the_status(ctx, org, qtbot):
         assert widget.isVisible() and not dlg.tabs.isAncestorOf(widget)  # not inside a tab
         assert status_bottom < widget.mapTo(dlg, QPoint(0, 0)).y() < tabs_top
     caption = next(label for label in dlg.findChildren(QLabel) if label.buddy() is dlg.folder)
-    assert caption.text() == "תיקייה או מסמך"
+    assert caption.text() == "תיקיית המשימה"
     buttons = [widget.mapTo(dlg, QPoint(0, 0)).x() for widget in row[1:]]  # in one row under the path, right to left
     assert buttons == sorted(buttons, reverse=True)
     assert len({widget.mapTo(dlg, QPoint(0, 0)).y() for widget in row[1:]}) == 1
     assert dlg.folder.mapTo(dlg, QPoint(0, 0)).y() < row[1].mapTo(dlg, QPoint(0, 0)).y()
     assert dlg.folder.width() > 150  # the path field takes the free width
-    choices = [action.text() for action in dlg.choose_button.menu().actions()]  # one button, three ways to choose
-    assert choices == ["בחירת מסמך…", "בחירת תיקייה…", "תיקייה חדשה בשם המשימה…"]
+    choices = [action.text() for action in dlg.choose_button.menu().actions()]  # one button, two ways to choose
+    assert choices == ["בחירת תיקייה קיימת…", "תיקייה חדשה בשם המשימה…"]  # no document: only folders
     notes_tab = dlg.tabs.widget(dlg.tabs.count() - 1)
     assert notes_tab.isAncestorOf(dlg.notes) and not notes_tab.isAncestorOf(dlg.folder)
     dlg.hide()
@@ -1886,30 +1886,28 @@ def test_browse_puts_the_chosen_folder_in_the_field(ctx, org, qtbot, dialogs):
     assert starts == [None, "D:\\Data\\מחקר", "D:\\Data\\מחקר"]  # the dialog starts in the current folder
 
 
-def test_saving_without_a_folder_or_document_asks_and_can_save_without(ctx, org, qtbot, dialogs):
+def test_saving_without_a_folder_asks_and_can_save_without(ctx, org, qtbot, dialogs):
     dlg = new_dialog(ctx, qtbot)
-    dlg.title.setText("בלי מסמכים")
-    dialogs.expect("choose", 2)  # "אין מסמכים": not every task needs a folder
+    dlg.title.setText("בלי תיקייה")
+    dialogs.expect("choose", 2)  # "אין תיקייה": not every task needs a folder
     dlg.save_button.click()
     [(name, args, kwargs)] = dialogs.calls
-    assert name == "choose" and args[0] == "למשימה אין תיקייה או מסמך.\nהאם יש מסמכים למשימה?"
-    assert args[1] == ["בחירת מסמך...", "יצירת תיקייה למשימה...", "אין מסמכים"]
-    assert kwargs == {"default": 2}  # Enter means "no documents", it never creates anything
+    assert name == "choose" and args[0] == "למשימה אין תיקייה.\nהאם יש תיקייה למשימה?"
+    assert args[1] == ["בחירת תיקייה קיימת...", "יצירת תיקייה למשימה...", "אין תיקייה"]
+    assert kwargs == {"default": 2}  # Enter means "no folder", it never creates anything
     assert dlg.result() == dlg.DialogCode.Accepted
     assert ctx.repo.get_task(dlg.saved_ids[0])["folder"] == ""
 
 
-def test_the_question_can_link_a_document_and_then_saves(ctx, org, qtbot, dialogs):
+def test_the_question_can_pick_an_existing_folder_and_then_saves(ctx, org, qtbot, dialogs, tmp_path):
     dlg = new_dialog(ctx, qtbot)
-    dlg.title.setText("עם מסמך")
-    document = "D:\\Data\\אלפא\\דוח סופי.docx"
+    dlg.title.setText("עם תיקייה קיימת")
     dialogs.expect("choose", 0)
-    dialogs.expect("pick_open_file", document)
+    dialogs.expect("pick_folder", str(tmp_path))
     dlg.save_button.click()
-    assert [name for name, _, _ in dialogs.calls] == ["choose", "pick_open_file"]
-    assert dialogs.calls[1][1][:2] == ("בחירת מסמך למשימה", "כל הקבצים (*.*)")
-    assert dlg.folder.text() == document
-    assert ctx.repo.get_task(dlg.saved_ids[0])["folder"] == document  # only the location is kept
+    assert [name for name, _, _ in dialogs.calls] == ["choose", "pick_folder"]
+    assert dlg.folder.text() == str(tmp_path)
+    assert ctx.repo.get_task(dlg.saved_ids[0])["folder"] == str(tmp_path)  # only the location is kept
 
 
 def test_the_question_can_make_a_folder_for_the_task_and_then_saves(ctx, org, qtbot, dialogs, tmp_path):
@@ -1929,9 +1927,8 @@ def test_a_cancelled_picker_or_escape_keeps_the_dialog_open(ctx, org, qtbot, dia
     dlg.show()
     qtbot.waitExposed(dlg)
     dlg.title.setText("נשארים בחלון")
-    dialogs.expect("choose", 0, 1, None)  # a document, a folder, then Esc
-    dialogs.expect("pick_open_file", None)  # both pickers are cancelled
-    dialogs.expect("pick_folder", None)
+    dialogs.expect("choose", 0, 1, None)  # an existing folder, a new one, then Esc
+    dialogs.expect("pick_folder", None, None)  # both pickers are cancelled
     for _ in range(3):
         dlg.save_button.click()
         assert dlg.isVisible() and dlg.saved_ids == [] and ctx.tasks() == []
@@ -1972,16 +1969,6 @@ def test_every_task_without_a_location_is_asked_about(ctx, org, qtbot, folder_as
     assert len(folder_asked) == 3
 
 
-def test_choosing_a_document_puts_it_in_the_field(ctx, org, qtbot, dialogs):
-    dlg = new_dialog(ctx, qtbot)
-    dialogs.expect("pick_open_file", "E:\\Docs\\חוזה.pdf", None)
-    dlg.document_action.trigger()
-    assert dlg.folder.text() == "E:\\Docs\\חוזה.pdf"
-    dlg.document_action.trigger()  # cancelled: unchanged
-    assert dlg.folder.text() == "E:\\Docs\\חוזה.pdf"
-    assert dialogs.calls[1][1][2] == "E:\\Docs\\חוזה.pdf"  # the picker starts at the current location
-
-
 def test_a_new_folder_needs_a_title_and_a_failure_is_reported(ctx, org, qtbot, dialogs, tmp_path, monkeypatch):
     dlg = new_dialog(ctx, qtbot)
     dlg.create_folder_action.trigger()  # no title yet: nothing to name the folder after
@@ -1995,7 +1982,9 @@ def test_a_new_folder_needs_a_title_and_a_failure_is_reported(ctx, org, qtbot, d
     monkeypatch.setattr(task_dialog.os, "makedirs", lambda *a, **k: (_ for _ in ()).throw(PermissionError("denied")))
     dlg.create_folder_action.trigger()
     assert dlg.folder.text() == ""
-    assert dialogs.texts("error")[0].startswith("לא ניתן ליצור את התיקייה")
+    text = dialogs.texts("error")[0]
+    assert text.startswith("לא ניתן ליצור את התיקייה")
+    assert widgets.path_text(str(tmp_path / "אין כזו" / "בכלל" / "משימה")) in text  # Hebrew folder names keep their order
 
 
 def test_an_existing_folder_of_that_name_is_linked_not_touched(ctx, org, qtbot, dialogs, tmp_path):

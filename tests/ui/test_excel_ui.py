@@ -13,8 +13,8 @@ from datetime import date, datetime
 
 import pytest
 from openpyxl import Workbook, load_workbook
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QDialog, QWidget
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import QApplication, QDialog, QMenu, QWidget
 
 from manager_ist import excel
 from manager_ist.repo import UserError
@@ -128,6 +128,21 @@ def test_run_and_wait_reraises_and_always_restores_window_and_cursor(qapp):
     widgets.run_and_wait(window, lambda: None)
     assert not window.isEnabled()
     window.close()
+
+
+def test_a_window_waiting_for_a_worker_cannot_be_closed_until_it_is_done(qapp):
+    window = QWidget()
+    window.show()
+    release, closed = threading.Event(), []
+
+    def try_to_close():
+        closed.append(window.close())  # the title bar's X
+        release.set()
+
+    QTimer.singleShot(50, try_to_close)
+    widgets.run_and_wait(window, lambda: release.wait(5))
+    assert closed == [False] and window.isVisible()
+    assert window.close() is True  # the guard is gone with the wait
 
 
 # ------------------------------------------------------------------------------------------------ export
@@ -321,6 +336,31 @@ def test_save_template_cancelled_or_locked(ctx, dialogs, tmp_path, monkeypatch):
     with excel_has_the_file_open(monkeypatch):
         excel_ui.save_import_template_dialog(ctx, None)
     assert "Excel" in dialogs.texts("error")[0]
+
+
+def test_save_tasks_template_writes_a_template_the_import_reads(ctx, dialogs, tmp_path):
+    ctx.repo.add_item("status", "ממתין לאישור יו״ר", kind="waiting")
+    target = str(tmp_path / "רשימה.xlsx")
+    dialogs.expect("pick_save_file", target)
+    dialogs.expect("say")
+    excel_ui.save_tasks_template_dialog(ctx, None)
+    sheets = excel.read_workbook(target)
+    assert list(sheets) == ["הוראות", "משימות"]
+    assert sheets["משימות"][0] == [header for _, header in excel.IMPORT_FIELDS] and sheets["משימות"][1] == []
+    assert "ממתין לאישור יו״ר" in "\n".join(row[0] for row in sheets["הוראות"][1] if row)
+    title, name_filter, name = dialogs.calls[0][1]
+    assert name == "תבנית רשימת משימות.xlsx" and "לרשימת משימות" in title and name_filter == excel_ui.EXCEL_FILTER
+    assert ltr(target) in dialogs.texts("say")[0]
+
+
+def test_save_tasks_template_cancelled_or_locked(ctx, dialogs, tmp_path, monkeypatch):
+    dialogs.expect("pick_save_file", None, str(tmp_path / "x.xlsx"))
+    excel_ui.save_tasks_template_dialog(ctx, None)
+    assert not (tmp_path / "x.xlsx").exists()
+    dialogs.expect("error")
+    with excel_has_the_file_open(monkeypatch):
+        excel_ui.save_tasks_template_dialog(ctx, None)
+    assert "Excel" in dialogs.texts("error")[0] and not (tmp_path / "x.xlsx").exists()
 
 
 # ------------------------------------------------------------------------------------------------ the wizard: steps
@@ -625,6 +665,81 @@ def test_the_project_wizard_refuses_files_that_are_not_templates(ctx, dialogs, s
     nameless = fill_template(tmp_path, project="")
     wizard = open_wizard(ctx, nameless, project=True)
     assert "שם הפרויקט" in dialogs.texts("error")[1] and not wizard.next_button.isEnabled()
+
+
+# ------------------------------------------------------------------------------------------------ the add menu
+
+ADD_MENU = ["משימה חדשה", "העלאת רשימת משימות מקובץ Excel…", "הורדת תבנית לרשימת משימות…"]
+
+
+@pytest.fixture
+def edits(ctx, monkeypatch):
+    """Records the calls of ctx.edit_task instead of opening the dialog."""
+    calls = []
+    monkeypatch.setattr(ctx, "edit_task", lambda task_id=None, parent=None: calls.append((task_id, parent)) or False)
+    return calls
+
+
+def test_the_add_menu_fills_the_menu_of_the_caller_with_a_new_task_a_list_from_excel_and_its_template(ctx, qtbot):
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    mine = QMenu(parent)
+    assert excel_ui.add_task_menu(ctx, parent, mine) is mine
+    assert [a.text() for a in mine.actions()] == ADD_MENU
+    assert all(not a.icon().isNull() for a in mine.actions())
+    assert ADD_MENU[1:] == [excel_ui.IMPORT_TASKS_TEXT, excel_ui.TASKS_TEMPLATE_TEXT]
+
+
+def test_the_add_menu_texts_are_hebrew_but_for_the_word_excel(ctx, qtbot):
+    menu = excel_ui.add_task_menu(ctx, None, QMenu())
+    assert [t for t in (a.text().replace("Excel", "") for a in menu.actions()) if re.search("[A-Za-z]", t)] == []
+
+
+def test_new_task_opens_the_dialog_once_with_the_parent(ctx, edits, dialogs, qtbot):
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    menu = excel_ui.add_task_menu(ctx, parent, QMenu(parent))
+    menu.actions()[0].trigger()
+    assert edits == [(None, parent)] and dialogs.calls == []
+
+
+def test_the_excel_action_asks_for_the_file_and_a_cancelled_picker_does_nothing(
+    ctx, edits, dialogs, sample_file, monkeypatch
+):
+    opened = []
+    monkeypatch.setattr(excel_ui.ImportWizard, "exec", lambda self: opened.append((self.path, self.project)) or 0)
+    menu = excel_ui.add_task_menu(ctx, None, QMenu())
+    dialogs.expect("pick_open_file", None, sample_file)
+    menu.actions()[1].trigger()
+    assert [name for name, *_ in dialogs.calls] == ["pick_open_file"] and opened == []  # cancelled: nothing opens
+    menu.actions()[1].trigger()
+    assert opened == [(sample_file, False)] and edits == []
+
+
+def test_the_template_action_saves_a_template_with_the_headers_of_the_import(ctx, edits, dialogs, tmp_path):
+    target = str(tmp_path / "תבנית.xlsx")
+    menu = excel_ui.add_task_menu(ctx, None, QMenu())
+    dialogs.expect("pick_save_file", None, target)
+    dialogs.expect("say")
+    menu.actions()[2].trigger()
+    assert not (tmp_path / "תבנית.xlsx").exists()  # cancelled: no file
+    menu.actions()[2].trigger()
+    headers, rows = excel.read_workbook(target)["משימות"]
+    assert headers == [header for _, header in excel.IMPORT_FIELDS] and rows == [] and edits == []
+
+
+def test_the_wizard_selects_the_tasks_sheet_of_the_template(ctx, tmp_path):
+    """The template starts with the instruction sheet: the wizard must not offer that as the data."""
+    path = tmp_path / "tasks.xlsx"
+    excel.write_tasks_template(str(path))
+    book = load_workbook(path)
+    book["משימות"].append(["משימה מהתבנית"])
+    book.save(path)
+    wizard = open_wizard(ctx, str(path))
+    assert [wizard.sheet_combo.itemText(i) for i in range(wizard.sheet_combo.count())] == ["הוראות", "משימות"]
+    assert wizard.sheet_combo.currentText() == "משימות"
+    to_preview(wizard)
+    assert [r[2] for r in table_rows(wizard)] == ["משימה מהתבנית"]
 
 
 # ------------------------------------------------------------------------------------------------ entry points

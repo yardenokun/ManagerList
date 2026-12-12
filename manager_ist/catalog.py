@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
+from manager_ist import logic
+
 
 class Output(NamedTuple):
     """A document or product of a stage."""
@@ -220,6 +222,12 @@ def entry(ref: str) -> Entry | None:
 def title(item: Entry) -> str:
     """The title a step gets when it is chosen: its number and its name."""
     return f"{item.code} {item.name}"
+
+
+def folder_name(item: Entry) -> str:
+    """The name of the folder an entry gets on disk and in the formats library: its number, an underscore and its
+    name ("04_מפרט ותוכנית עבודה"), so that the folders of a project sort in the order of the guide."""
+    return f"{item.code}_{logic.safe_folder_name(item.name, 60)}"
 
 
 def notes(ref: str) -> list[Note]:

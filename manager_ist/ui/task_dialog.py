@@ -9,12 +9,14 @@ guide, or the default steps set in the settings.
 
 from __future__ import annotations
 
+import ntpath
 import os
 from itertools import pairwise
 
 from PySide6.QtCore import QPointF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QGridLayout,
@@ -34,9 +36,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from manager_ist import logic
+from manager_ist import folders, formats, logic
 from manager_ist.repo import UserError
-from manager_ist.ui import widgets
+from manager_ist.ui import folders_dialog, widgets
 from manager_ist.ui.app import COLORS, DEADLINE_COLORS, icon
 from manager_ist.ui.settings_lists import make_tool_button
 from manager_ist.ui.steps_editor import ROW_HEIGHT, StepsEditor, guide_steps
@@ -48,6 +50,10 @@ SAVED_MS = 3000  # how long that message stays
 NO_CHOICE = "ללא"
 OTHER_PERSON = "אחר..."  # the last entry of the responsible list: opens a box to type a new person
 ADD_PERSON = "add-person"  # its item data (a person's data is an id)
+# How many of the folders found in a chosen folder the question lists. Besides them it has four lines (the heading,
+# "ועוד N", a blank line, the question) and one spare: a box over widgets.MAX_LINES lines cuts its text, and the question
+# is the last line.
+LISTED = widgets.MAX_LINES - 5
 
 # task column -> Hebrew label and the list the choices come from (a lookup table of the repo, or "person")
 CHOICES = {
@@ -82,6 +88,19 @@ def _button(text: str, icon_name: str | None = None, primary: bool = False) -> Q
     if primary:
         button.setObjectName("primary")
     return button
+
+
+def _inspect(workspace_folder, project: str, steps: list[dict], type_name: str) -> tuple[list, list, str]:
+    """Worker thread: the formats library (made with its starter files the first time), the folders that would be
+    made for the task, what is on disk already, and the text of the library's failure ("" when it was made or was
+    there)."""
+    failure = ""
+    try:
+        library = formats.ensure_library(workspace_folder)
+    except OSError as exc:  # a workspace that cannot be written to: the folders are made without ready formats
+        library, failure = formats.library_dir(workspace_folder), str(exc) or type(exc).__name__
+    items = folders.plan(project, steps, type_name, str(library))
+    return items, folders.look(items), failure
 
 
 def _text_box(height: int = 0) -> QPlainTextEdit:
@@ -166,22 +185,25 @@ class TaskDialog(QDialog):
         self.description = _text_box(70)
         self.notes = _text_box(120)
         self.folder = LtrLineEdit()
-        self.folder.setPlaceholderText("לא נבחרה תיקייה או מסמך")
-        choices = QMenu(self)  # one button for the three ways of linking a folder or a document
-        self.document_action = choices.addAction(icon("file"), "בחירת מסמך…")
-        self.document_action.triggered.connect(self._browse_document)
-        self.browse_action = choices.addAction(icon("folder"), "בחירת תיקייה…")
+        self.folder.setPlaceholderText("לא נבחרה תיקייה")
+        choices = QMenu(self)  # one button for the two ways of linking a folder
+        self.browse_action = choices.addAction(icon("folder"), "בחירת תיקייה קיימת…")
         self.browse_action.triggered.connect(self._browse)
         self.create_folder_action = choices.addAction(icon("folder-plus"), "תיקייה חדשה בשם המשימה…")
         self.create_folder_action.triggered.connect(self._create_folder)
         self.choose_button = _button("בחירה  ▾")
         self.choose_button.setMenu(choices)
         self.choose_button.setStyleSheet("QPushButton::menu-indicator { image: none; width: 0px; }")  # the ▾ shows it
-        self.choose_button.setToolTip("בחירת מסמך, בחירת תיקייה, או תיקייה חדשה בשם המשימה")
-        self.choose_button.setAccessibleName("בחירת תיקייה או מסמך")
+        self.choose_button.setToolTip("בחירת תיקייה קיימת, או תיקייה חדשה בשם המשימה")
+        self.choose_button.setAccessibleName("בחירת תיקייה")
         self.open_button = _button("פתיחה", "folder-open")
         self.open_button.setToolTip("פותח את התיקייה, או את התיקייה שבה נמצא המסמך")
         self.open_button.clicked.connect(lambda: widgets.open_folder_in_explorer(self, self.folder.text().strip()))
+        self.make_folders = QCheckBox("יצירת תיקיות לפרויקט ולכל שלב")
+        self.make_folders.setToolTip(
+            "בשמירה תוצג תצוגה מקדימה: תיקייה למשימה ובה תיקייה לכל שלב (01_, 02_ ...), עם הסבר על השלב "
+            "ופורמטים מוכנים. קבצים קיימים לא נדרסים ושום דבר לא נמחק"
+        )
         self.add_issuer_button = make_tool_button(
             "plus", "הוספת נותן משימה חדש", lambda: self._add_person("issuer_id")
         )
@@ -275,7 +297,7 @@ class TaskDialog(QDialog):
 
     def _essentials(self) -> QGridLayout:
         """What is always visible on the form side: title, type, responsible, current due date, priority, status,
-        folder or document."""
+        folder."""
         grid = self._grid()
         self.title.setAccessibleName("שם המשימה")
         title_label = QLabel(f'שם המשימה <span style="color:{COLORS["danger"]}">*</span>')
@@ -289,11 +311,11 @@ class TaskDialog(QDialog):
         self._field(grid, 2, 2, "priority_id")
         self._field(grid, 3, 0, "status_id")
         grid.addWidget(self.due_note, 3, 2, 1, 2)
-        caption = QLabel("תיקייה או מסמך")
+        caption = QLabel("תיקיית המשימה")
         caption.setBuddy(self.folder)
         folder_buttons = QHBoxLayout()  # under the path
-        for button in (self.choose_button, self.open_button):
-            folder_buttons.addWidget(button)
+        for widget in (self.choose_button, self.open_button, self.make_folders):
+            folder_buttons.addWidget(widget)
         folder_buttons.addStretch(1)
         grid.addWidget(caption, 4, 0)
         grid.addWidget(self.folder, 4, 1, 1, 3)
@@ -362,7 +384,7 @@ class TaskDialog(QDialog):
         combos, dates, steps = self.combos, self.dates, self.steps
         order = [
             self.title, combos["type_id"], combos["responsible_id"], dates["current_due"], combos["priority_id"],
-            combos["status_id"], self.folder, self.choose_button, self.open_button, self.tabs,
+            combos["status_id"], self.folder, self.choose_button, self.open_button, self.make_folders, self.tabs,
             self.description, combos["subject_id"], combos["subtopic_id"], combos["project_id"],
             combos["issuer_id"], self.add_issuer_button, combos["enterer_id"], self.add_enterer_button,
             self.participant_search, self.participants,
@@ -416,6 +438,7 @@ class TaskDialog(QDialog):
         self.description.setPlainText(task.get("description") or "")
         self.notes.setPlainText(task.get("notes") or "")
         self.folder.setText(task.get("folder") or "")
+        self.make_folders.setChecked(False)  # making folders on disk is asked for again for every task
         self.open_button.setEnabled(bool(self.folder.text().strip()))
         for field, (_label_text, source) in CHOICES.items():
             items = self.repo.list_people(True) if source == "person" else self.repo.list_items(source, True)
@@ -603,19 +626,48 @@ class TaskDialog(QDialog):
         path = widgets.pick_folder(self, "בחירת תיקייה משויכת", self.folder.text().strip() or None)
         if path:
             self.folder.setText(path)
+            self._adopt_folders(path)
 
-    def _browse_document(self) -> None:
-        """Links a document: only its location is kept, the file itself is never read, copied or moved."""
-        path = widgets.pick_open_file(self, "בחירת מסמך למשימה", "כל הקבצים (*.*)", self.folder.text().strip() or None)
-        if path:
-            self.folder.setText(path)
+    def _adopt_folders(self, path: str) -> None:
+        """Folders inside the chosen one that are numbered like steps ("05_רכש") are linked to the steps they belong
+        to; a folder that has no step yet can be added as one. Only on the user's choice, in the form: nothing is
+        saved until Save."""
+        try:
+            found = widgets.run_and_wait(self, folders.scan, path)
+        except OSError:
+            return  # the folder stays linked; "פתיחה" explains a folder that cannot be read
+        steps = self.steps.steps()
+        linked = {step_index: {ntpath.normcase(d) for d in step["documents"]} for step_index, step in enumerate(steps)}
+        anywhere = set().union(*linked.values())  # a folder that has a step already does not get another one
+        links = [link for link in folders.adopt(found, steps, self.steps.catalog_key)
+                 if ntpath.normcase(link.found.path) not in (linked[link.index] if link.index >= 0 else anywhere)]  # fmt: skip
+        if not links:
+            return
+        shown = [f'• {ltr(link.found.name)}  ←  ' + (f'השלב "{steps[link.index]["title"]}"' if link.index >= 0
+                                                       else f'שלב חדש "{link.title}"') for link in links[:LISTED]]  # fmt: skip
+        text = "נמצאו בתיקייה תיקיות של שלבים:\n" + "\n".join(shown)
+        text += f"\nועוד {len(links) - LISTED}" if len(links) > LISTED else ""
+        if any(link.index < 0 for link in links):
+            answer = widgets.choose(self, text + "\n\nלקשר אותן לשלבי המשימה?",
+                                    ["קישור והוספת השלבים החסרים", "קישור לשלבים הקיימים בלבד", "ללא קישור"])  # fmt: skip
+            wanted = links if answer == 0 else [link for link in links if link.index >= 0] if answer == 1 else []
+        else:
+            wanted = links if widgets.ask(self, text + "\n\nלקשר אותן לשלבים?", yes="קישור", no="ללא קישור") else []
+        if wanted:
+            self.steps.adopt(wanted)
 
-    def _create_folder(self) -> bool:
-        """Makes a folder named after the task inside a folder the user picks, and links it. True when linked."""
+    def _folder_name(self) -> str:
+        """The name of the task's own folder (made from its title); "" after telling the user there is none."""
         name = logic.safe_folder_name(self.title.text())
         if not name:
             self._show("יש לתת שם למשימה לפני יצירת תיקייה שלה", "error")
             self.title.setFocus()
+        return name
+
+    def _create_folder(self) -> bool:
+        """Makes a folder named after the task inside a folder the user picks, and links it. True when linked."""
+        name = self._folder_name()
+        if not name:
             return False
         parent = widgets.pick_folder(self, "בחירת התיקייה שבתוכה תיווצר תיקיית המשימה", self.folder.text().strip() or None)
         if not parent:
@@ -624,9 +676,58 @@ class TaskDialog(QDialog):
         try:
             widgets.run_and_wait(self, os.makedirs, path, 0o777, True)  # a folder that exists already is just linked
         except OSError as error:
-            widgets.error(self, f"לא ניתן ליצור את התיקייה:\n{ltr(path)}", details=str(error))
+            widgets.error(self, f"לא ניתן ליצור את התיקייה:\n{widgets.path_text(path)}", details=str(error))
             return False
         self.folder.setText(path)
+        return True
+
+    def _make_folders(self, data: dict, steps: list[dict]) -> bool:
+        """The checkbox: shows what would be made, then makes the project folder and a folder for every step, each
+        linked to its step. False = stay in the form (the user went back, or something could not be made: Save
+        again makes only what is still missing)."""
+        project = self.folder.text().strip()
+        if not project:
+            name = self._folder_name()
+            parent = widgets.pick_folder(self, "בחירת התיקייה שבתוכה תיווצר תיקיית המשימה", None) if name else None
+            if not parent:
+                return False
+            project = os.path.join(parent, name)
+        type_name = self._types.get(data["type_id"], {}).get("name", "")
+        where = widgets.path_text(project)
+        try:
+            items, looks, failure = widgets.run_and_wait(
+                self, _inspect, self.ctx.workspace.folder, project, steps, type_name
+            )
+        except ValueError as reason:  # folders.plan: the Hebrew reason is what the user needs
+            widgets.error(self, f"לא ניתן להכין את התיקיות.\n{reason}\n\n{where}")
+            return False
+        except OSError as error:
+            widgets.error(self, f"לא ניתן להכין את התיקיות:\n{where}", details=str(error))
+            return False
+        notice = ""
+        if failure:  # the system's text holds the path of the library: its Hebrew folder names must keep their order
+            cause = widgets.path_text(widgets.one_line(failure))
+            notice = f"ספריית הפורמטים אינה זמינה ({cause}), לכן ייווצרו רק קבצי ההסבר"
+        review = folders_dialog.review(self, project, items, looks, notice)
+        if review.mode != "create":
+            return review.mode == "skip"
+        outcomes = widgets.run_and_wait(self, folders.create, items, review.chosen)
+        names = {item.index: ltr(item.name) for item in items}
+        for outcome in outcomes:
+            if outcome.ready and outcome.index < 0:
+                self.folder.setText(project)
+            elif outcome.ready:
+                self.steps.link(outcome.index, [outcome.path])  # a folder that exists is linked even if a file failed
+        if failed := [outcome for outcome in outcomes if outcome.error]:
+            if any(outcome.ready for outcome in outcomes):
+                text = "לא הכול נוצר. מה שנוצר קושר למשימה, ובלחיצה נוספת על שמירה ייווצר רק החסר.\n"
+                text += "\n".join(f"• {names[o.index]}: {o.error}" for o in failed)
+            else:  # create() stops when the project folder fails: that one error says it all
+                text = "תיקיית המשימה לא נוצרה, ולכן לא נוצרה שום תיקייה.\n" + "\n".join(o.error for o in failed)
+            widgets.error(self, text)
+            return False
+        if refused := [f"• {names[o.index]}: {text}" for o in outcomes for text in o.refused]:
+            widgets.say(self, "קבצי פורמט שלא הועתקו:\n" + "\n".join(refused))
         return True
 
     def _collect(self) -> tuple[dict, list[int], list[dict]]:
@@ -649,14 +750,14 @@ class TaskDialog(QDialog):
         return data, people, self.steps.steps()
 
     def _location_chosen(self) -> bool:
-        """A task with no folder, document or step documents: asks whether it has documents. Not every task needs
-        one. True = go on saving (a document or folder is linked now, or the task has none)."""
+        """A task with no folder and no step documents: asks whether it has a folder. Not every task needs one.
+        True = go on saving (a folder is linked now, or the task has none)."""
         answer = widgets.choose(
-            self, "למשימה אין תיקייה או מסמך.\nהאם יש מסמכים למשימה?",
-            ["בחירת מסמך...", "יצירת תיקייה למשימה...", "אין מסמכים"], default=2,
+            self, "למשימה אין תיקייה.\nהאם יש תיקייה למשימה?",
+            ["בחירת תיקייה קיימת...", "יצירת תיקייה למשימה...", "אין תיקייה"], default=2,
         )  # fmt: skip
         if answer == 0:
-            self._browse_document()
+            self._browse()
         elif answer == 1:
             self._create_folder()
         else:
@@ -666,11 +767,15 @@ class TaskDialog(QDialog):
     def _save(self, add_another: bool) -> None:
         self.steps.commit_edit()  # a step name still being typed is not lost
         data, participants, steps = self._collect()
+        if self.make_folders.isChecked() and data["title"].strip():
+            if not self._make_folders(data, steps):
+                return
+            data, participants, steps = self._collect()  # the folders are linked in the form now
         has_documents = any(step["documents"] for step in steps)
         if data["title"].strip() and not data["folder"].strip() and not has_documents and not self._location_chosen():
             self.folder.setFocus()
             return
-        data["folder"] = self.folder.text()  # the prompt may have set it
+        data, participants, steps = self._collect()  # the question may have linked a folder and its steps
         try:
             task_id = self.repo.save_task(data, participants, steps)
         except UserError as error:

@@ -50,8 +50,10 @@ class TasksPage(QWidget):
         self.ctx = ctx
         self.search = SearchBox(placeholder="חיפוש משימות...")
         self.search.setMaximumWidth(420)
-        self.add_button = QPushButton(icon("plus", COLORS["accent_text"]), "הוספת משימה")
+        self.add_button = QPushButton(icon("plus", COLORS["accent_text"]), "הוספת משימה ▾")
         self.add_button.setObjectName("primary")
+        self.add_button.setAccessibleName("הוספת משימה")
+        self.add_button.setStyleSheet(NO_MENU_ARROW_QSS)
         self.done_button = QPushButton(icon("circle-check"), "סימון כהושלמה")
         self.archive_button = QPushButton(icon("archive"), "העברה לארכיון")
         self.archive_toggle = QCheckBox("הצג ארכיון")
@@ -71,6 +73,9 @@ class TasksPage(QWidget):
             action.toggled.connect(self._columns_chosen)
             self._column_actions[key] = action
         self.columns_button.setMenu(self.columns_menu)
+        self.add_menu = QMenu(self)  # filled when it first opens: until then the Excel code is not loaded
+        self.add_menu.aboutToShow.connect(self._fill_add_menu)
+        self.add_button.setMenu(self.add_menu)
         self._apply_column_pref()
         ctx.prefs_changed.connect(self._apply_column_pref)
 
@@ -96,7 +101,6 @@ class TasksPage(QWidget):
         footer.addWidget(self.count_label)
         layout.addLayout(footer)
 
-        self.add_button.clicked.connect(lambda: ctx.edit_task(None, self))
         self.export_button.clicked.connect(self._export)
         self.done_button.clicked.connect(lambda: self.mark_done(self.table.selected_ids()))
         self.archive_button.clicked.connect(self._archive_selected)
@@ -145,6 +149,12 @@ class TasksPage(QWidget):
         if self.search.text() != text:
             self.search.setText(text)
         self.refresh()
+
+    def _fill_add_menu(self) -> None:
+        """Gives the menu of the add button its actions (a new task, tasks from Excel, the Excel template)."""
+        if self.add_menu.isEmpty():
+            excel_ui = importlib.import_module("manager_ist.ui.excel_ui")
+            excel_ui.add_task_menu(self.ctx, self, self.add_menu)
 
     # ---- columns ----------------------------------------------------------------------------------------
 

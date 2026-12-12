@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from manager_ist import logic, workspace
+from manager_ist import formats, logic, workspace
 from manager_ist.repo import UserError
 from manager_ist.ui import widgets
 from manager_ist.ui.app import DEADLINE_COLORS, icon
@@ -305,6 +305,8 @@ class PathsSection(QWidget):
         self.name_edit.editingFinished.connect(self._rename)
         self.open_folder_button = make_button("פתיחת התיקייה", "folder-open", lambda: self._open(ws.folder))
         self.open_backups_button = make_button("פתיחת התיקייה", "folder-open", lambda: self._open(ws.backup_dir))
+        self.open_formats_button = make_button("פתיחת התיקייה", "folder-open", self._open_formats)
+        self.open_formats_button.setToolTip("הפורמטים שמועתקים לתיקיות השלבים של פרויקט חדש. אפשר להוסיף שם קבצים")
         self.workbook_button = make_button("רענון חוברת העבודה", "refresh", self._refresh_workbook)
         self.workbook_status = QLabel()
         self.backup_button = make_button("גיבוי עכשיו", "database-export", self._backup, primary=True)
@@ -320,6 +322,7 @@ class PathsSection(QWidget):
             ("תיקיית סביבת העבודה", widgets.LtrLabel(str(ws.folder)), self.open_folder_button),
             ("קובץ מסד הנתונים", widgets.LtrLabel(str(ws.db_path)), None),
             ("תיקיית הגיבויים", widgets.LtrLabel(str(ws.backup_dir)), self.open_backups_button),
+            ("תיקיית הפורמטים", widgets.LtrLabel(str(formats.library_dir(ws.folder))), self.open_formats_button),
             ("חוברת העבודה", widgets.LtrLabel(str(ws.workbook_path)), None),
         )
         for row, (label, field, button) in enumerate(rows):
@@ -382,6 +385,17 @@ class PathsSection(QWidget):
 
     def _open(self, folder) -> None:
         widgets.open_folder_in_explorer(self, str(folder))
+
+    def _open_formats(self) -> None:
+        """Makes the formats library the first time (with its starter files), then shows it in Explorer."""
+        folder = self.ctx.workspace.folder
+        try:
+            widgets.run_and_wait(self, formats.ensure_library, folder)
+        except OSError as error:
+            widgets.error(self, f"לא ניתן ליצור את תיקיית הפורמטים:\n{widgets.ltr(str(formats.library_dir(folder)))}",
+                          details=str(error))  # fmt: skip
+            return
+        self._open(formats.library_dir(folder))
 
     def _rename(self) -> None:
         if self.name_edit.text().strip() != self.ctx.workspace.name:

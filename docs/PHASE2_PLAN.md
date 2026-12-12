@@ -27,7 +27,7 @@ Sizes are estimates of new and changed production lines (reasoning). Whole plan:
 | 1.7 | Only if measurements demand it: roll-ups, shard roll-over, automatic table | ~500 | NOT approved (conditional) |
 | 2.1 | Import from Excel, CSV and JSON with stable ids, preview and diff | ~700 | NOT approved |
 | 2.2 | Assignment and type chosen separately, sub-tasks | ~350 | NOT approved |
-| 2.3 | Templates, folders and documents on creation, checklist with a readable CSV copy | ~1,000 | NOT approved |
+| 2.3 | Templates, folders and documents on creation, checklist with a readable CSV copy | ~1,000 | NOT approved as a stage; its folders-and-documents part was built early at the owner's request on 2026-12-12 (see below the stage text) |
 | 3.1 | Word documents from DOCX templates | ~450 | NOT approved |
 
 The integrated plan also names an optional stage 4.1 (a banner "someone else is editing this task", ~120 lines). It is
@@ -128,6 +128,12 @@ after a preview; partial creation, alternative destinations, per-item results, r
 the experiment checklist is kept as a CSV in the experiment folder. Demo kit: three sample projects. *Exe check:* preview tree
 and partial selection, a read-only target folder reports what failed and the retry creates only that, checklist ticks reach
 `checklist.csv`, a duplicated template is visible on another PC within 5 minutes.
+
+*Built early (2026-12-12, the owner asked for it directly):* the creation of folders on a task with a preview, a numbered
+folder per step, an explanation file "הסבר על השלב.txt" and copies of ready formats from a formats folder next to the
+workspace database (`folders.py`, `formats.py`, `ui/folders_dialog.py`; `docs/DESIGN.md` section 10). It never overwrites and a
+second save makes only what is missing. Not built from this stage: the checklist and its CSV, templates chosen per type and
+edited in the program, alternative destinations, the demo kit. Not verified on a real server.
 
 **3.1 Word documents.** Fields written as `{{field}}` in the body, tables, headers, footers and text boxes are filled from the
 task by a standard-library filler (no new dependency; a prototype was verified locally with Word 16 as the oracle on the dev

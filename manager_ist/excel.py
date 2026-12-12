@@ -1,8 +1,8 @@
-"""Excel files: exporting tasks, refreshing the workspace workbook, the project template, and importing.
+"""Excel files: exporting tasks, refreshing the workspace workbook, the two import templates, and importing.
 
-No Qt in this module. `write_tasks_workbook`, `refresh_workbook`, `write_project_template` and `read_workbook`
-only touch files and may run in a worker thread; `export_rows`, `validate_rows` and `commit_import` use the
-repository and belong on the GUI thread.
+No Qt in this module. `write_tasks_workbook`, `refresh_workbook`, `write_project_template`, `write_tasks_template`
+and `read_workbook` only touch files and may run in a worker thread; `export_rows`, `validate_rows` and
+`commit_import` use the repository and belong on the GUI thread.
 
 Import flow: read_workbook -> auto_map (the user may change the mapping) -> validate_rows (nothing is written) ->
 the user approves the preview -> commit_import (one transaction; existing tasks are never changed).
@@ -228,18 +228,60 @@ def refresh_workbook(ws: Workspace, rows: list[dict], overwrite: bool = False) -
     ws.save_prefs()
 
 
-# ----- The project template -----
+# ----- The templates -----
 
-_COLUMN_HELP = (
-    "שם המשימה: חובה. כל שאר העמודות אופציונליות.",
-    "תיאור, הערות: טקסט חופשי. תיקייה: נתיב מלא של תיקייה המשויכת למשימה.",
-    "סוג משימה, נושא, נותן המשימה, מזין המשימה, אחראי משימה: שמות.",
-    "תת־נושא: חייב להופיע יחד עם נושא (אלא אם יש בסביבת העבודה נושא אחד שכבר מכיל אותו).",
-    "משתתפים נוספים: שמות מופרדים בנקודה־פסיק (;).",
-    "תאריך קבלה, תאריך התחלה, מועד יעד מקורי, מועד יעד נוכחי, תאריך השלמה: תאריך של Excel או 31/12/2026. "
-    "אם מועד היעד המקורי ריק יילקח המועד הנוכחי; אם תאריך ההשלמה ריק בסטטוס הושלם יירשם תאריך הייבוא.",
-    "שלבי ביצוע: שלב בכל שורה בתוך התא (Alt+Enter). שלב שהושלם מתחיל ב־✓ ורווח.",
-)
+
+def _column_help(with_project: bool) -> list[str]:
+    """What the columns of the 'משימות' sheet take, one line per kind of field (not one per column). The project template has no
+    project column: its 'פרויקט' sheet names the project."""
+    return [
+        "שם המשימה: חובה. כל שאר העמודות אופציונליות.",
+        ("פרויקט, " if with_project else "") + "סוג משימה, נושא: שמות.",
+        "תת־נושא: חייב להופיע יחד עם נושא (אלא אם יש בסביבת העבודה נושא אחד שכבר מכיל אותו).",
+        "נותן המשימה, מזין המשימה, אחראי משימה: שם של אדם.",
+        "משתתפים נוספים: שמות מופרדים בנקודה־פסיק (;).",
+        "תאריך קבלה, תאריך התחלה, מועד יעד מקורי, מועד יעד נוכחי, תאריך השלמה: תאריך של Excel או 31/12/2026. "
+        "אם מועד היעד המקורי ריק יילקח המועד הנוכחי; אם תאריך ההשלמה ריק בסטטוס הושלם יירשם תאריך הייבוא.",
+        "עדיפות, סטטוס: רק שמות מהרשימות שלמעלה.",
+        "שלבי ביצוע: שלב בכל שורה בתוך התא (Alt+Enter). שלב שהושלם מתחיל ב־✓ ורווח.",
+        "תיאור, הערות: טקסט חופשי. תיקייה: נתיב מלא של תיקייה המשויכת למשימה.",
+    ]
+
+
+def _list_rules(statuses: list[str] | None, priorities: list[str] | None, created: str) -> list[str]:
+    """The rules about the lists of the workspace, the same in both templates. `statuses` and `priorities` default
+    to those of a new workspace; `created` names the kinds of item that a new name creates."""
+    statuses = list(logic.KIND_LABELS.values()) if statuses is None else statuses
+    priorities = list(db.DEFAULT_PRIORITIES) if priorities is None else priorities
+    priority_rule = (
+        f"• עדיפות: {', '.join(priorities)}. תא ריק משמעותו ללא עדיפות. שם אחר יסמן את השורה כשגויה."
+        if priorities else "• עדיפות: אין עדיפויות פעילות בסביבת העבודה, ולכן יש להשאיר את העמודה ריקה."
+    )
+    return [
+        f"• סטטוס: {', '.join(statuses)}. תא ריק משמעותו הסטטוס הראשוני. שם אחר יסמן את השורה כשגויה.",
+        priority_rule,
+        "• הרשימות לפי סביבת העבודה שבה נוצרה התבנית; בסביבה אחרת יש להשתמש בשמות שהוגדרו בה.",
+        f"• {created} שעוד לא קיימים ייווצרו לפי השמות שכתבתם.",
+    ]
+
+
+def _write_template(path: Path | str, lines: list[str], tables: dict[str, list[tuple[str, str]]]) -> None:
+    """Write a workbook: the sheet 'הוראות' (one line per row; a line that ends with ':' is a heading), then one
+    empty table (headers only) for each sheet name -> columns of `tables`."""
+    wb = Workbook()
+    wb.properties.creator = APP_NAME
+    notes = wb.active
+    notes.title = INSTRUCTIONS_SHEET
+    notes.sheet_view.rightToLeft = True
+    notes.column_dimensions["A"].width = 120
+    for number, text in enumerate(lines, start=1):
+        cell = notes.cell(number, 1)
+        _set_text(cell, text)
+        cell.font = Font(bold=text.endswith(":"), size=14 if number == 1 else 11)
+        cell.alignment = Alignment(wrap_text=True, vertical="top")
+    for name, columns in tables.items():
+        _fill_table(wb.create_sheet(name), columns, [])
+    _save(wb, path)
 
 
 def write_project_template(
@@ -249,15 +291,7 @@ def write_project_template(
 
     `statuses` and `priorities` are the names to list as valid; they default to those of a new workspace.
     """
-    statuses = statuses or list(logic.KIND_LABELS.values())
-    priorities = priorities or list(db.DEFAULT_PRIORITIES)
-    wb = Workbook()
-    wb.properties.creator = APP_NAME
-    notes = wb.active
-    notes.title = INSTRUCTIONS_SHEET
-    notes.sheet_view.rightToLeft = True
-    notes.column_dimensions["A"].width = 120
-    lines = [  # a line that ends with ':' is a heading
+    lines = [
         f"תבנית לייבוא פרויקט ל{APP_NAME}",
         "",
         "איך ממלאים:",
@@ -267,30 +301,50 @@ def write_project_template(
         "לפני שמשהו נשמר תוצג תצוגה מקדימה עם בדיקת תקינות, ויידרש אישור שלכם.",
         "",
         "כללים:",
-        f"• סטטוס: {', '.join(statuses)}. תא ריק משמעותו הסטטוס הראשוני. שם אחר יסמן את השורה כשגויה.",
-        f"• עדיפות: {', '.join(priorities)}. תא ריק משמעותו ללא עדיפות. שם אחר יסמן את השורה כשגויה.",
-        "• הרשימות לפי סביבת העבודה שבה נוצרה התבנית; בסביבה אחרת יש להשתמש בשמות שהוגדרו בה.",
-        "• אנשים, סוגי משימות, נושאים ותתי־נושאים שעוד לא קיימים ייווצרו לפי השמות שכתבתם.",
+        *_list_rules(statuses, priorities, "אנשים, סוגי משימות, נושאים ותתי־נושאים"),
         "• משימה שכבר קיימת (אותו שם, אחראי ומועד יעד נוכחי) תסומן ככפילות ותדולג, אלא אם תבחרו לייבא גם "
         "כפילויות. הייבוא לעולם אינו משנה או מוחק משימות קיימות, ופרויקט קיים באותו שם משמש כמות שהוא.",
         "",
         f'עמודות הגיליון "{TASKS_SHEET}":',
-        *_COLUMN_HELP,
+        *_column_help(with_project=False),
     ]
-    for number, text in enumerate(lines, start=1):
-        cell = notes.cell(number, 1)
-        _set_text(cell, text)
-        cell.font = Font(bold=text.endswith(":"), size=14 if number == 1 else 11)
-        cell.alignment = Alignment(wrap_text=True, vertical="top")
     project_columns = [("title", PROJECT_NAME_HEADER), ("folder", PROJECT_FOLDER_HEADER)]  # keys only pick widths
-    _fill_table(wb.create_sheet(PROJECT_SHEET), project_columns, [])
-    _fill_table(wb.create_sheet(TASKS_SHEET), _template_columns(), [])
-    _save(wb, path)
+    _write_template(path, lines, {PROJECT_SHEET: project_columns, TASKS_SHEET: _template_columns()})
 
 
 def _template_columns() -> list[tuple[str, str]]:
-    """The task columns of the template: no project (the 'פרויקט' sheet gives it) and nothing computed."""
+    """The task columns of the project template: no project (the 'פרויקט' sheet gives it) and nothing computed."""
     return [(key, header) for key, header in IMPORT_FIELDS if key != "project"]
+
+
+def write_tasks_template(
+    path: Path | str, statuses: list[str] | None = None, priorities: list[str] | None = None
+) -> None:
+    """Write the documented template of a task list: sheets 'הוראות' and 'משימות' (headers only, one column per
+    imported field in the order of IMPORT_FIELDS, 'פרויקט' included).
+
+    `statuses` and `priorities` are the names to list as valid; they default to those of a new workspace.
+    """
+    lines = [
+        f"תבנית לייבוא רשימת משימות ל{APP_NAME}",
+        "",
+        "איך ממלאים:",
+        f'1. בגיליון "{TASKS_SHEET}" כתבו משימה אחת בכל שורה. אין לשנות את שורת הכותרות.',
+        '2. שמרו את הקובץ. בתוכנה, בתוך סביבת עבודה פתוחה, בחרו בכפתור "הוספת משימה" או בתפריט "ייבוא" את '
+        '"העלאת רשימת משימות מקובץ Excel". לפני שמשהו נשמר תוצג תצוגה מקדימה עם בדיקת תקינות, ויידרש אישור שלכם.',
+        "",
+        "כללים:",
+        *_list_rules(statuses, priorities, "אנשים, פרויקטים, סוגי משימות, נושאים ותתי־נושאים"),
+        "• שורה שיש בה שגיאה (למשל שם משימה חסר, תאריך שגוי, שם סטטוס או עדיפות שאינו ברשימה, או שם של פריט "
+        "שנמצא בארכיון) תסומן בתצוגה המקדימה ולא תיובא. אפשר לתקן את הקובץ ולייבא שוב.",
+        "• משימה שכבר קיימת (אותו שם, אחראי ומועד יעד נוכחי; גם משימה בארכיון) או שורה שחוזרת בקובץ עצמו תסומן "
+        "ככפילות ותדולג, אלא אם תבחרו בתצוגה המקדימה לייבא גם כפילויות. הייבוא לעולם אינו משנה או מוחק "
+        "משימות קיימות.",
+        "",
+        f'עמודות הגיליון "{TASKS_SHEET}":',
+        *_column_help(with_project=True),
+    ]
+    _write_template(path, lines, {TASKS_SHEET: IMPORT_FIELDS})
 
 
 # ----- Reading -----

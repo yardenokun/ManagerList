@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QTabBar,
 )
 
-from manager_ist import db, logic, workspace
+from manager_ist import db, formats, logic, workspace
 from manager_ist.repo import UserError
 from manager_ist.ui import settings_page, widgets
 from manager_ist.ui.context import AppContext
@@ -900,7 +900,8 @@ def test_paths_are_shown_left_to_right(page, ctx):
     paths = open_section(page, "נתיבים ותיקיות")
     ws = ctx.workspace
     labels = paths.findChildren(widgets.LtrLabel)
-    assert [label.text() for label in labels] == [str(ws.folder), str(ws.db_path), str(ws.backup_dir), str(ws.workbook_path)]
+    assert [label.text() for label in labels] == [
+        str(ws.folder), str(ws.db_path), str(ws.backup_dir), str(formats.library_dir(ws.folder)), str(ws.workbook_path)]  # fmt: skip
     assert all(label.layoutDirection() == Qt.LayoutDirection.LeftToRight for label in labels)
     assert paths.name_edit.text() == ws.name
 
@@ -958,6 +959,31 @@ def test_open_folder_buttons_use_explorer_on_request(page, ctx, monkeypatch):
     paths.open_folder_button.click()
     paths.open_backups_button.click()
     assert opened == [str(ctx.workspace.folder), str(ctx.workspace.backup_dir)]
+
+
+def test_the_formats_button_makes_the_library_once_and_opens_it(page, ctx, monkeypatch):
+    opened = []
+    monkeypatch.setattr(widgets, "open_folder_in_explorer", lambda parent, path: opened.append(path))
+    paths = open_section(page, "נתיבים ותיקיות")
+    library = formats.library_dir(ctx.workspace.folder)
+    assert not library.exists()  # looking at the settings makes nothing
+    paths.open_formats_button.click()
+    assert opened == [str(library)] and (library / formats.README_NAME).is_file()
+    (library / formats.README_NAME).write_text("הערות שלי", encoding="utf-8")
+    paths.open_formats_button.click()  # the second time only opens: nothing is made again or replaced
+    assert opened == [str(library)] * 2 and (library / formats.README_NAME).read_text(encoding="utf-8") == "הערות שלי"
+
+
+def test_a_library_that_cannot_be_made_is_reported_and_not_opened(page, ctx, dialogs, monkeypatch):
+    def refused(_folder):
+        raise PermissionError(5, "Access is denied")
+
+    opened = []
+    monkeypatch.setattr(widgets, "open_folder_in_explorer", lambda parent, path: opened.append(path))
+    monkeypatch.setattr(formats, "ensure_library", refused)
+    dialogs.expect("error")
+    open_section(page, "נתיבים ותיקיות").open_formats_button.click()
+    assert opened == [] and "לא ניתן ליצור את תיקיית הפורמטים" in dialogs.texts("error")[0]
 
 
 def test_backup_now_creates_a_file_and_lists_it(page, ctx, qtbot):

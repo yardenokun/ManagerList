@@ -75,6 +75,9 @@ def hover(editor, row: int, point: QPoint) -> str:
     return QToolTip.text() if QToolTip.isVisible() else ""
 
 
+COPY_DEFAULTS = "העתק שלבי ברירת מחדל של סוג המשימה"
+
+
 def texts(menu: QMenu) -> list[str]:
     return [action.text() for action in menu.actions() if not action.isSeparator()]
 
@@ -103,10 +106,11 @@ def test_a_new_project_starts_with_the_twelve_stages_of_its_guide(ctx, qtbot):
     dlg = TaskDialog(ctx)
     qtbot.addWidget(dlg)
     steps = dlg.steps
-    assert steps.pick_button.isHidden() and steps.list.count() == 0  # "משימה כללית" has no default steps
+    assert not steps.pick_button.isEnabled() and steps.list.count() == 0  # "משימה כללית": no guide, no default steps
+    assert not steps.pick_button.isHidden() and "מדריך" in steps.pick_button.toolTip()  # greyed, never gone
     assert steps.hint.text() == "אין שלבים: ההתקדמות נקבעת לפי הסטטוס (0%)" and not steps.hint.isHidden()
     dlg.combos["type_id"].setCurrentIndex(dlg.combos["type_id"].findText(PROJECT))
-    assert not steps.pick_button.isHidden() and steps.pick_button.text() == "התאמת שלבים"
+    assert steps.pick_button.isEnabled() and steps.pick_button.text() == "התאמת שלבים"
     assert rows(steps) == [catalog.title(entry) for entry in entries(*STAGES)]  # no folder
     assert [s["ref"] for s in steps.steps()] == [f"{ENG}/{code}" for code in STAGES]
     assert not any(s["done"] for s in steps.steps()) and steps.hint.isHidden()
@@ -117,7 +121,7 @@ def test_a_new_project_starts_with_the_twelve_stages_of_its_guide(ctx, qtbot):
     dlg.combos["type_id"].setCurrentIndex(dlg.combos["type_id"].findText(PROJECT))
     steps.list.item(0).setCheckState(Qt.CheckState.Checked)  # touched: the steps stay with another type
     dlg.combos["type_id"].setCurrentIndex(dlg.combos["type_id"].findText("ניהול ניסויים"))
-    assert len(rows(steps)) == 12 and steps.pick_button.isHidden()
+    assert len(rows(steps)) == 12 and not steps.pick_button.isEnabled()
 
 
 def test_the_stages_of_a_new_project_are_saved_without_deadlines(ctx, qtbot):
@@ -183,7 +187,7 @@ def test_save_and_add_another_starts_the_next_project_with_its_stages(ctx, qtbot
     dialogs.expect("ask", True)
     dlg.steps.remove()
     dlg.save_more_button.click()
-    assert dlg.combos["type_id"].currentText() == PROJECT and not dlg.steps.pick_button.isHidden()
+    assert dlg.combos["type_id"].currentText() == PROJECT and dlg.steps.pick_button.isEnabled()
     assert len(rows(dlg.steps)) == 12 and not dlg.steps.touched
 
 
@@ -193,7 +197,7 @@ def test_a_saved_project_comes_back_with_folded_folders_and_nothing_selected(ctx
         t["id"] for t in ctx.repo.list_items("task_type") if t["name"] == PROJECT)}, [], steps)  # fmt: skip
     dlg = project_dialog(ctx, qtbot, task_id)
     editor = dlg.steps
-    assert not editor.pick_button.isHidden()
+    assert editor.pick_button.isEnabled()
     assert rows(editor) == ["01 ייזום הפרויקט", "02 אפיון ודרישות", "# תיקיות רוחביות (1)", "13 סיכומי דיונים"]
     assert editor.list.item(3).isHidden() and editor.list.item(2).data(stage_picker.CHEVRON) == "chevron-left"
     assert editor.progress_label.text() == "\u200f· 1/2" and editor.area.isHidden()
@@ -295,10 +299,11 @@ def test_the_menu_moves_rows_only_among_their_own_kind_and_removes_after_a_quest
     editor = editor_with(qtbot, [{"title": "א"}, {"title": "ב"}, catalog_step("13"), catalog_step("14")])
     editor.toggle_folders()
     menu = editor.steps_menu(editor.list.item(1))
-    assert texts(menu) == ["שינוי שם", "הזזה למעלה", "הזזה למטה", "הסרת השלב"]  # a type with a guide: no copying
+    assert texts(menu) == ["שינוי שם", "הזזה למעלה", "הזזה למטה", "הסרת השלב", COPY_DEFAULTS]
+    assert not action(menu, COPY_DEFAULTS).isEnabled()  # a type with a guide: the copying is greyed, not gone
     assert action(menu, "הזזה למעלה").isEnabled() and not action(menu, "הזזה למטה").isEnabled()  # not past the title
     menu = editor.steps_menu(editor.list.item(3))
-    assert editor.list.currentRow() == 3 and texts(menu)[-1] == "הסרת התיקייה"
+    assert editor.list.currentRow() == 3 and texts(menu)[3] == "הסרת התיקייה"
     assert not action(menu, "הזזה למעלה").isEnabled() and action(menu, "הזזה למטה").isEnabled()
     action(menu, "הזזה למטה").trigger()
     assert [text[:2] for text in rows(editor)] == ["א", "ב", "# ", "14", "13"]
@@ -334,8 +339,15 @@ def test_rename_from_the_menu_opens_the_name_for_typing(qtbot):
 
 def test_a_type_without_a_guide_offers_its_default_steps_in_the_menu(qtbot):
     editor = editor_with(qtbot, [{"title": "א"}], key="")
-    assert texts(editor.steps_menu(editor.list.item(0)))[-1] == "העתק שלבי ברירת מחדל של סוג המשימה"
-    assert texts(editor.steps_menu(None)) == ["העתק שלבי ברירת מחדל של סוג המשימה"]  # on no row
+    assert texts(editor.steps_menu(editor.list.item(0)))[-1] == COPY_DEFAULTS
+    assert texts(editor.steps_menu(None)) == [COPY_DEFAULTS]  # on no row
+    assert editor.copy_action.isEnabled() and not editor.pick_button.isEnabled()
+
+
+def test_with_a_guide_the_copy_of_default_steps_stays_in_the_menu_but_is_greyed(qtbot):
+    editor = editor_with(qtbot, [catalog_step("01")])
+    copy = action(editor.steps_menu(editor.list.item(0)), COPY_DEFAULTS)
+    assert not copy.isEnabled() and editor.pick_button.isEnabled()  # the opposite of a type without a guide
 
 
 def test_the_right_mouse_button_and_the_menu_key_open_the_menu_of_the_row(qtbot, shown_menus):
@@ -346,14 +358,14 @@ def test_the_right_mouse_button_and_the_menu_key_open_the_menu_of_the_row(qtbot,
     viewport = editor.list.viewport()
     point = editor.list.visualItemRect(editor.list.item(1)).center()
     QApplication.sendEvent(viewport, QContextMenuEvent(QContextMenuEvent.Reason.Mouse, point, viewport.mapToGlobal(point)))
-    assert editor.list.currentRow() == 1 and shown_menus == [["שינוי שם", "הזזה למעלה", "הזזה למטה", "הסרת השלב"]]
+    assert editor.list.currentRow() == 1 and shown_menus == [["שינוי שם", "הזזה למעלה", "הזזה למטה", "הסרת השלב", COPY_DEFAULTS]]
     editor.list.setCurrentRow(0)
     corner = QPoint(5, 5)
     QApplication.sendEvent(editor.list, QContextMenuEvent(QContextMenuEvent.Reason.Keyboard, corner, editor.list.mapToGlobal(corner)))
     assert len(shown_menus) == 2 and editor.list.currentRow() == 0  # the menu of the selected row
     empty = QPoint(20, viewport.height() - 5)  # below the rows: nothing to offer in a type with a guide
     QApplication.sendEvent(viewport, QContextMenuEvent(QContextMenuEvent.Reason.Mouse, empty, viewport.mapToGlobal(empty)))
-    assert len(shown_menus) == 2
+    assert len(shown_menus) == 2  # (a greyed copy action alone would be a menu with nothing to offer)
     editor.hide()
 
 

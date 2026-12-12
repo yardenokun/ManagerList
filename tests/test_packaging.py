@@ -4,6 +4,9 @@ The program must also run for a user without administrator rights (no elevation,
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 from manager_ist import APP_NAME, VERSION
@@ -43,6 +46,23 @@ def test_the_file_properties_carry_the_hebrew_product_name_and_the_version():
 
 # Anything that writes outside the user's own folders or asks Windows for elevation.
 MACHINE_LEVEL = ("winreg", "HKEY_LOCAL_MACHINE", "HKLM", "ProgramFiles", "PROGRAMDATA", "runas", "ShellExecute", "QSettings")
+
+
+def test_importing_every_module_loads_no_network_code():
+    """The exe's self-test fails when a network module is loaded (an `import xml.sax.saxutils` once did that);
+    this finds it before a build does. The check is the self-test's own."""
+    code = (
+        "import importlib, pkgutil, manager_ist\n"
+        "for module in pkgutil.walk_packages(manager_ist.__path__, 'manager_ist.'):\n"
+        "    importlib.import_module(module.name)\n"
+        "from manager_ist import selftest\n"
+        "print(selftest._check_no_network_code(None))\n"
+    )
+    env = {**os.environ, "PYTHONPATH": str(ROOT), "QT_QPA_PLATFORM": "offscreen", "PYTHONIOENCODING": "utf-8"}
+    run = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, encoding="utf-8",
+                         timeout=120)  # fmt: skip
+    assert run.returncode == 0, run.stderr[-1500:]
+    assert "no network modules loaded" in run.stdout
 
 
 def test_the_exe_never_asks_for_administrator_rights():

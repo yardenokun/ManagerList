@@ -27,7 +27,7 @@ from manager_ist.ui.app import COLORS, icon, resource_path, theme_name, toggle_t
 from manager_ist.ui.context import AppContext
 from manager_ist.ui.dashboard import DashboardPage
 from manager_ist.ui.settings_page import SettingsPage
-from manager_ist.ui.tasks_page import TasksPage
+from manager_ist.ui.tasks_page import NO_MENU_ARROW_QSS, TasksPage
 from manager_ist.ui.widgets import SearchBox, error
 
 def _nav_style() -> str:
@@ -87,6 +87,10 @@ class MainWindow(QMainWindow):
         body.addWidget(self.stack, 1)
         layout.addLayout(body, 1)
         self.setCentralWidget(root)
+        for button in (self.import_button, self.export_button):
+            # Measured here, where the style sheet (its padding) applies. The layout takes a tool button for narrower than
+            # that and squeezes it first when the header is tight: "ייבוא ▾" would be drawn as "…".
+            button.setMinimumWidth(button.sizeHint().width())
         self._refresh_header()
         self._sync_search()  # after a theme switch the filters are still set
 
@@ -155,26 +159,31 @@ class MainWindow(QMainWindow):
         names.addWidget(self.date_label)
         row.addLayout(names, 1)
 
-        self.stale_button = QPushButton("חוברת העבודה לא מעודכנת - רענון")
+        self.stale_button = QPushButton("חוברת לא מעודכנת - רענון")  # short: the header must fit at the minimum width
+        self.stale_button.setToolTip("חוברת העבודה לא מעודכנת - לחיצה מרעננת אותה")
         self.stale_button.setObjectName("flat")
         self.stale_button.setIcon(icon("refresh", COLORS["muted"]))
         self.stale_button.clicked.connect(self._refresh_workbook)
         row.addWidget(self.stale_button)
 
         self.search = SearchBox(placeholder="חיפוש משימות...")
-        self.search.setMinimumWidth(150)
+        self.search.setMinimumWidth(100)  # the header must fit at the minimum window width with the stale button shown
         self.search.setMaximumWidth(260)
         self.search.text_changed.connect(lambda text: self.ctx.filters.set(text=text))
         row.addWidget(self.search)
 
-        add = QPushButton("הוספת משימה")
-        add.setObjectName("primary")
-        add.setIcon(icon("plus", COLORS["accent_text"]))
-        add.clicked.connect(lambda: self.ctx.edit_task(None, self))
-        row.addWidget(add)
+        self.add_button = QPushButton("הוספת משימה ▾")  # a menu: new task, tasks from Excel, the Excel template
+        self.add_button.setObjectName("primary")
+        self.add_button.setAccessibleName("הוספת משימה")
+        self.add_button.setIcon(icon("plus", COLORS["accent_text"]))
+        self.add_button.setStyleSheet(NO_MENU_ARROW_QSS)
+        self.add_button.setMenu(excel_ui.add_task_menu(self.ctx, self, QMenu(self.add_button)))  # dies with the header
+        row.addWidget(self.add_button)
 
-        row.addWidget(self._menu_button("ייבוא", "file-import", self._import_actions()))
-        row.addWidget(self._menu_button("ייצוא", "file-export", self._export_actions()))
+        self.import_button = self._menu_button("ייבוא", "file-import", self._import_actions())
+        self.export_button = self._menu_button("ייצוא", "file-export", self._export_actions())
+        row.addWidget(self.import_button)
+        row.addWidget(self.export_button)
         return header
 
     def _menu_button(self, text: str, icon_name: str, actions: list[tuple[str, object]]) -> QToolButton:
@@ -192,7 +201,8 @@ class MainWindow(QMainWindow):
 
     def _import_actions(self):
         return [
-            ("ייבוא רשימת משימות מקובץ Excel...", lambda: excel_ui.import_tasks_dialog(self.ctx, self)),
+            (excel_ui.IMPORT_TASKS_TEXT, lambda: excel_ui.import_tasks_dialog(self.ctx, self)),
+            (excel_ui.TASKS_TEMPLATE_TEXT, lambda: excel_ui.save_tasks_template_dialog(self.ctx, self)),
             ("ייבוא פרויקט ומשימותיו מתבנית...", lambda: excel_ui.import_project_dialog(self.ctx, self)),
             ("שמירת תבנית לייבוא פרויקט...", lambda: excel_ui.save_import_template_dialog(self.ctx, self)),
         ]

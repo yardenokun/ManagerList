@@ -10,8 +10,10 @@ Requirements: `docs/PHASE1_SPEC.md` (the user's words; they win over this file).
   **This target is exceeded and is not edited here.** Before stage 1.0 the package already had 20 modules (not counting
   `__init__.py` and `main.py`); stage 1.0 added three more (`winfile.py` about 280 lines, `probe.py` about 980,
   `ui/probe_dialog.py` about 390), and the step catalog of a task type three more (`catalog.py` about 230,
-  `ui/steps_editor.py` about 545, `ui/stage_picker.py` about 300; the steps editor left `ui/task_dialog.py`, now about
-  725), 26 in all; `probe.py` is the largest module of the package. `docs/PHASE2_PLAN.md` section 7 lists raising the budget among the rule amendments the
+  `ui/steps_editor.py` about 545, `ui/stage_picker.py` about 300; the steps editor left `ui/task_dialog.py`), and the
+  folders of a task three more (`folders.py` about 335, `formats.py` about 160, `ui/folders_dialog.py` about 165; the
+  steps editor is now about 575 lines and `ui/task_dialog.py` about 800), 29 in all; `probe.py` is the largest module
+  of the package. `docs/PHASE2_PLAN.md` section 7 lists raising the budget among the rule amendments the
   owner still has to approve (before stage 1.3).
 - **No future code.** Nothing for phases 2+ (no workflow/approval/Gantt/AI/email/resources tables, no empty
   modules, no unused parameters, no placeholder pages).
@@ -37,10 +39,14 @@ manager_ist/
   logic.py                    Pure rules + TaskRow/Filters dataclasses (read it first)
   catalog.py                  the built-in step catalogs of task types: the stages and folders of the engineering
                               project guide with their explanations (data only, no Qt)
+  folders.py                  the folders of a task: numbering, plan / look / create, reading an existing project folder
+                              (no Qt, no sqlite; section 10)
+  formats.py                  the formats library (starter .docx files, the folder next to workspace.db) and the .docx
+                              writer (no Qt; section 10)
   db.py                       schema, create/connect/header check, default data
   repo.py                     class Repo: all SQL
   workspace.py                workspace folder, backups, recents, path warnings
-  excel.py                    xlsx export / workbook refresh / import parsing
+  excel.py                    xlsx export / workbook refresh / import parsing; the two templates (project, task list)
   ui/app.py                   QApplication setup (RTL, Hebrew Qt strings), light theme, icons
   ui/widgets.py               message boxes, file pickers, date field, LTR label, worker thread
   ui/context.py               AppContext (workspace, repo, shared filters, cached rows)
@@ -51,11 +57,12 @@ manager_ist/
   ui/dashboard.py             DashboardPage
   ui/tasks_page.py            TasksPage
   ui/task_dialog.py           TaskDialog (add / edit): form + tabs on one side, the steps with their documents always visible beside it
+  ui/folders_dialog.py        FoldersDialog: the preview shown before the folders of a task are made (section 10)
   ui/steps_editor.py          StepsEditor: the steps of the dialog (folders group, menu of the right button, documents)
   ui/stage_picker.py          StagePicker ("התאמת שלבים": ticked = in the task); the delegate that draws "?" on a row
   ui/settings_page.py         SettingsPage (12 sections, behind an optional password lock screen)
   ui/settings_lists.py        the list editors the settings sections are made of
-  ui/excel_ui.py              import wizard, export/refresh dialogs
+  ui/excel_ui.py              import wizard, export/refresh dialogs, the "הוספת משימה" menu (new task / upload a list / template)
   ui/probe_dialog.py          the "בדיקת תיקייה משותפת" dialog: runs probe.run in a worker thread (section 9)
   ui/main_window.py           MainWindow: right sidebar, header, page stack
 tools/make_demo_workspace.py  dev tool: builds a clearly-marked FICTIONAL demo workspace (not shipped, not in the UI)
@@ -75,6 +82,7 @@ Pages are ordinary widgets: `DashboardPage(ctx, parent=None)`, `TasksPage(ctx, p
   מנהל-יסט.xlsx          the management workbook (created empty with the workspace, then by explicit refreshes)
   backups/              workspace-YYYYMMDD-HHMMSS.db (sqlite backup API, newest 10 kept)
                         old-v<N>-YYYYMMDD-HHMMSS.db (a copy made before an upgrade from version N; never rotated or deleted)
+  פורמטים/               the formats library (section 10): made on first use, not part of the backups
 ```
 Domain settings that change computed results (warning days, urgency rules, urgent-list size) live in the DB table
 `setting` so they travel with the database and its backups; pure view preferences live in `workspace.json`.
@@ -82,7 +90,8 @@ App-level data (recent workspaces, the colour theme) lives in `%LOCALAPPDATA%\Ma
 the workspace folders and the project folders are independent: replacing the EXE never touches data.
 No administrator rights are needed anywhere: the exe's manifest is `asInvoker` (audited by `build_check.py`), and the
 program writes only to the chosen workspace folder, `%LOCALAPPDATA%\Manager-ist` and `%TEMP%` (PyInstaller's unpacking),
-plus the probe's small test files in the folders the user points it at (section 9).
+plus the probe's small test files in the folders the user points it at (section 9) and, after the preview of a task's
+folders is confirmed, the project folders the user points at (section 10).
 
 ## 3. Database (`db.py`, user_version = 4, application_id = 0x52444D31)
 Pragmas on every connection: `foreign_keys=ON`, `journal_mode=DELETE` (no -wal files: friendlier to cloud/network
@@ -128,7 +137,7 @@ the steps of a task together with their documents (a step gets a new id on every
 with the list of steps; deleting a step or a task deletes its documents.
 A `folder` row is a cross-cutting folder of a catalog (a place for documents, not work): it is never done, not counted in
 the progress, not exported to Excel and cannot be ticked. `ref` only names the catalog entry; its explanation is read
-from `catalog.py` when it is shown (never stored), so a renamed step keeps its "?" and nothing is created on disk.
+from `catalog.py` when it is shown (never stored), so a renamed step keeps its "?"; showing the "?" writes nothing (the folders box of section 10 does the writing).
 Create indexes only where a query needs them (task.status_id, task.current_due, task_step.task_id, step_document.step_id).
 **Defaults seeded into every new workspace (configuration, not data):** 6 statuses (טרם החל / ממתין לאישור / בתהליך /
 מעוכב / הושלם / בוטל with kinds not_started / waiting / in_progress / blocked / done / cancelled), 5 priorities (מיידי,
@@ -230,7 +239,9 @@ resolve, open, enumerate or list any remembered path (no `os.path.exists`, `Path
 "לא נבדק". Only an explicit click on a recent entry (or Open/Create) touches the filesystem, and then validation
 (`path_warnings` first, then existence/header checks) runs in a **worker thread** so a dead network drive cannot
 freeze the window; the GUI thread then opens the connection. File dialogs always receive an explicit
-`safe_start_dir`. No filesystem scanning anywhere; folders linked to tasks/projects are opened only on an explicit
+`safe_start_dir`. Remembered paths are never scanned. The only scans are `folders.scan` of the one folder the user has
+just chosen as the existing folder of a task, the listing of the formats library (`folders._formats`) and the probe, all in
+worker threads on an explicit action (section 10); folders linked to tasks/projects are opened only on an explicit
 click, in a worker thread; the existence check happens there and a missing/denied folder gives a Hebrew message.
 Network/sync paths: warn with a confirmation (default = cancel); never silently proceed.
 
@@ -252,10 +263,19 @@ Network/sync paths: warn with a confirmation (default = cancel); never silently 
   after approval; an unknown *status* or *priority* name makes the row invalid) -> explicit approval -> one
   transaction. Duplicates default to "skip" with an explicit "import anyway" choice. Never updates or overwrites
   existing tasks.
-- Import project: a documented template (`ייצוא תבנית ייבוא פרויקט`): sheet **הוראות** (Hebrew instructions),
+- Import project: a documented template (menu "ייבוא" > "שמירת תבנית לייבוא פרויקט..."): sheet **הוראות** (Hebrew instructions),
   **פרויקט** (name, folder, description) and **משימות**. The same preview/validate/approve flow; the project is
   created (or matched by name) and its tasks attached. It runs inside an open workspace (menu "ייבוא"). The launcher
   has no import button: the owner dropped the spec's launcher item "ייבוא פרויקט" (2026-12-10).
+- Task-list template (`excel.write_tasks_template`, menu "ייבוא" > "הורדת תבנית לרשימת משימות…" and the
+  "הוספת משימה" menu): sheet **הוראות** (Hebrew instructions: the status and priority names of the workspace, what is
+  created automatically, what an error row and a duplicate mean, every column) and sheet **משימות** with only the header
+  row, one column per field of `IMPORT_FIELDS` in this order: שם המשימה (the only mandatory one), תיאור, סוג משימה, נושא,
+  תת־נושא, פרויקט, נותן המשימה, מזין המשימה, אחראי משימה, משתתפים נוספים, תאריך קבלה, תאריך התחלה, מועד יעד מקורי, מועד
+  יעד נוכחי, תאריך השלמה, עדיפות, סטטוס, שלבי ביצוע, הערות, תיקייה. The import wizard selects the sheet "משימות" when the
+  workbook has one. The "הוספת משימה" button (header and tasks page) opens a menu: "משימה חדשה", "העלאת רשימת משימות
+  מקובץ Excel…" (the import above), "הורדת תבנית לרשימת משימות…"; Ctrl+N still opens the dialog directly. The tasks page
+  fills its menu on first use so that importing the page still does not load openpyxl.
 - Read workbooks with `read_only=True, data_only=True`; parse in a worker thread; commit on the GUI thread.
 - The steps column of an export lists the steps only (✓ before a done one): catalog folders and catalog entries are not
   exported, so an imported task has typed steps without a "?" explanation.
@@ -296,7 +316,11 @@ Network/sync paths: warn with a confirmation (default = cancel); never silently 
   the cells in the order they must appear from left to right;
   (9) `stage_picker.choose` opens a modal dialog (it returns the entries the task is to have, or None when cancelled):
   the UI tests replace it (`picker` fixture in `tests/ui/conftest.py`); (10) a QLabel whose text holds only digits and
-  neutral marks lays out left to right: start it with U+200F (the progress "· 3/5" after the steps heading).
+  neutral marks lays out left to right: start it with U+200F (the progress "· 3/5" after the steps heading);
+  (11) a window that is disabled while a worker runs still receives the title bar's X, so `widgets.run_and_wait` installs an
+  event filter that ignores Close until the worker is done; (12) with the program's style sheet, Qt draws the tick of a
+  right-to-left checkable table cell over the first characters of its text: the preview table of `folders_dialog.py` sets its
+  own item padding (and `NoSelection`, which also removes the stray focus box).
 - Qt standard strings (context menus, standard buttons) come from `resources/qt_translations/qtbase_he.qm` plus a
   small gap translator (copy the idea from the legacy `i18n/qt_gaps.py`); our own dialogs use explicit Hebrew
   button texts.
@@ -413,3 +437,76 @@ console run (from source) asks the run to stop like the dialog's stop button: it
 2,000-file creation block, a recheck wait), then the clean-up and the report. Without a console and without `--out` the report is saved under
 `%LOCALAPPDATA%\Manager-ist`.
 Status: implemented, not yet run against a real file server.
+
+
+## 10. The folders of a task (`folders.py`, `formats.py`, `ui/folders_dialog.py`)
+Requested by the owner on 2026-12-12 (outside the staged order of `docs/PHASE2_PLAN.md`; it is a part of stage 2.3
+without that stage's checklist, per-type templates or alternative destinations).
+
+**What the user sees.** In the task dialog the field "תיקיית המשימה" has one button "בחירה ▾": "בחירת תיקייה קיימת…" and
+"תיקייה חדשה בשם המשימה…" (choosing a document is gone). Beside it the box "יצירת תיקיות לפרויקט ולכל שלב" (off in every
+task). When it is ticked and the task is saved, the program shows a preview (`FoldersDialog`), and only "יצירה ושמירה"
+makes the project and step folders (the formats library is made once when the first preview is prepared, so the preview can
+list the ready formats; when it cannot be made the preview says so in one visible line and only the explanation files are made);
+"שמירה בלי ליצור תיקיות" saves the task alone and "חזרה לעריכה" returns to the form. A project folder whose own parent folders do
+not exist is created with them, and the preview says so and counts them. The project folder
+is the one in the field, or (empty field) one asked for with the folder picker: the new folder is `<picked>\<task name>`.
+Every step of the task gets a numbered folder in it, e.g. `04_מפרט ותוכנית עבודה`, linked to the step as its folder
+afterwards. A step typed by hand gets a numbered folder too (without an explanation file); a type without a guide gets the
+folders only. Choosing an EXISTING folder reads its numbered sub-folders (`scan`) and offers to link them to the steps
+(`adopt`; a folder with no step may add one); nothing on disk changes and there is no in-app file listing (a double click on
+a linked folder opens Explorer).
+
+**Names (`folders.py`, no Qt, no sqlite).** `number_steps`: a step chosen from a guide keeps the code of its entry (the
+guide's 01-12 and 00, 13-16), a step typed by hand gets the smallest unused number that is at least its position;
+`step_folder_name` is `<number>_<title without its own number>` made safe for Windows (`logic.safe_folder_name`, 60 letters).
+`plan(project, steps, type_name, library)` returns the items (the project folder first, index -1); its only disk access is
+one stat of each linked path (it runs in the worker of `_inspect`). A step that is already linked to a numbered folder directly
+inside the project folder (one of its documents: when the path exists the disk decides, a folder of any name counts and a file
+does not; a path that is not there is taken for a file only when it ends like one, `03_RFI.docx`) keeps that folder whatever
+it was renamed or renumbered since, so a second set is never made; the number of such a folder is reserved, so a hand-typed
+step never gets it. `scan` and the linking only take `<1-3 digits><separator><name>` folders: a date or a decimal ("12.03.2024
+ישיבה", "1.2 כללי") is not a step folder (an underscore date, "12_03_2024 ישיבה", still is: the program's own names put an
+underscore right after the number). `look(items)` reads what is there (read-only) and gives each item a `Look(state, adds,
+detail, parents)`: the state is new / exists / a file in the way / path too long (the folder over 230 characters, or a file to
+be put in it over 259, counted in UTF-16 units as Windows does) / cannot be checked (this includes a drive or share that is
+not there); `adds` are the files `create` would add; `parents` (project item only) is how many missing folders above the
+project folder are made too. `create(items, chosen)` makes the chosen folders and returns an
+`Outcome(index, path, ready, refused, error)` per item, never raising `OSError` (`ready`: the folder is there, so the step is
+linked even when a file in it failed; `refused`: library files over the limits, which the dialog tells about without treating
+them as an error; `error`: the Hebrew message); when the project folder itself fails it stops and returns only that
+failed Outcome. Every path, file name and system text inside these Hebrew messages is isolated left to right by `folders.py`
+itself (a private `_ltr`, as in `probe.py`), so the dialogs show them as they are. Rules: a folder that exists is reused; a file is created with
+exclusive-create mode and a file that exists is never replaced, so a second run adds only what is missing; the only thing
+ever removed is the half-written copy that the same call created and could not finish; the program never deletes, renames or
+overwrites. A step folder is made with `os.mkdir`, so it never makes its parent. The explanation file (`הסבר על השלב.txt`, or
+`הסבר על התיקייה.txt` for the cross-cutting folders) is written from the catalog (what to do, the documents with their short
+names, when to move on, the guide's notes), UTF-8 with BOM and CRLF, every line starting with U+200F so that Notepad shows it
+right-to-left.
+
+**Formats (`formats.py`).** The library is the folder `פורמטים` next to `workspace.db`: `<library>\<task type>\<folder name of
+the guide entry>\files`. `ensure_library` makes it (with `הסבר על הפורמטים.txt` and one starter `.docx` per document of the
+guide that has an abbreviation, named like `תכולת עבודה (SOW).docx`) only when the folder is absent: a library that exists,
+even an empty one or one whose files were deleted, is never touched. The starter files are general placeholders (a title,
+"מטרת המסמך", a few lines, a signature line), not the organisation's real forms: the owner replaces or adds files. The library is
+built in a unique sibling folder, made with one plain `os.mkdir` (`פורמטים.tmp-<pid>-<hex>`), and published with one rename, so a
+failure half-way leaves no library and any `OSError` is raised at once (never `tempfile.mkdtemp`: on Windows it retries a
+`PermissionError` practically forever, which locked the window, and it gives the folder an owner-only ACL without inheritance;
+a killed program can leave a `פורמטים.tmp-…` folder, which is harmless). The guide's stages read the folder of their guide entry under
+the type folder of their own guide ("פרויקט הנדסי", even when the task type was renamed); a step typed by hand reads
+`<library>\<task type>\<its title without the number>`. `folders.py` copies the regular files of that folder into the step
+folder (sub-folders such as `דוגמאות` are not copied; at most 100 files, 50 MB each; files whose names start with a dot or `~$`, `desktop.ini`
+and `Thumbs.db` are ignored; the Windows Hidden attribute is not checked). `write_docx` uses only `zipfile` (no new dependency), right-to-left, with a settings part so that
+Word does not open it in compatibility mode, and creates exclusively. The settings page shows the library path with "פתיחת התיקייה", which makes the library once and opens it.
+
+**Threads (rule 3).** `_inspect` (plan + look), `scan` and `create` run in worker threads through `widgets.run_and_wait` and get
+plain data; the preview and the linking are done on the GUI thread. Nothing here touches a remembered path at start-up: the
+settings page only builds the library path as a string.
+
+**Not handled.** A program killed in the middle of copying a file can leave a truncated file, which a later run treats as
+already there (nothing is replaced). A workspace folder with a very long path can keep the library from being made (an
+`OSError`, shown in the preview and on the settings page). `plan` stats the linked paths, so one on a dead share can keep the
+worker waiting for the SMB timeout (never the window).
+
+**Not verified.** A real file server or SMB share, a OneDrive folder, a path near 260 characters on Windows 10, and Word opening
+every starter file (one was opened in Word 16 on the development PC). The explanations are drafts written from the guide.

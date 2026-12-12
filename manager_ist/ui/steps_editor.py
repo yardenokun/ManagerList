@@ -11,6 +11,7 @@ looked up (a path may lie on a share that is gone).
 from __future__ import annotations
 
 import os
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QIcon, QPixmap
@@ -32,6 +33,9 @@ from manager_ist import catalog, logic
 from manager_ist.ui import stage_picker, widgets
 from manager_ist.ui.app import icon
 from manager_ist.ui.stage_picker import CHEVRON, HEADER, KIND, NOTE, REF, ROW_HEIGHT, EntryDelegate, header_item
+
+if TYPE_CHECKING:
+    from manager_ist.folders import Link
 
 DOCUMENTS = Qt.ItemDataRole.UserRole  # what a row carries besides its title: its documents and folders
 LOCATION = Qt.ItemDataRole.UserRole  # what a document item carries: the stored path (its text is for display)
@@ -70,7 +74,6 @@ class StepsEditor(QWidget):
         super().__init__(parent)
         self.touched = False  # True once the user has changed the list by hand
         self.status_kind = "not_started"  # a task without steps has binary progress: it follows the status
-        self.catalog_key = ""  # the guide of the task type ("" = it has none)
         self.folders_open = False  # the group of cross-cutting folders starts folded
 
         heading = QLabel("שלבי ביצוע")
@@ -84,10 +87,9 @@ class StepsEditor(QWidget):
         self.add_button.clicked.connect(self.add)
         self.pick_button = QPushButton(icon("checklist"), "התאמת שלבים")
         self.pick_button.setObjectName("flat")
-        self.pick_button.setToolTip("בחירת השלבים והתיקיות של המשימה מהמדריך של סוג המשימה")
         self.pick_button.clicked.connect(self.pick)
-        self.pick_button.hide()
         self.copy_action = QAction(icon("copy"), "העתק שלבי ברירת מחדל של סוג המשימה", self)  # the dialog does it
+        self.set_catalog("")  # the guide of the task type ("" = it has none)
 
         self.list = QListWidget()
         self.list.setAccessibleName("שלבי ביצוע")
@@ -191,9 +193,13 @@ class StepsEditor(QWidget):
         self._refresh()
 
     def set_catalog(self, key: str) -> None:
-        """The guide of the chosen task type ("" = none): it decides whether stages can be chosen from it."""
+        """The guide of the chosen task type ("" = none). Without one "התאמת שלבים" is greyed (it stays in its place)
+        and copying the default steps is open; with one it is the other way round."""
         self.catalog_key = key
-        self.pick_button.setVisible(bool(key))
+        self.pick_button.setEnabled(bool(key))
+        self.pick_button.setToolTip("בחירת השלבים והתיקיות של המשימה מהמדריך של סוג המשימה" if key
+                                    else "זמין לסוג משימה עם מדריך שלבים, למשל פרויקט הנדסי")  # fmt: skip
+        self.copy_action.setEnabled(not key)
 
     def append_missing(self, titles: list[str]) -> None:
         """Adds the titles that are not among the steps yet (the default steps of the task type)."""
@@ -204,11 +210,11 @@ class StepsEditor(QWidget):
         if new:
             self._edited()
 
-    def add_entries(self, entries: list[catalog.Entry]) -> None:
+    def add_entries(self, entries: list[catalog.Entry]) -> list[QListWidgetItem]:
         """Adds stages and folders chosen from the catalog, each where it belongs in the order of the guide (a
-        step typed by hand keeps its place). They get no deadline: only the task has one."""
+        step typed by hand keeps its place); returns their rows. They get no deadline: only the task has one."""
         if not entries:
-            return
+            return []
         self.commit_edit()
         added = []
         for entry in entries:
@@ -222,6 +228,7 @@ class StepsEditor(QWidget):
         self.folders_open = self.folders_open or any(entry.folder for entry in entries)
         self._edited()
         self.list.setCurrentItem(added[0])
+        return added
 
     def add(self) -> None:
         """A new step at the end of the steps, open for typing its name (left empty, it goes away again)."""
@@ -370,10 +377,13 @@ class StepsEditor(QWidget):
             self.toggle_folders()
 
     def steps_menu(self, item: QListWidgetItem | None) -> QMenu:
-        """The menu of the right mouse button on a row: rename, move within its kind, remove (and, for a type
-        without a guide, copying its default steps)."""
+        """The menu of the right mouse button on a row: rename, move within its kind, remove, and copying the default
+        steps of the type (greyed for a type with a guide; below the rows it is offered only when it works)."""
         menu = QMenu(self)
-        if item is not None and item.data(KIND) != HEADER:
+        on_row = item is not None and item.data(KIND) != HEADER
+        if not on_row and not self.copy_action.isEnabled():
+            return menu
+        if on_row:
             self.list.setCurrentItem(item)
             row, (first, end) = self.list.row(item), self._block(item.data(KIND))
             folder = item.data(KIND) == "folder"
@@ -387,9 +397,8 @@ class StepsEditor(QWidget):
                 action.setEnabled(enabled)
                 action.triggered.connect(slot)
             menu.insertSeparator(menu.actions()[-1])
-        if not self.catalog_key:
             menu.addSeparator()
-            menu.addAction(self.copy_action)
+        menu.addAction(self.copy_action)
         return menu
 
     def documents_menu(self, item: QListWidgetItem | None) -> QMenu:
@@ -454,6 +463,29 @@ class StepsEditor(QWidget):
         if after != before:
             self._store(item, after, select=len(after) - 1)
 
+    def link(self, index: int, paths: list[str]) -> None:
+        """Links folders to the step at `index` of steps(), without selecting it (the folders made for it)."""
+        item = [row for row in self._rows() if row.text().strip()][index]
+        before = self._documents_of(item)
+        after = logic.clean_paths(before + paths)
+        if after != before:
+            self._store(item, after)
+
+    def adopt(self, links: list[Link]) -> None:
+        """Links the folders found inside a project folder to their steps. A folder that belongs to no step yet gets
+        one: the stage of the guide it is numbered after, or a step typed by hand named like the folder."""
+        self.commit_edit()
+        rows = [item for item in self._rows() if item.text().strip()]  # before steps are added: the indexes stay valid
+        for found in links:
+            if found.index >= 0:
+                item = rows[found.index]
+            elif catalog.entry(found.ref) is not None:
+                item = self.add_entries([catalog.entry(found.ref)])[0]
+            else:
+                item = self._item(found.title, False, [], "step", "")
+                self.list.insertItem(self._block("step")[1], item)
+            self._store(item, logic.clean_paths(self._documents_of(item) + [found.found.path]))
+
     def remove_document(self) -> None:
         """Unlinks the selected document or folder from the selected row, after a question (the file itself stays
         where it is)."""
@@ -472,12 +504,13 @@ class StepsEditor(QWidget):
         if item is not None:
             widgets.open_folder_in_explorer(self, item.data(LOCATION))
 
-    def _store(self, item: QListWidgetItem, documents: list[str], select: int) -> None:
+    def _store(self, item: QListWidgetItem, documents: list[str], select: int = -1) -> None:
         self.list.blockSignals(True)  # one change, not one per property
         self._set_documents(item, documents)
         self.list.blockSignals(False)
         self._show_documents()
-        self.documents.setCurrentRow(select)
+        if item is self._current():
+            self.documents.setCurrentRow(select)
         self._edited()
 
     def _start_folder(self) -> str | None:

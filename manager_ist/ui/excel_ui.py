@@ -1,4 +1,5 @@
-"""Dialogs of the Excel features: export, workbook refresh, the project template and the import wizard.
+"""Dialogs of the Excel features: export, workbook refresh, the two templates, the import wizard and the menu of
+the "הוספת משימה" buttons.
 
 Files are read and written in worker threads. `widgets.run_and_wait` waits for one with a busy cursor and the window
 disabled, so a slow or dead drive never freezes the screen and nothing else can be started meanwhile. Checking
@@ -23,6 +24,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QMenu,
     QPushButton,
     QRadioButton,
     QStackedWidget,
@@ -35,7 +37,7 @@ from PySide6.QtWidgets import (
 from manager_ist import excel, logic
 from manager_ist.repo import Repo, UserError
 from manager_ist.ui import widgets
-from manager_ist.ui.app import COLORS, DEADLINE_COLORS
+from manager_ist.ui.app import COLORS, DEADLINE_COLORS, icon
 from manager_ist.ui.context import AppContext
 from manager_ist.ui.widgets import LtrLabel, ltr
 
@@ -157,15 +159,42 @@ def _refresh(ctx: AppContext, parent, rows: list[dict], overwrite: bool) -> None
         widgets.say(parent, f"חוברת העבודה רועננה:\n{ltr(ws.workbook_path)}")
 
 
-def save_import_template_dialog(ctx: AppContext, parent) -> None:
-    """Save the documented Excel template for importing a project with its tasks."""
-    path = widgets.pick_save_file(parent, "שמירת תבנית לייבוא פרויקט", EXCEL_FILTER, "תבנית ייבוא פרויקט.xlsx")
+def _save_template(ctx: AppContext, parent, title: str, name: str, write) -> None:
+    """Ask where to save, then write a template with `write` (listing the statuses and priorities of the workspace)."""
+    path = widgets.pick_save_file(parent, title, EXCEL_FILTER, name)
     if not path:
         return
     statuses = [s["name"] for s in ctx.repo.list_items("status")]
     priorities = [p["name"] for p in ctx.repo.list_items("priority")]
-    if _write_file(parent, path, excel.write_project_template, statuses, priorities):
+    if _write_file(parent, path, write, statuses, priorities):
         widgets.say(parent, f"התבנית נשמרה:\n{ltr(path)}")
+
+
+def save_import_template_dialog(ctx: AppContext, parent) -> None:
+    """Save the documented Excel template for importing a project with its tasks."""
+    _save_template(
+        ctx, parent, "שמירת תבנית לייבוא פרויקט", "תבנית ייבוא פרויקט.xlsx", excel.write_project_template
+    )
+
+
+def save_tasks_template_dialog(ctx: AppContext, parent) -> None:
+    """Save the documented Excel template for a list of tasks (the file to fill in and upload)."""
+    _save_template(
+        ctx, parent, "שמירת תבנית לרשימת משימות", "תבנית רשימת משימות.xlsx", excel.write_tasks_template
+    )
+
+
+IMPORT_TASKS_TEXT = "העלאת רשימת משימות מקובץ Excel…"  # also the item of the "ייבוא" menu
+TASKS_TEMPLATE_TEXT = "הורדת תבנית לרשימת משימות…"
+
+
+def add_task_menu(ctx: AppContext, parent: QWidget, menu: QMenu) -> QMenu:
+    """Fills `menu`, the menu of the "הוספת משימה" buttons, with its three actions in this order: a new task, a
+    list of tasks from an Excel file, the template of such a list. (A page fills its menu only when it first opens.)"""
+    menu.addAction(icon("plus"), "משימה חדשה", lambda: ctx.edit_task(None, parent))
+    menu.addAction(icon("file-import"), IMPORT_TASKS_TEXT, lambda: import_tasks_dialog(ctx, parent))
+    menu.addAction(icon("file-export"), TASKS_TEMPLATE_TEXT, lambda: save_tasks_template_dialog(ctx, parent))
+    return menu
 
 
 # --------------------------------------------------------------------------------------------------

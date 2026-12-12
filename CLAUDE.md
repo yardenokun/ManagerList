@@ -6,7 +6,10 @@ Small, local-first, LAN-only (no internet), **Hebrew-only RTL** Windows desktop 
 copy in `..\TheTaskManager_legacy_v1`). Requirements: `docs/PHASE1_SPEC.md` (the user's words win). Design/contract:
 `docs/DESIGN.md`. **Phase 1 is closed. The next phase (shared team board, import, templates, Word documents) is
 `docs/PHASE2_PLAN.md`, from the owner's requirements in `docs/PHASE2_SPEC.md`: implement ONE STAGE AT A TIME and stop
-and wait for the user's approval after each stage. Approved so far: stage 1.0 (the shared-folder probe) only.**
+and wait for the user's approval after each stage. Approved so far: stage 1.0 (the shared-folder probe) only; in addition,
+on 2026-12-12 the owner asked directly for the creation of project and step folders with explanation files and ready formats
+(a part of stage 2.3: no checklist, per-type templates or alternative destinations) and for an Excel task-list template,
+which are built; the shared board and the Word documents (stage 3.1) are not started.**
 
 ## Commands (always through uv)
 - `set UV_SYSTEM_CERTS=1` (pip/uv TLS fails on this machine without it) and `set PYTHONUTF8=1`

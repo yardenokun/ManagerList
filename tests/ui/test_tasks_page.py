@@ -66,6 +66,16 @@ def menu_texts(menu: QMenu) -> list[str]:
     return [a.text() for a in menu.actions()]
 
 
+def pop_up(button) -> list[str]:
+    """Opens the real drop-down menu of a button, returns the texts it shows and closes it again."""
+    button.showMenu()
+    menu = QApplication.activePopupWidget()
+    assert isinstance(menu, QMenu)
+    texts = [a.text() for a in menu.actions()]
+    menu.close()
+    return texts
+
+
 def settle() -> None:
     """Lets the context redraw the pages (it coalesces the refresh requests of one event-loop turn)."""
     QTest.qWait(20)
@@ -222,10 +232,42 @@ def test_enter_edits_the_current_task(ctx, three, qtbot, edits):
     assert edits == [(three.done, page)]
 
 
-def test_add_button_opens_a_new_task(ctx, three, qtbot, edits):
+ADD_MENU = ["משימה חדשה", "העלאת רשימת משימות מקובץ Excel…", "הורדת תבנית לרשימת משימות…"]
+
+
+def test_add_button_offers_a_new_task_a_list_from_excel_and_its_template(ctx, three, qtbot, edits):
     page = make_page(ctx, qtbot)
-    page.add_button.click()
+    assert page.add_button.menu() is page.add_menu and page.add_menu.isEmpty()  # filled when it first opens
+    assert pop_up(page.add_button) == ADD_MENU
+    assert pop_up(page.add_button) == ADD_MENU  # the second opening does not add the actions again
+    assert edits == []  # opening the menu adds nothing
+    action(page.add_menu, "משימה חדשה").trigger()
     assert edits == [(None, page)]
+
+
+def test_the_keyboard_opens_the_add_menu(ctx, three, qtbot):
+    page = make_page(ctx, qtbot)
+    show(page, qtbot)
+    page.add_button.setFocus()
+    QTest.keyClick(page.add_button, Qt.Key.Key_Space)
+    menu = QApplication.activePopupWidget()
+    assert menu is page.add_menu and [a.text() for a in menu.actions()] == ADD_MENU
+    menu.close()
+    page.hide()
+
+
+def test_the_add_menu_reaches_the_excel_dialogs(ctx, three, qtbot, edits, dialogs, tmp_path):
+    page = make_page(ctx, qtbot)
+    pop_up(page.add_button)
+    dialogs.expect("pick_open_file", None)
+    action(page.add_menu, ADD_MENU[1]).trigger()
+    assert [name for name, *_ in dialogs.calls] == ["pick_open_file"]  # cancelled: nothing else happens
+    target = str(tmp_path / "תבנית.xlsx")
+    dialogs.expect("pick_save_file", target)
+    dialogs.expect("say")
+    action(page.add_menu, ADD_MENU[2]).trigger()
+    assert dialogs.calls[1][0] == "pick_save_file" and os.path.getsize(target) > 0
+    assert edits == []
 
 
 def test_add_and_edit_through_the_real_dialog(ctx, qtbot, modal):
@@ -236,7 +278,8 @@ def test_add_and_edit_through_the_real_dialog(ctx, qtbot, modal):
         dialog.save_button.click()
 
     modal(add)
-    page.add_button.click()
+    pop_up(page.add_button)
+    action(page.add_menu, "משימה חדשה").trigger()
     qtbot.waitUntil(lambda: shown_titles(page) == ["נוצרה מהעמוד"], timeout=2000)  # redrawn after saving
     task_id = shown_ids(page)[0]
 
@@ -656,6 +699,8 @@ def test_no_stray_latin_letters_on_the_page(ctx, three, qtbot):
     texts = [label.text() for label in page.findChildren(QLabel)]
     texts += [button.text() for button in page.findChildren(QAbstractButton)]
     texts += [a.text() for a in page.columns_menu.actions()]
+    pop_up(page.add_button)
+    texts += [a.text().replace("Excel", "") for a in page.add_menu.actions()]  # the product name is allowed
     texts += [page.search.placeholderText(), page.count_label.text()]
     texts += [page.table.model().headerData(i, Qt.Orientation.Horizontal) for i in range(page.table.model().columnCount())]
     for menu in (page._build_menu([three.steps]), page._build_menu([three.steps, three.plain])):
@@ -668,7 +713,8 @@ def test_the_top_bar_controls_are_comfortable_to_hit(ctx, three, qtbot):
     show(page, qtbot, (1366, 768))
     for control in (page.search, page.add_button, page.columns_button, page.export_button):
         assert control.height() >= 28, control
-    assert page.add_button.text() == "הוספת משימה" and page.export_button.text() == "ייצוא משימות מסוננות"
+    assert page.add_button.text() == "הוספת משימה ▾" and page.export_button.text() == "ייצוא משימות מסוננות"
+    assert page.add_button.accessibleName() == "הוספת משימה" and page.add_button.menu() is not None
     assert page.archive_toggle.text() == "הצג ארכיון" and page.columns_button.text() == "עמודות ▾"
     page.hide()
 

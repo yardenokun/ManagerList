@@ -1105,6 +1105,137 @@ def test_project_info_reads_name_and_folder_by_header(tmp_path):
     assert excel.project_info(excel.read_workbook(path)) == ("פרויקט א", "D:\\x")
 
 
+# ------------------------------------------------------------------------------------------------ tasks template
+
+
+def test_tasks_template_has_one_column_per_imported_field_in_order(tmp_path):
+    path = tmp_path / "tasks.xlsx"
+    excel.write_tasks_template(path)
+    book = load_workbook(path)
+    assert book.sheetnames == ["הוראות", "משימות"]
+    assert all(book[name].sheet_view.rightToLeft for name in book.sheetnames)
+    assert sheet_headers(book, "משימות") == HEADERS
+    assert HEADERS == [
+        "שם המשימה", "תיאור", "סוג משימה", "נושא", "תת־נושא", "פרויקט", "נותן המשימה", "מזין המשימה", "אחראי משימה",
+        "משתתפים נוספים", "תאריך קבלה", "תאריך התחלה", "מועד יעד מקורי", "מועד יעד נוכחי", "תאריך השלמה",
+        "עדיפות", "סטטוס", "שלבי ביצוע", "הערות", "תיקייה",
+    ]  # fmt: skip
+    sheet = book["משימות"]
+    assert sheet.freeze_panes == "A2" and sheet.max_row == 1  # no example row that could be imported by accident
+    assert all(sheet.cell(1, c).font.bold for c in range(1, len(HEADERS) + 1))
+    assert excel.auto_map(sheet_headers(book, "משימות")) == dict(zip(MAPPING, range(len(HEADERS))))
+
+
+def test_tasks_template_instructions_explain_every_column_and_rule(tmp_path):
+    path = tmp_path / "tasks.xlsx"
+    excel.write_tasks_template(path, statuses=["חדש", "=מסוכן"], priorities=["P1", "P2"])
+    sheet = load_workbook(path)["הוראות"]
+    text = "\n".join(str(c.value) for c in sheet["A"] if c.value)
+    for header in HEADERS:
+        assert header in text  # every column is explained, the project included
+    for expected in (
+        "חדש, =מסוכן", "P1, P2", "Alt+Enter", "31/12/2026", "✓", "(;)", "אישור", "תצוגה מקדימה", "כפילות", "ארכיון",
+        "לעולם אינו משנה או מוחק", "הוספת משימה", "העלאת רשימת משימות מקובץ Excel", "תת־נושא: חייב להופיע יחד עם נושא",
+    ):  # fmt: skip
+        assert expected in text, expected
+    assert all(c.data_type == "s" for c in sheet["A"] if c.value)  # no formula in the instructions
+
+
+def test_tasks_template_defaults_list_the_standard_statuses_and_priorities(tmp_path):
+    path = tmp_path / "tasks.xlsx"
+    excel.write_tasks_template(path)
+    text = "\n".join(str(c.value) for c in load_workbook(path)["הוראות"]["A"] if c.value)
+    for name in ("טרם החל", "בתהליך", "הושלם", "בוטל", "ממתין לאישור", "מיידי", "גבוה", "בינוני", "נמוך", "ללא דחיפות"):
+        assert name in text
+
+
+def test_a_workspace_without_priorities_says_so_instead_of_listing_the_defaults(tmp_path):
+    path = tmp_path / "tasks.xlsx"
+    excel.write_tasks_template(path, statuses=["חדש"], priorities=[])
+    text = "\n".join(str(c.value) for c in load_workbook(path)["הוראות"]["A"] if c.value)
+    assert "אין עדיפויות פעילות" in text and "מיידי" not in text and "• סטטוס: חדש." in text
+
+
+def test_both_templates_share_the_rules_of_the_lists(tmp_path):
+    excel.write_project_template(tmp_path / "p.xlsx", ["חדש"], ["P1"])
+    excel.write_tasks_template(tmp_path / "t.xlsx", ["חדש"], ["P1"])
+    texts = [
+        [str(c.value) for c in load_workbook(tmp_path / name)["הוראות"]["A"] if c.value] for name in ("p.xlsx", "t.xlsx")
+    ]
+    for line in ("• סטטוס: חדש.", "• עדיפות: P1."):
+        assert all(any(t.startswith(line) for t in lines) for lines in texts), line
+
+
+def test_tasks_template_in_a_missing_folder_is_a_hebrew_error(tmp_path):
+    with pytest.raises(UserError, match="התיקייה קיימת"):
+        excel.write_tasks_template(tmp_path / "missing" / "tasks.xlsx")
+
+
+def filled_tasks_template(tmp_path, rows) -> Path:
+    path = tmp_path / "filled tasks.xlsx"
+    excel.write_tasks_template(path)
+    book = load_workbook(path)
+    for row in rows:
+        book["משימות"].append([row.get(header) for header in HEADERS])
+    book.save(path)
+    return path
+
+
+def test_a_filled_tasks_template_loads_back_through_the_import(ws, tmp_path):
+    repo = ws.repo
+    repo.add_person("דנה אלון")
+    path = filled_tasks_template(
+        tmp_path,
+        [
+            {
+                "שם המשימה": "הקמת סביבת בדיקה", "תיאור": "שורה א\nשורה ב", "סוג משימה": "סוג חדש לגמרי",
+                "נושא": "אופטיקה", "תת־נושא": "יישור", "פרויקט": "פרויקט נחל", "נותן המשימה": "דנה אלון",
+                "מזין המשימה": "נועה לוי", "אחראי משימה": "יואב ברק", "משתתפים נוספים": "נועה לוי; דנה אלון",
+                "תאריך קבלה": datetime(2026, 11, 1), "תאריך התחלה": "02/11/2026", "מועד יעד מקורי": "2026-12-01",
+                "מועד יעד נוכחי": datetime(2026, 12, 20), "תאריך השלמה": None, "עדיפות": "גבוה", "סטטוס": "בתהליך",
+                "שלבי ביצוע": "✓ שלב ראשון\nשלב שני", "הערות": "הערה", "תיקייה": "D:\\Nahal\\בדיקות",
+            },
+            {"שם המשימה": "משימה בלי פרטים"},
+            {"שם המשימה": "משימה עם סטטוס שלא קיים", "סטטוס": "לא קיים"},
+        ],
+    )  # fmt: skip
+    sheets = excel.read_workbook(path)
+    headers, rows = sheets["משימות"]
+    assert headers == HEADERS and len(rows) == 3
+    mapping = excel.auto_map(headers)
+    assert all(index is not None for index in mapping.values())
+    results = excel.validate_rows(repo, mapping, rows)
+    assert [r.status for r in results] == ["ok", "ok", "error"]
+    assert "לא קיים" in results[2].messages[0] and "סטטוס" in results[2].messages[0]
+    assert {t: set(n) for t, n in excel.planned_lookups(results).items()} == {
+        "person": {"יואב ברק", "נועה לוי"}, "task_type": {"סוג חדש לגמרי"}, "subject": {"אופטיקה"},
+        "subtopic": {"אופטיקה / יישור"}, "project": {"פרויקט נחל"},
+    }  # fmt: skip
+
+    summary = excel.commit_import(repo, results)
+    assert (summary.created_tasks, summary.skipped_duplicates, summary.skipped_errors) == (2, 0, 1)
+    full, plain = tasks(repo)
+    assert (full.title, full.description, full.notes, full.folder) == (
+        "הקמת סביבת בדיקה", "שורה א\nשורה ב", "הערה", "D:\\Nahal\\בדיקות",
+    )  # fmt: skip
+    assert (full.type_name, full.subject_name, full.subtopic_name, full.project_name) == (
+        "סוג חדש לגמרי", "אופטיקה", "יישור", "פרויקט נחל",
+    )  # fmt: skip
+    assert (full.issuer_name, full.enterer_name, full.responsible_name) == ("דנה אלון", "נועה לוי", "יואב ברק")
+    assert (full.received_date, full.start_date, full.original_due, full.current_due, full.completed_date) == (
+        "2026-11-01", "2026-11-02", "2026-12-01", "2026-12-20", None,
+    )  # fmt: skip  # Excel dates and text dates alike
+    assert (full.priority_name, full.status_name, full.steps_done, full.steps_total) == ("גבוה", "בתהליך", 1, 2)
+    task = repo.get_task(full.id)
+    assert sorted(p["name"] for p in repo.list_people() if p["id"] in task["participants"]) == ["דנה אלון", "נועה לוי"]
+    assert [(s["title"], s["done"]) for s in task["steps"]] == [("שלב ראשון", True), ("שלב שני", False)]
+    assert (plain.title, plain.status_name, plain.priority_name) == ("משימה בלי פרטים", "טרם החל", "")
+
+    again = excel.validate_rows(repo, mapping, rows)  # uploading the same file again changes nothing
+    assert [r.status for r in again] == ["duplicate", "duplicate", "error"]
+    assert excel.commit_import(repo, again).created_tasks == 0 and len(tasks(repo)) == 2
+
+
 # ------------------------------------------------------------------------------------------------ no network
 
 
