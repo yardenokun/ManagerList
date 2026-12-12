@@ -3,7 +3,8 @@
 What may be saved is decided by Repo.save_task; the dialog shows its UserError under the form and stays open.
 The dialog's own logic is convenience only: defaults, fields that fill themselves in, and the steps list with the
 documents of each step. The form (title, essentials, tabs) is on one side and the steps are always visible beside it,
-with a splitter between them that can be dragged.
+with a splitter between them that can be dragged. A new task starts with the steps of its type: the stages of its
+guide, or the default steps set in the settings.
 """
 
 from __future__ import annotations
@@ -14,7 +15,6 @@ from itertools import pairwise
 from PySide6.QtCore import QPointF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QDialog,
     QGridLayout,
@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QPlainTextEdit,
     QPushButton,
     QSplitter,
@@ -38,7 +39,7 @@ from manager_ist.repo import UserError
 from manager_ist.ui import widgets
 from manager_ist.ui.app import COLORS, DEADLINE_COLORS, icon
 from manager_ist.ui.settings_lists import make_tool_button
-from manager_ist.ui.steps_editor import ROW_HEIGHT, StepsEditor
+from manager_ist.ui.steps_editor import ROW_HEIGHT, StepsEditor, guide_steps
 from manager_ist.ui.widgets import LtrLineEdit, NullableDateEdit, SearchBox, ltr
 
 ARCHIVED = " (בארכיון)"
@@ -166,12 +167,18 @@ class TaskDialog(QDialog):
         self.notes = _text_box(120)
         self.folder = LtrLineEdit()
         self.folder.setPlaceholderText("לא נבחרה תיקייה או מסמך")
-        self.document_button = _button("בחירת מסמך", "file")
-        self.document_button.clicked.connect(self._browse_document)
-        self.browse_button = _button("בחירת תיקייה", "folder")
-        self.browse_button.clicked.connect(self._browse)
-        self.create_folder_button = _button("תיקייה חדשה", "folder-plus")
-        self.create_folder_button.clicked.connect(self._create_folder)
+        choices = QMenu(self)  # one button for the three ways of linking a folder or a document
+        self.document_action = choices.addAction(icon("file"), "בחירת מסמך…")
+        self.document_action.triggered.connect(self._browse_document)
+        self.browse_action = choices.addAction(icon("folder"), "בחירת תיקייה…")
+        self.browse_action.triggered.connect(self._browse)
+        self.create_folder_action = choices.addAction(icon("folder-plus"), "תיקייה חדשה בשם המשימה…")
+        self.create_folder_action.triggered.connect(self._create_folder)
+        self.choose_button = _button("בחירה  ▾")
+        self.choose_button.setMenu(choices)
+        self.choose_button.setStyleSheet("QPushButton::menu-indicator { image: none; width: 0px; }")  # the ▾ shows it
+        self.choose_button.setToolTip("בחירת מסמך, בחירת תיקייה, או תיקייה חדשה בשם המשימה")
+        self.choose_button.setAccessibleName("בחירת תיקייה או מסמך")
         self.open_button = _button("פתיחה", "folder-open")
         self.open_button.setToolTip("פותח את התיקייה, או את התיקייה שבה נמצא המסמך")
         self.open_button.clicked.connect(lambda: widgets.open_folder_in_explorer(self, self.folder.text().strip()))
@@ -184,10 +191,7 @@ class TaskDialog(QDialog):
         self.participants = QListWidget()
         self.participant_search = SearchBox(placeholder="חיפוש אדם...")
         self.steps = StepsEditor()
-        self.copy_steps = QCheckBox("העתק שלבי ברירת מחדל של סוג המשימה")
-        self.copy_steps.setChecked(True)
-        self.copy_button = _button("העתק שלבי ברירת מחדל", "copy")
-        self.copy_button.clicked.connect(self._copy_default_steps)
+        self.steps.copy_action.triggered.connect(self._copy_default_steps)
         self.due_note = QLabel()
         self.due_note.setObjectName("muted")
         for combo in self.combos.values():
@@ -287,8 +291,8 @@ class TaskDialog(QDialog):
         grid.addWidget(self.due_note, 3, 2, 1, 2)
         caption = QLabel("תיקייה או מסמך")
         caption.setBuddy(self.folder)
-        folder_buttons = QHBoxLayout()  # under the path: the form column is too narrow for all of them in one row
-        for button in (self.document_button, self.browse_button, self.create_folder_button, self.open_button):
+        folder_buttons = QHBoxLayout()  # under the path
+        for button in (self.choose_button, self.open_button):
             folder_buttons.addWidget(button)
         folder_buttons.addStretch(1)
         grid.addWidget(caption, 4, 0)
@@ -339,18 +343,11 @@ class TaskDialog(QDialog):
         return page
 
     def _steps_column(self) -> QWidget:
-        """The steps with their documents, always visible, and the way to copy the default steps of the type (a
-        type with a catalog offers its stages instead, in the steps editor)."""
+        """The steps with their documents, always visible (a little apart from the splitter's grip)."""
         side = QWidget()
         column = QVBoxLayout(side)
         column.setContentsMargins(4, 0, 0, 0)
-        column.setSpacing(8)
-        column.addWidget(self.steps, 1)
-        column.addWidget(self.copy_steps)
-        copy_row = QHBoxLayout()
-        copy_row.addWidget(self.copy_button)
-        copy_row.addStretch(1)  # first in a right-to-left row = the right side, under the box
-        column.addLayout(copy_row)
+        column.addWidget(self.steps)
         return side
 
     def _notes_tab(self) -> QWidget:
@@ -365,16 +362,13 @@ class TaskDialog(QDialog):
         combos, dates, steps = self.combos, self.dates, self.steps
         order = [
             self.title, combos["type_id"], combos["responsible_id"], dates["current_due"], combos["priority_id"],
-            combos["status_id"], self.folder, self.document_button, self.browse_button, self.create_folder_button,
-            self.open_button, self.tabs,
+            combos["status_id"], self.folder, self.choose_button, self.open_button, self.tabs,
             self.description, combos["subject_id"], combos["subtopic_id"], combos["project_id"],
             combos["issuer_id"], self.add_issuer_button, combos["enterer_id"], self.add_enterer_button,
             self.participant_search, self.participants,
             dates["received_date"], dates["start_date"], dates["original_due"], dates["completed_date"],
             self.notes,
-            steps.add_button, steps.pick_button, steps.list, steps.up_button, steps.down_button, steps.remove_button,
-            steps.card_tabs, steps.about, steps.add_document_button, steps.open_document_button,
-            steps.remove_document_button, steps.documents, self.copy_steps, self.copy_button,
+            steps.add_button, steps.pick_button, steps.list, steps.add_document_button, steps.documents,
             self.save_button, self.save_more_button, self.cancel_button,
         ]  # fmt: skip
         chain = []
@@ -405,7 +399,6 @@ class TaskDialog(QDialog):
         self.combos["status_id"].currentIndexChanged.connect(self._sync_status)
         self.dates["current_due"].changed.connect(self._due_changed)
         self.dates["original_due"].changed.connect(self._original_changed)
-        self.copy_steps.toggled.connect(self._steps_source_changed)
 
     def _new_task(self) -> dict:
         """What a new task starts with: the first 'not started' status and today as the date it was received."""
@@ -580,31 +573,25 @@ class TaskDialog(QDialog):
         return self.repo.type_steps(type_id) if type_id is not None else []
 
     def _auto_steps(self) -> None:
-        """A new task with an untouched step list gets the default steps of its type (when the box is ticked)."""
+        """A new task with an untouched step list gets the steps of its type: the stages of its guide, or the
+        default steps set in the settings."""
         if not self.steps.touched:
-            titles = self._type_steps() if self.copy_steps.isChecked() else []
-            self.steps.set_steps([{"title": title, "done": False} for title in titles])
-
-    def _steps_source_changed(self) -> None:
-        """The type or the "copy default steps" box changed: only a new task reacts."""
-        if not self._quiet and self.task_id is None:
-            self._auto_steps()
+            key = self.steps.catalog_key
+            self.steps.set_steps(guide_steps(key) if key else [{"title": title} for title in self._type_steps()])
 
     def _type_changed(self) -> None:
         if not self._quiet:
             self._show_catalog()
-            self._steps_source_changed()
+            if self.task_id is None:
+                self._auto_steps()
 
     def _show_catalog(self) -> None:
-        """A type with a catalog offers its stages and folders; the others offer their default steps (copied
-        automatically only into a new task)."""
-        key = self._types.get(self.combos["type_id"].currentData(), {}).get("catalog", "")
-        self.steps.set_catalog(key)
-        self.copy_steps.setVisible(not key and self.task_id is None)
-        self.copy_button.setVisible(not key)
+        """A type with a guide offers its stages and folders ("התאמת שלבים"); the others their default steps (in the
+        menu of the steps)."""
+        self.steps.set_catalog(self._types.get(self.combos["type_id"].currentData(), {}).get("catalog", ""))
 
     def _copy_default_steps(self) -> None:
-        """The explicit button: adds the type's default steps that the task does not have yet."""
+        """From the menu of the steps: adds the type's default steps that the task does not have yet."""
         if self.combos["type_id"].currentData() is None:
             widgets.say(self, "יש לבחור סוג משימה כדי להעתיק את שלבי ברירת המחדל שלו")
         elif not self._type_steps():

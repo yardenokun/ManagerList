@@ -87,17 +87,18 @@ def dialogs(monkeypatch):
 
 class Picker:
     """Stands in for the stage picker, a modal dialog too: `picker.answer(entries)` is what its next opening
-    returns; an opening the test did not expect fails it. `picker.opened` lists (catalog, present refs)."""
+    returns (the entries the task is to have; None = cancelled); an opening the test did not expect fails it.
+    `picker.opened` lists (catalog, present refs)."""
 
     def __init__(self, monkeypatch):
         self.opened: list[tuple[str, set[str]]] = []
         self._answers: list[list] = []
         monkeypatch.setattr(stage_picker, "choose", self._choose)
 
-    def answer(self, *answers: list) -> None:
+    def answer(self, *answers: list | None) -> None:
         self._answers.extend(answers)
 
-    def _choose(self, parent, catalog_key: str, present: set[str]) -> list:
+    def _choose(self, parent, catalog_key: str, present: set[str]) -> list | None:
         self.opened.append((catalog_key, set(present)))
         if not self._answers:
             pytest.fail(f"unexpected stage picker of {catalog_key}")

@@ -10,8 +10,8 @@ Requirements: `docs/PHASE1_SPEC.md` (the user's words; they win over this file).
   **This target is exceeded and is not edited here.** Before stage 1.0 the package already had 20 modules (not counting
   `__init__.py` and `main.py`); stage 1.0 added three more (`winfile.py` about 280 lines, `probe.py` about 980,
   `ui/probe_dialog.py` about 390), and the step catalog of a task type three more (`catalog.py` about 230,
-  `ui/steps_editor.py` about 525, `ui/stage_picker.py` about 390; the steps editor left `ui/task_dialog.py`, now about
-  740), 26 in all; `probe.py` is the largest module of the package. `docs/PHASE2_PLAN.md` section 7 lists raising the budget among the rule amendments the
+  `ui/steps_editor.py` about 545, `ui/stage_picker.py` about 300; the steps editor left `ui/task_dialog.py`, now about
+  725), 26 in all; `probe.py` is the largest module of the package. `docs/PHASE2_PLAN.md` section 7 lists raising the budget among the rule amendments the
   owner still has to approve (before stage 1.3).
 - **No future code.** Nothing for phases 2+ (no workflow/approval/Gantt/AI/email/resources tables, no empty
   modules, no unused parameters, no placeholder pages).
@@ -51,8 +51,8 @@ manager_ist/
   ui/dashboard.py             DashboardPage
   ui/tasks_page.py            TasksPage
   ui/task_dialog.py           TaskDialog (add / edit): form + tabs on one side, the steps with their documents always visible beside it
-  ui/steps_editor.py          StepsEditor: the steps of the dialog (folders group, card with explanation and documents)
-  ui/stage_picker.py          StagePicker: choosing catalog stages and folders; the delegate that draws "?" on a row
+  ui/steps_editor.py          StepsEditor: the steps of the dialog (folders group, menu of the right button, documents)
+  ui/stage_picker.py          StagePicker ("התאמת שלבים": ticked = in the task); the delegate that draws "?" on a row
   ui/settings_page.py         SettingsPage (12 sections, behind an optional password lock screen)
   ui/settings_lists.py        the list editors the settings sections are made of
   ui/excel_ui.py              import wizard, export/refresh dialogs
@@ -133,7 +133,7 @@ Create indexes only where a query needs them (task.status_id, task.current_due, 
 **Defaults seeded into every new workspace (configuration, not data):** 6 statuses (טרם החל / ממתין לאישור / בתהליך /
 מעוכב / הושלם / בוטל with kinds not_started / waiting / in_progress / blocked / done / cancelled), 5 priorities (מיידי,
 גבוה, בינוני, נמוך, ללא דחיפות), the 10 starter task types of spec §14 with the 6 default steps for ניהול ניסויים, then
-the type פרויקט הנדסי with the catalog `engineering_project` (no default steps: they are chosen in the picker), `warn_days=3`,
+the type פרויקט הנדסי with the catalog `engineering_project` (no default steps: a new task of this type starts with the 12 stages of the guide; folders are added in "התאמת שלבים"), `warn_days=3`,
 `urgency_rules=logic.DEFAULT_URGENCY`, `urgent_limit=8`. **No** people, subjects, projects or tasks:
 nothing organisational is hard-coded and real workspaces never contain demo data. An existing workspace keeps the
 lists it has (they are the user's data and editable in settings); only new workspaces get these defaults.
@@ -293,8 +293,10 @@ Network/sync paths: warn with a confirmation (default = cancel); never silently 
   (6) every `QFileDialog` call gets an explicit safe start directory and uses the native dialog; (7) tests must patch
   `widgets.say/ask/error/pick_*` - a real modal box hangs the test run forever; always use a shell `timeout`;
   (8) the columns of a rich-text `<table>` are NOT mirrored in a right-to-left QTextBrowser or tooltip (measured): write
-  the cells in the order they must appear from left to right (`stage_picker.details` puts the acronym cell last);
-  (9) `stage_picker.choose` opens a modal dialog: the UI tests replace it (`picker` fixture in `tests/ui/conftest.py`).
+  the cells in the order they must appear from left to right;
+  (9) `stage_picker.choose` opens a modal dialog (it returns the entries the task is to have, or None when cancelled):
+  the UI tests replace it (`picker` fixture in `tests/ui/conftest.py`); (10) a QLabel whose text holds only digits and
+  neutral marks lays out left to right: start it with U+200F (the progress "· 3/5" after the steps heading).
 - Qt standard strings (context menus, standard buttons) come from `resources/qt_translations/qtbase_he.qm` plus a
   small gap translator (copy the idea from the legacy `i18n/qt_gaps.py`); our own dialogs use explicit Hebrew
   button texts.
