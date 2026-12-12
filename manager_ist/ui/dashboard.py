@@ -2,8 +2,9 @@
 
 Every number on the page comes from one call `rows = ctx.filtered()` per refresh, fed to the functions of
 logic.py (summarize, distribution, urgent_tasks). The page redraws itself when the data or the shared filters
-change (several changes in one event-loop turn give one redraw). The header (workspace name, search, add
-task, import/export) belongs to the main window, not to this page.
+change (several changes in one event-loop turn give one redraw); a page that is hidden at that moment is
+redrawn when it is next shown. The header (workspace name, search, add task, import/export) belongs to the
+main window, not to this page.
 """
 
 from __future__ import annotations
@@ -229,6 +230,7 @@ class DashboardPage(QScrollArea):
         self.ctx = ctx
         self.urgent_items: list[_UrgentItem] = []
         self._drill_steps: list[tuple[str, int | None, int]] = []  # (filter field, value before, value the click set)
+        self._stale = False  # something changed while the page was hidden: it is redrawn when it is shown
         self._pending = QTimer(self)  # one redraw per event-loop turn, however many changes arrive
         self._pending.setSingleShot(True)
         self._pending.timeout.connect(self.refresh)
@@ -260,8 +262,8 @@ class DashboardPage(QScrollArea):
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
-        ctx.data_changed.connect(self._schedule)
-        ctx.filters.changed.connect(self._schedule)
+        ctx.data_changed.connect(self._data_changed)
+        ctx.filters.changed.connect(self._data_changed)
         ctx.filters.changed.connect(self._forget_stale_steps)
         self.donut.slice_activated.connect(self._slice_chosen)
         self.back_button.clicked.connect(self._back)
@@ -350,6 +352,18 @@ class DashboardPage(QScrollArea):
 
     # ---- showing the data -------------------------------------------------------------------------------
 
+    def _data_changed(self) -> None:
+        """The data or the shared filters changed: a page nobody sees only notes it; it redraws when shown."""
+        if self.isVisible():
+            self._schedule()
+        else:
+            self._stale = True
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._stale:
+            self.refresh()
+
     def _schedule(self) -> None:
         if not self._pending.isActive():
             self._pending.start(0)
@@ -357,6 +371,7 @@ class DashboardPage(QScrollArea):
     def refresh(self) -> None:
         """Redraws every part of the page from the tasks that match the shared filters."""
         self._pending.stop()
+        self._stale = False
         rows = self.ctx.filtered()
         first_use = not any(not r.archived for r in self.ctx.tasks())  # nothing entered yet, not "filtered away"
         self.donut.empty_text = donut.FIRST_USE_TEXT if first_use else donut.EMPTY_TEXT

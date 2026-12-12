@@ -265,6 +265,7 @@ class LauncherWindow(QWidget):
         delete.setContext(Qt.ShortcutContext.WidgetShortcut)
         delete.activated.connect(self._remove_selected)
         self.refresh_theme()
+        widgets.fit_to_screen(self)
 
     # ------------------------------------------------------------------ building
 

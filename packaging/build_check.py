@@ -20,6 +20,7 @@ REQUIRED = [
     ("Qt Windows platform plugin", "*/platforms/qwindows.dll"),
     ("Qt SVG library (icons)", "*/Qt6Svg.dll"),
     ("Qt SVG image plugin", "*/imageformats/qsvg.dll"),
+    ("Qt ICO image plugin (app.ico)", "*/imageformats/qico.dll"),
     ("SQLite module", "_sqlite3.pyd"),
     ("SQLite library", "sqlite3.dll"),
     ("Excel library", "openpyxl.cell.cell"),  # compiled Python modules are listed by their dotted name
@@ -33,6 +34,16 @@ FORBIDDEN = [
     ("Qt TLS plugins", "*/plugins/tls/*"),
     ("TLS (Python ssl)", "_ssl.pyd"),
     ("TLS library", "libssl-*.dll"),
+    # never loaded, yet unpacked and virus-scanned at every start of the one-file exe (the spec drops them)
+    ("software OpenGL", "*/opengl32sw.dll"),
+    ("Qt's own translations (the program has its own)", "pyside6/translations/*"),
+    ("Qt Direct2D platform", "*/platforms/qdirect2d.dll"),
+    *(
+        ("unused image format", f"*/imageformats/{name}.dll")  # only qico (app.ico) and qsvg (icons) are read
+        for name in ("qgif", "qicns", "qjpeg", "qtga", "qtiff", "qwbmp", "qwebp")
+    ),
+    ("bundled Universal CRT (Windows 10 has its own)", "api-ms-win-*"),
+    ("bundled Universal CRT (Windows 10 has its own)", "ucrtbase.dll"),
     ("Qt Charts / Graphs (GPL)", "*Qt6Charts*"),
     ("Qt Graphs (GPL)", "*Qt6Graphs*"),
     ("QML / Quick", "*Qt6Qml*"),

@@ -125,6 +125,7 @@ class FoldersDialog(QDialog):
         self._count()
         if self.create_button.isEnabled():
             self.create_button.setFocus()  # Enter creates what is ticked; Tab goes to the ticks
+        widgets.fit_to_screen(self)
 
     def _fill(self) -> None:
         self.table.blockSignals(True)

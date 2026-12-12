@@ -739,6 +739,23 @@ def test_saving_a_task_refreshes_every_part_of_the_page(page, demo_ctx, qtbot):
     assert_consistent(page, demo_ctx)
 
 
+def test_a_hidden_dashboard_redraws_when_it_is_shown_not_at_every_change(page, demo_ctx, qtbot):
+    total = int(numbers(page)["total"])
+    page.hide()
+    demo_ctx.repo.save_task({"title": "משימה חדשה בזמן שהלוח מוסתר"}, [], [])
+    demo_ctx.filters.set(text="ניסוי")  # the shared filters reach a hidden dashboard the same way
+    qtbot.wait(40)  # longer than the coalescing of the context and of the page
+    assert page._stale and numbers(page)["total"] == str(total)  # nobody sees it: nothing was drawn
+    page.show()
+    assert not page._stale
+    assert_consistent(page, demo_ctx)
+    assert numbers(page)["total"] == str(len(demo_ctx.filtered()))
+    page.hide()
+    demo_ctx.filters.reset()
+    page.refresh()  # called directly (as the tests do), it always draws, hidden or not
+    assert not page._stale and numbers(page)["total"] == str(total + 1)
+
+
 def test_archiving_a_task_removes_it_from_the_page(page, demo_ctx, qtbot):
     target = page.urgent_items[0].task_id
     total = int(numbers(page)["total"])

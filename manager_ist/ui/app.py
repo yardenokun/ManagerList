@@ -185,9 +185,18 @@ def _collect_garbage_on_gui_thread(app: QApplication) -> None:
 
 
 def configure_application(app: QApplication, theme: str = "light") -> None:
-    """Fusion style, RTL layout, Hebrew locale and Qt strings, Segoe UI 10 pt and the theme."""
+    """Fusion style without roll and fade effects, RTL layout, Hebrew locale and Qt strings, Segoe UI 10 pt and the
+    theme."""
     app.setApplicationName(APP_NAME)
     app.setStyle("Fusion")
+    for effect in (  # Qt draws these roll and fade effects in software: slow on an old PC, and the spec wants calm
+        Qt.UIEffect.UI_AnimateMenu,
+        Qt.UIEffect.UI_FadeMenu,
+        Qt.UIEffect.UI_AnimateCombo,
+        Qt.UIEffect.UI_AnimateTooltip,
+        Qt.UIEffect.UI_FadeTooltip,
+    ):
+        app.setEffectEnabled(effect, False)
     app.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
     QLocale.setDefault(HEBREW)
     _install_translators(app)

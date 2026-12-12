@@ -660,6 +660,32 @@ def test_a_new_year_appears_after_a_task_is_added(panel, ctx, data):
     assert texts(panel.combos["year"]) == [ALL, "2025", "2026", "2027", "2029"]
 
 
+def test_a_hidden_panel_reads_the_choices_when_it_is_shown_not_at_every_change(panel, ctx, data):
+    panel.hide()
+    ctx.repo.add_item("project", "פרויקט גמא")
+    ctx.refresh()
+    assert panel._stale and "פרויקט גמא" not in texts(panel.combos["project_id"])  # nobody sees it: nothing is read
+    panel.show()
+    assert not panel._stale and "פרויקט גמא" in texts(panel.combos["project_id"])
+    ctx.repo.add_item("project", "פרויקט דלתא")
+    ctx.refresh()
+    assert "פרויקט דלתא" in texts(panel.combos["project_id"])  # a panel in view reads at once again
+
+
+def test_a_panel_that_was_never_shown_is_up_to_date_when_it_is_shown_later(ctx, data, qtbot):
+    hidden = FilterPanel(ctx)
+    qtbot.addWidget(hidden)
+    ctx.repo.add_item("project", "פרויקט גמא")
+    ctx.refresh()
+    assert "פרויקט גמא" not in texts(hidden.combos["project_id"])
+    hidden.show()
+    assert "פרויקט גמא" in texts(hidden.combos["project_id"])
+    hidden.hide()
+    ctx.repo.add_item("project", "פרויקט דלתא")
+    hidden._reload()  # called directly (as the tests and the constructor do), it always reads
+    assert "פרויקט דלתא" in texts(hidden.combos["project_id"]) and not hidden._stale
+
+
 # ------------------------------------------------------------------------------------------------ layout
 
 

@@ -14,7 +14,7 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtGui import QContextMenuEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QAbstractButton, QApplication, QLabel, QMenu
@@ -39,8 +39,10 @@ def add_task(ctx, title: str, steps: tuple = (), **fields) -> int:
 
 
 def make_page(ctx, qtbot) -> TasksPage:
+    """A page the user sees: a hidden page only notes a change and redraws when it is shown."""
     page = TasksPage(ctx)
     qtbot.addWidget(page)
+    page.show()
     return page
 
 
@@ -155,6 +157,23 @@ def test_page_refreshes_when_the_data_changes(ctx, three, qtbot):
     assert page.count_label.text() == "4 משימות מתוך 4"
     ctx.repo.save_task({"id": new_id, "title": "שם אחר"}, [], [])
     qtbot.waitUntil(lambda: "שם אחר" in shown_titles(page), timeout=2000)
+
+
+def test_a_hidden_page_redraws_when_it_is_shown_not_at_every_change(ctx, three, qtbot):
+    page = make_page(ctx, qtbot)
+    page.hide()
+    new_id = ctx.repo.save_task({"title": "משימה חדשה בזמן שהעמוד מוסתר"}, [], [])
+    ctx.refresh()
+    ctx.filters.set(text="חדשה")
+    assert page._stale and new_id not in shown_ids(page) and len(shown_ids(page)) == 3  # nobody sees it
+    assert page.search.text() == "חדשה"  # only the search text follows (it is cheap and must not be left behind)
+    page.show()
+    assert not page._stale and shown_ids(page) == [new_id] and page.count_label.text() == "משימה אחת מתוך 4"
+    page.hide()
+    ctx.filters.reset()
+    assert page._stale and shown_ids(page) == [new_id]
+    page.refresh()  # called directly (as the tests do), it always draws, hidden or not
+    assert not page._stale and len(shown_ids(page)) == 4
 
 
 def test_selection_is_kept_by_task_number_after_a_refresh(ctx, three, qtbot):
@@ -527,6 +546,8 @@ def test_a_folder_that_is_a_dead_network_path_is_never_touched_by_the_page(ctx, 
     page = make_page(ctx, qtbot)
     page.open_folder(task)
     assert seen == [("_folder_status", (unc,))]  # only a worker would look at it
+    for timer in page.findChildren(QTimer):  # the helper's 8-second timer: no worker will ever answer it here,
+        timer.stop()  # and left running it would report a timeout inside some later test
 
 
 # ------------------------------------------------------------------------------------------------ columns

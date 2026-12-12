@@ -1,7 +1,10 @@
-"""The window of an open workspace: sidebar on the right, header on top, the three pages in the middle."""
+"""The window of an open workspace: sidebar on the right, header on top, the three pages in the middle.
+
+The settings page is built the first time it is shown."""
 
 from __future__ import annotations
 
+import shiboken6
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QCloseEvent, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
@@ -64,14 +67,15 @@ class MainWindow(QMainWindow):
         self.show_page(0)
 
     def build(self) -> None:
-        """Builds the sidebar, the header and the three pages, in the colours of the current theme. Switching the
-        theme builds them again (the old ones are deleted); what the user chose lives in the context."""
+        """Builds the sidebar, the header, the dashboard and the task page, in the colours of the current
+        theme (the settings page is built the first time it is shown). Switching the theme builds them again
+        (the old ones are deleted); what the user chose lives in the context."""
         self.setStyleSheet(_nav_style())
         self.dashboard = DashboardPage(self.ctx)
         self.tasks_page = TasksPage(self.ctx)
-        self.settings_page = SettingsPage(self.ctx)
+        self.settings_page: SettingsPage | None = None  # about 500 widgets that most sessions never need
         self.stack = QStackedWidget()
-        for page in (self.dashboard, self.tasks_page, self.settings_page):
+        for page in (self.dashboard, self.tasks_page):
             self.stack.addWidget(page)
         self.dashboard.open_tasks_requested.connect(lambda: self.show_page(1))
 
@@ -130,7 +134,7 @@ class MainWindow(QMainWindow):
         self.theme_button.setObjectName("flat")
         self.theme_button.setIcon(icon("sun" if dark else "moon", COLORS["muted"]))
         self.theme_button.setToolTip("מעבר בין צבעי התוכנה הבהירים לאפור כהה")
-        self.theme_button.clicked.connect(self._switch_theme)
+        self.theme_button.clicked.connect(lambda: QTimer.singleShot(0, self, self._switch_theme))
         layout.addWidget(self.theme_button)
         close = QPushButton("סגירת סביבת עבודה")
         close.setObjectName("flat")
@@ -217,12 +221,23 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------------------------- behaviour
 
     def show_page(self, index: int) -> None:
+        if index == 2 and self.settings_page is None:
+            self.settings_page = SettingsPage(self.ctx)  # reads the current data in its constructor
+            self.stack.addWidget(self.settings_page)  # index 2: the stack holds the pages in sidebar order
         self.stack.setCurrentIndex(index)
         self._nav.button(index).setChecked(True)
 
     def _switch_theme(self) -> None:
-        """Light <-> dark grey: restyles the application, then builds this window's pages again on the same page."""
+        """Light <-> dark grey: deletes the old pages, restyles the application, then builds this window's
+        pages again on the same page. It runs one turn of the event loop after the click, because the button
+        that was clicked is one of the widgets deleted here."""
+        if self._closed:
+            return
         page = self.stack.currentIndex()
+        for box in self.findChildren(SearchBox):
+            box.flush()  # text typed a moment ago is sent now: its box (and the pause timer in it) dies below
+        # Deleted before the restyle: setStyleSheet polishes every live widget, and these die a moment later.
+        shiboken6.delete(self.takeCentralWidget())
         toggle_theme(QApplication.instance())
         self.build()
         self.centralWidget().show()  # the new pages appear now (a widget set later on a visible window waits a turn)

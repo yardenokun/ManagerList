@@ -2,7 +2,8 @@
 
 The section list is on the right, the editor of the chosen section next to it. There is no Save button: every
 edit is written at once (to the database, or to workspace.json for view preferences) and the page redraws itself
-whenever `ctx.data_changed` fires. The list editors live in settings_lists.py.
+whenever `ctx.data_changed` fires (when it is next shown, if it is hidden at that moment). The list editors
+live in settings_lists.py.
 
 A workspace may have a settings password (section "סיסמה"). While it is set and has not been typed in this
 session (`ctx.settings_unlocked`) the page shows only a lock screen. This guards the program, not the file: the
@@ -689,7 +690,8 @@ class SettingsPage(QWidget):
 
         self.sections.currentRowChanged.connect(self._show_section)
         self.sections.setCurrentRow(0)
-        ctx.data_changed.connect(self.reload)
+        self._stale = False  # the data changed while the page was hidden: it is redrawn when it is shown
+        ctx.data_changed.connect(self._data_changed)
 
     def _list(self, table: str, title: str, placeholder: str, *columns: Column) -> ListEditor:
         editor = ListEditor(self.ctx, table, title, placeholder, columns)
@@ -710,8 +712,21 @@ class SettingsPage(QWidget):
         self.title_label.setText(title)
         self.hint_label.setText(hint)
 
+    def _data_changed(self) -> None:
+        """A page nobody sees only notes the change and is redrawn when shown (twelve sections are a lot)."""
+        if self.isVisible():
+            self.reload()
+        else:
+            self._stale = True
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._stale:
+            self.reload()
+
     def reload(self) -> None:
-        """Redraws every section from the repository (called when ctx.data_changed fires)."""
+        """Redraws every section from the repository (on ctx.data_changed, or when shown after a change)."""
+        self._stale = False
         for part in self._parts:
             part.reload()
         self._apply_gate()

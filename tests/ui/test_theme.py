@@ -5,12 +5,14 @@ import re
 from pathlib import Path
 
 import pytest
+import shiboken6
 from PySide6.QtGui import QColor, QShortcut
 from PySide6.QtWidgets import QWidget
 
 from manager_ist import logic, workspace
-from manager_ist.ui import app, donut, task_table
+from manager_ist.ui import app, donut, main_window, task_table
 from manager_ist.ui.app import COLORS, DARK, DEADLINE_COLORS, LIGHT, THEMES, apply_theme, resource_path, theme_name
+from manager_ist.ui.context import AppContext
 from manager_ist.ui.dashboard import DashboardPage
 from manager_ist.ui.launcher import LauncherWindow
 from manager_ist.ui.main_window import MainWindow
@@ -220,14 +222,55 @@ def card_dot_colors(page: DashboardPage) -> list[QColor]:
     return [card.findChild(donut.Dot)._color for card in page.cards.values()]
 
 
+def switch_theme(window, qtbot) -> None:
+    """Clicks the theme button and waits for the switch, which runs one turn of the event loop later."""
+    before = theme_name()
+    window.theme_button.click()
+    qtbot.waitUntil(lambda: theme_name() != before, timeout=5000)
+
+
 def test_the_sidebar_offers_the_theme_button_with_the_name_of_the_other_theme(window):
     assert window.theme_button.text() == "מצב כהה" and window.theme_button.isVisible()
     assert window.theme_button.toolTip()
 
 
-def test_the_button_switches_the_whole_window_and_back(window, qapp):
+def test_the_click_only_asks_for_the_switch_which_runs_a_turn_later(window, qtbot):
+    window.theme_button.click()  # the switch deletes this very button: it must not run inside its click
+    assert theme_name() == "light" and window.theme_button.text() == "מצב כהה"
+    qtbot.waitUntil(lambda: theme_name() == "dark", timeout=5000)
+    assert window.theme_button.text() == "מצב בהיר"
+
+
+def test_the_old_pages_are_deleted_before_the_application_is_restyled(window, qtbot, monkeypatch):
+    """Restyling polishes every live widget, so restyling with the old pages still alive costs seconds on a
+    slow PC for widgets that die a moment later."""
+    old_pages = [window.dashboard, window.tasks_page]
+    alive_at_restyle = []
+    toggle = main_window.toggle_theme
+
+    def spy(application):
+        alive_at_restyle.extend(shiboken6.isValid(page) for page in old_pages)
+        return toggle(application)
+
+    monkeypatch.setattr(main_window, "toggle_theme", spy)
+    switch_theme(window, qtbot)
+    assert alive_at_restyle == [False, False]
+    assert window.dashboard not in old_pages and window.dashboard.isVisible()
+
+
+def test_a_workspace_closed_before_the_switch_runs_is_not_rebuilt(demo_ws, qtbot):
+    main = MainWindow(AppContext(demo_ws))  # not the fixtures: closing the window deletes its context
+    main.show()
+    with qtbot.capture_exceptions() as caught:
+        main.theme_button.click()
+        main.close_workspace()  # the zero timer of the switch is still waiting
+        qtbot.wait(50)
+    assert caught == [] and theme_name() == "light"
+
+
+def test_the_button_switches_the_whole_window_and_back(window, qapp, qtbot):
     old_dashboard = window.dashboard
-    window.theme_button.click()
+    switch_theme(window, qtbot)
     assert theme_name() == "dark" and workspace.load_theme() == "dark"
     assert window.theme_button.text() == "מצב בהיר"
     assert window.dashboard is not old_dashboard  # the pages were built again, in the new colours
@@ -239,7 +282,7 @@ def test_the_button_switches_the_whole_window_and_back(window, qapp):
     assert DARK["surface"] in window.styleSheet() and LIGHT["surface"] not in window.styleSheet()
     image = window.grab().toImage()
     assert image.pixelColor(image.width() // 2, 5).lightness() < 90  # the header is dark
-    window.theme_button.click()
+    switch_theme(window, qtbot)
     assert theme_name() == "light" and workspace.load_theme() == "light" and window.theme_button.text() == "מצב כהה"
     assert LIGHT["surface"] in window.styleSheet()
     assert card_dot_colors(window.dashboard)[0] == QColor(LIGHT["blue"])
@@ -251,7 +294,7 @@ def test_a_switch_keeps_the_page_the_filters_and_the_data(window, demo_ctx, page
     window.show_page(page)
     demo_ctx.filters.set(text="ניסוי", month=5)
     rows_before = [t.id for t in logic.apply_filters(demo_ctx.tasks(), demo_ctx.filters.value)]
-    window.theme_button.click()
+    switch_theme(window, qtbot)
     assert window.stack.currentIndex() == page and window._nav.checkedId() == page
     assert demo_ctx.filters.value == logic.Filters(text="ניסוי", month=5)
     assert window.search.text() == "ניסוי"
@@ -259,8 +302,34 @@ def test_a_switch_keeps_the_page_the_filters_and_the_data(window, demo_ctx, page
     assert window.isVisible() and demo_ctx.repo.workspace_name()  # the workspace is still open
 
 
+def test_text_typed_a_moment_before_the_switch_is_not_lost_with_its_box(window, demo_ctx, qtbot):
+    window.search.setText("אחראי")  # typed: sent after a pause of 250 ms, which the old box cannot wait for
+    window.dashboard.filter_panel.title_edit.setText("ניסוי")
+    assert window.search.pending() and demo_ctx.filters.value.text == ""
+    switch_theme(window, qtbot)
+    assert (demo_ctx.filters.value.text, demo_ctx.filters.value.title) == ("אחראי", "ניסוי")
+    assert window.search.text() == "אחראי" and window.dashboard.filter_panel.title_edit.text() == "ניסוי"
+
+
+def test_a_switch_before_the_settings_page_was_shown_does_not_build_it(window, qtbot):
+    switch_theme(window, qtbot)
+    assert window.settings_page is None and window.stack.count() == 2
+    window.show_page(2)  # built now, in the new colours
+    assert window.settings_page.isVisible() and window.stack.widget(2) is window.settings_page
+
+
+def test_a_switch_on_the_settings_page_builds_a_new_one_in_the_new_theme(window, qtbot):
+    window.show_page(2)
+    old = window.settings_page
+    switch_theme(window, qtbot)
+    new = window.settings_page
+    assert new is not old and not shiboken6.isValid(old)  # the old one was deleted, not kept hidden
+    assert window.stack.count() == 3 and window.stack.widget(2) is new and new.isVisible()
+    assert window.stack.currentIndex() == 2 and window._nav.checkedId() == 2
+
+
 def test_the_rebuilt_window_still_works(window, demo_ctx, qtbot):
-    window.theme_button.click()
+    switch_theme(window, qtbot)
     window.search.text_changed.emit("אחראי")  # the new search box is the one that is wired
     assert demo_ctx.filters.value.text == "אחראי"
     demo_ctx.filters.reset()
@@ -269,22 +338,23 @@ def test_the_rebuilt_window_still_works(window, demo_ctx, qtbot):
     assert window.tasks_page.isVisible()
     shown = len(logic.apply_filters(demo_ctx.tasks(), logic.Filters()))
     demo_ctx.repo.save_task({"title": "משימה חדשה אחרי ההחלפה"}, [], [])
-    qtbot.wait(50)  # the old pages (deleted later) and the new ones are both connected: nothing fails
+    qtbot.wait(50)  # the old pages are gone and the new ones are connected: nothing fails
+    window.show_page(0)  # the hidden dashboard redraws when it is shown
     assert window.dashboard.cards["total"].value.text() == str(shown + 1)
 
 
 def test_the_keyboard_focus_and_ctrl_f_work_after_a_switch(window, qtbot):
     window.activateWindow()
-    window.theme_button.click()
+    switch_theme(window, qtbot)
     qtbot.waitUntil(lambda: window.theme_button.hasFocus(), timeout=2000)  # the keyboard user stays on the button
     ctrl_f = next(s for s in window.findChildren(QShortcut) if s.key().toString() == "Ctrl+F")
     ctrl_f.activated.emit()  # the shortcut looks the search box up when it is used, not when it is made
     assert window.search.hasFocus()
 
 
-def test_every_page_of_the_main_window_has_no_leftover_light_colours_in_the_dark_theme(window):
-    window.theme_button.click()
-    for index in range(window.stack.count()):
+def test_every_page_of_the_main_window_has_no_leftover_light_colours_in_the_dark_theme(window, qtbot):
+    switch_theme(window, qtbot)
+    for index in range(3):  # not stack.count(): the settings page does not exist before it is first shown
         window.show_page(index)
         for widget in window.stack.currentWidget().findChildren(QWidget):
             assert "#FFFFFF" not in widget.styleSheet().upper(), (index, widget)

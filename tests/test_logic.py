@@ -1,5 +1,6 @@
 """Tests of manager_ist/logic.py: deadlines, progress, summary, distribution, urgency, filters, search."""
 
+import time
 from datetime import date, datetime, timedelta
 
 import pytest
@@ -204,6 +205,42 @@ def test_derive_sets_all_derived_fields():
     r = TaskRow(id=1, title="x", status_kind="in_progress", current_due=due(-2), steps_done=3, steps_total=5)
     assert r.derive(TODAY, 3) is r
     assert (r.progress, r.days_left, r.deadline) == (60, -2, logic.DEADLINE_OVERDUE)
+
+
+def test_derive_parses_the_stored_due_date_once_and_never_for_a_closed_task(monkeypatch):
+    texts = []
+    real = logic.parse_date
+
+    def spy(value):
+        if isinstance(value, str):
+            texts.append(value)
+        return real(value)
+
+    monkeypatch.setattr(logic, "parse_date", spy)
+    open_row = TaskRow(id=1, title="x", status_kind="in_progress", current_due=due(3))
+    assert open_row.derive(TODAY).days_left == 3
+    assert texts == [due(3)]  # the text is parsed once; the later steps are handed the parsed date
+    texts.clear()
+    assert TaskRow(id=2, title="x", status_kind="done", current_due=due(3)).derive(TODAY).days_left is None
+    assert texts == []  # a done or cancelled task needs no date: nothing is parsed
+
+
+@pytest.mark.parametrize("stored", ["20/06/2026", "2026-06-20T08:30:00", " 2026-06-20 ", "2026-02-30", "garbage", "", None])
+def test_derive_accepts_every_stored_form_that_parse_date_accepts(stored):
+    """A hand-edited database may hold a date in any of the forms parse_date reads (or none a date at all): the
+    row must still load, as it always did."""
+    r = TaskRow(id=1, title="x", status_kind="in_progress", current_due=stored).derive(TODAY)
+    parsed = logic.parse_date(stored)
+    assert r.days_left == (None if parsed is None else (parsed - TODAY).days)
+    assert r.deadline == logic.deadline_state(stored, "in_progress", TODAY)
+
+
+def test_a_task_row_has_no_instance_dict():
+    """38 attributes would give every row a 1.6 KB dict of its own (20000 tasks = 25 MB): the row uses slots."""
+    r = row(1)
+    assert not hasattr(r, "__dict__")
+    with pytest.raises(AttributeError):
+        r.another_field = 1
 
 
 # ------------------------------------------------------------------------------------------ summary
@@ -650,6 +687,38 @@ def test_text_search_ignores_niqqud_final_letters_case_and_spacing():
     assert result(rows, text="מנהלימ") == [4]
     assert result(rows, text="מנהלים") == [4]
     assert result(rows, text="ךםןףץ") == []
+
+
+@pytest.mark.parametrize(("final", "regular"), [("ך", "כ"), ("ם", "מ"), ("ן", "נ"), ("ף", "פ"), ("ץ", "צ")])
+def test_each_final_letter_is_the_same_as_its_regular_letter_in_a_search(final, regular):
+    assert logic.norm(final) == regular
+    rows = [row(1, title=f"אב{final}"), row(2, title=f"אב{regular}ג"), row(3, title="אבד")]
+    assert result(rows, text=f"אב{regular}") == [1, 2]  # typed with the regular letter, the final one is found
+    assert result(rows, text=f"אב{final}") == [1, 2]  # and the other way round
+
+
+def test_norm_gives_the_text_translate_gave_and_is_much_faster():
+    """The search normalises every field of every task on each change; five str.replace() calls are about 5x
+    faster than one str.translate() over Hebrew text (CPython 3.12), so norm must not go back to translate()."""
+    finals = str.maketrans("ךםןףץ", "כמנפצ")
+
+    def with_translate(text: str) -> str:
+        return " ".join(logic._NIQQUD.sub("", text or "").translate(finals).casefold().split())
+
+    for text in ("", None, "ךםןףץ", "  שָׁלוֹם   עוֹלָם ", "Review of PLC ‏Firmware\t2", "ſ ẞ İ Σς ﬁ"):
+        assert logic.norm(text) == with_translate(text)
+    haystack = " ".join(["הזמנת ציוד לבדיקת מדידות בפרויקט אורון, סיכום חודשי ודוח שבועי למנהלים"] * 8)
+
+    def best(fn) -> float:
+        runs = []
+        for _ in range(7):
+            start = time.perf_counter()
+            for _ in range(200):
+                fn(haystack)
+            runs.append(time.perf_counter() - start)
+        return min(runs)
+
+    assert best(logic.norm) * 2 < best(with_translate)
 
 
 def test_text_search_is_combined_with_other_filters(table):

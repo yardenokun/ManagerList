@@ -259,6 +259,7 @@ class ImportWizard(QDialog):
         layout.addWidget(self.pages, 1)
         layout.addLayout(buttons)
         self._go(0)
+        widgets.fit_to_screen(self)
 
     # ------------------------------------------------------------------ building the pages
 
@@ -371,7 +372,10 @@ class ImportWizard(QDialog):
 
     def exec(self) -> int:
         QTimer.singleShot(0, lambda: self.load_file(self.path))
-        return super().exec()
+        try:
+            return super().exec()
+        finally:
+            self.deleteLater()  # a closed wizard would stay behind, hidden, with its rows (about 270 widgets)
 
     def choose_file(self) -> None:
         path = widgets.pick_open_file(self, "בחירת קובץ Excel", EXCEL_FILTER)

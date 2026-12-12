@@ -135,8 +135,8 @@ def _check_main_window(ctx) -> str:
             points = [(x, y) for x in range(0, image.width(), 37) for y in range(0, image.height(), 29)]
             assert len({image.pixel(x, y) for x, y in points}) > 8, f"the {theme} main window painted (almost) nothing"
             brightness[theme] = sum(image.pixelColor(x, y).lightness() for x, y in points) / len(points)
-            for index in range(window.stack.count()):  # every page can be shown
-                window.stack.setCurrentIndex(index)
+            for index in range(3):  # every page can be shown (the settings page is built the first time)
+                window.show_page(index)
                 app.processEvents()
                 assert not window.stack.currentWidget().grab().isNull()
         assert brightness["dark"] < brightness["light"] - 80, f"the dark theme is not dark: {brightness}"

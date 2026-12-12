@@ -318,9 +318,11 @@ def test_hostile_table_and_field_names_never_reach_sql(ws):
         ):
             with pytest.raises(ValueError):
                 call()
-        if table not in ("person", "subtopic"):  # usage_count knows these two on purpose
+        if table not in ("person", "subtopic"):  # usage_count and usage_counts know these two on purpose
             with pytest.raises(ValueError):
                 repo.usage_count(table, item)
+            with pytest.raises(ValueError):
+                repo.usage_counts(table)
     for field in ("name; DROP TABLE task", "archived", "id", "sort", "kind", "folder", "' OR 1=1 --"):
         with pytest.raises(ValueError):
             repo.update_item("subject", item, **{field: "x"})

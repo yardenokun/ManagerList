@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from manager_ist import catalog
+from manager_ist.ui import widgets
 from manager_ist.ui.app import COLORS, icon
 
 ROW_HEIGHT = 28  # list rows (steps, people): a comfortable click target
@@ -251,6 +252,7 @@ class StagePicker(QDialog):
         self._count()
         self.list.setCurrentRow(1)  # the first stage
         self.list.setFocus()
+        widgets.fit_to_screen(self)
 
     @staticmethod
     def _row(entry: catalog.Entry, ref: str, ticked: bool) -> QListWidgetItem:

@@ -139,6 +139,7 @@ class FilterPanel(QFrame):
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         self.ctx = ctx
         self._busy = False  # True while the widgets are being updated from the filter state
+        self._stale = False  # the data changed while the panel was hidden: its choices are read when shown
         self._subtopic_subject = None  # the subject the subtopic choices were built for
         self._columns = 0
         self._wheel_guard = _WheelGuard(self)
@@ -192,7 +193,7 @@ class FilterPanel(QFrame):
         layout.addWidget(self.body)
 
         ctx.filters.changed.connect(self._sync)
-        ctx.data_changed.connect(self._reload)
+        ctx.data_changed.connect(self._data_changed)
         self._arrange()  # puts the fields into the grid, which makes them part of this window
         fields = [*self.combos.values(), self.date_from, self.date_to]
         fields.insert(list(self.combos).index("status_id"), self.title_edit)  # in the order they are shown
@@ -240,8 +241,21 @@ class FilterPanel(QFrame):
             ]
         return [(item["name"] + (ARCHIVED if item["archived"] else ""), item["id"]) for item in items]
 
+    def _data_changed(self) -> None:
+        """A panel nobody sees only notes the change: reading the choices (and every task) waits."""
+        if self.isVisible():
+            self._reload()
+        else:
+            self._stale = True
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._stale:
+            self._reload()
+
     def _reload(self) -> None:
         """Read the choices from the database again; the selected values come back from the filter state."""
+        self._stale = False
         f = self.ctx.filters.value
         # Every read comes first: when one fails, the panel stays as it was and keeps working.
         choices = {field: self._choices(source, f.subject_id) for field, _label, source in ID_FIELDS}

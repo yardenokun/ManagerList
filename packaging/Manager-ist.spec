@@ -28,15 +28,40 @@ a = Analysis(
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
-    runtime_hooks=[],
+    runtime_hooks=[str(ROOT / "packaging" / "oscheck_hook.py")],  # the Hebrew message on a too-old Windows
     excludes=EXCLUDES,
     noarchive=False,
 )
 
-# PyInstaller's PySide6 hook ships every "generic" input plugin. The TUIO touch plugin links Qt6Network, which is
-# the only reason Qt6Network.dll would be in the bundle: drop both.
-DROP_BINARIES = ("pyside6/plugins/generic/qtuiotouchplugin", "pyside6/qt6network")
-a.binaries = [b for b in a.binaries if not b[0].replace("\\", "/").lower().startswith(DROP_BINARIES)]
+# Parts of the PySide6 / Python hooks that this program never loads. A one-file exe unpacks, virus-scans and
+# deletes EVERY bundled file at EVERY start, so each file costs time on each launch (this filter drops 143 of
+# 248 files and 30 of 88 MiB). A later feature that needs one of them removes its line here and its entry in
+# build_check.py.
+UNUSED = (
+    # the TUIO touch plugin is the only user of Qt6Network.dll (the program has no network stack)
+    "pyside6/plugins/generic/qtuiotouchplugin", "pyside6/qt6network",
+    "pyside6/opengl32sw",  # 20 MB software OpenGL: the widgets paint with Qt's raster engine
+    "pyside6/plugins/platforms/qdirect2d",  # only used with -platform direct2d
+    "pyside6/translations/",  # the program loads its own resources/qt_translations/qtbase_he.qm (ui/app.py)
+    # Windows 10 and 11 always use their own Universal CRT, whatever an app brings along; PyInstaller took
+    # these copies from the PATH of the build PC
+    "api-ms-win-", "ucrtbase",
+)
+# Qt probes every image plugin at start, but the program reads only app.ico and the SVG icons (PNG is built
+# in). A feature that shows another image type (JPEG, GIF, TIFF, WebP) must add its plugin here.
+IMAGE_PLUGINS = ("qico.dll", "qsvg.dll")
+
+
+def unused(item):
+    """True for a (name, source, kind) entry of a.binaries / a.datas that the program never loads."""
+    name = item[0].replace("\\", "/").lower()
+    if name.startswith("pyside6/plugins/imageformats/"):
+        return name.rsplit("/", 1)[1] not in IMAGE_PLUGINS
+    return name.startswith(UNUSED)
+
+
+a.binaries = [b for b in a.binaries if not unused(b)]
+a.datas = [d for d in a.datas if not unused(d)]
 
 # What went into the exe, for packaging/build_check.py (a single exe cannot be inspected as a folder).
 manifest = Path(SPECPATH).resolve().parent / "build" / "bundle_manifest.txt"

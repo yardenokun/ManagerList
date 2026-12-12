@@ -41,6 +41,7 @@ class AppContext(QObject):
     The cached rows are dropped by every committed write; `data_changed` follows (coalesced: several writes in one
     event-loop turn give one signal). It also fires after refresh() and when midnight passes (deadline states
     change); rows built for an earlier day are never served, even if the midnight timer did not fire (sleep).
+    The pages redraw on `data_changed` only while they are visible; a hidden page redraws when it is shown.
     """
 
     data_changed = Signal()
@@ -104,7 +105,11 @@ class AppContext(QObject):
         """Opens the task dialog (new task when task_id is None). True when the task was saved."""
         from manager_ist.ui.task_dialog import TaskDialog
 
-        return TaskDialog(self, task_id, parent).exec() == QDialog.DialogCode.Accepted
+        dialog = TaskDialog(self, task_id, parent)
+        try:
+            return dialog.exec() == QDialog.DialogCode.Accepted
+        finally:
+            dialog.deleteLater()  # a closed dialog would stay behind, hidden, in its page (346 widgets)
 
     def _repo_changed(self) -> None:
         self._rows = None  # at once: a read right after a write must see the new data

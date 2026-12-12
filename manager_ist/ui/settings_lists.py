@@ -391,8 +391,9 @@ class ListEditor(QWidget):
         self.table.blockSignals(True)
         self.table.setRowCount(0)
         self.table.setRowCount(len(self._items))
+        usage = self.repo.usage_counts(self.source) if self._items else {}  # one query for the whole list
         for row, item in enumerate(self._items):
-            self._fill_row(row, item)
+            self._fill_row(row, item, usage.get(item["id"], 0))
         self.table.setColumnHidden(self._state_column, not archived_too)
         self.table.blockSignals(False)
         self._fit_combo_columns()
@@ -403,13 +404,12 @@ class ListEditor(QWidget):
                 self.table.setCurrentCell(row, 0)  # never selectRow: it selects nothing in a right-to-left table
         self._selection_changed()
 
-    def _fill_row(self, row: int, item: dict) -> None:
+    def _fill_row(self, row: int, item: dict, used: int) -> None:
         archived = bool(item["archived"])
         self.table.setItem(row, 0, make_cell(item["name"], editable=True, muted=archived))
         for number, column in enumerate(self.columns, 1):
             self.table.setCellWidget(row, number, self._extra_widget(item, column))
-        usage = usage_text(self.repo.usage_count(self.source, item["id"]))
-        self.table.setItem(row, self._state_column - 1, make_cell(usage, muted=archived))
+        self.table.setItem(row, self._state_column - 1, make_cell(usage_text(used), muted=archived))
         self.table.setItem(row, self._state_column, make_cell("בארכיון" if archived else "פעיל", muted=archived))
 
     def _extra_widget(self, item: dict, column: Column) -> QWidget:

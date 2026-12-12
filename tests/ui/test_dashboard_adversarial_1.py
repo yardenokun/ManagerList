@@ -674,8 +674,8 @@ def test_the_dashboard_in_the_main_window_follows_changes_made_while_another_pag
     with qtbot.capture_exceptions() as caught:
         demo_ctx.filters.set(text="ניסוי")
         add_task(demo_ctx, "נוצרה כשלוח הבקרה היה מוסתר", days=-40)
-        window.stack.setCurrentIndex(2)
-        window.stack.setCurrentIndex(0)
+        window.show_page(2)  # not stack.setCurrentIndex: the settings page is built the first time it is shown
+        window.show_page(0)
         settle(qtbot, page)
         qtbot.wait(30)
     assert caught == []

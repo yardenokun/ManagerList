@@ -142,6 +142,7 @@ class ProbeDialog(QDialog):
         for check in self.checks.values():
             check.toggled.connect(self._refresh)
         self._refresh()
+        widgets.fit_to_screen(self)
 
     def _options_page(self) -> QScrollArea:
         """The two folders and the four suites. It scrolls in a small window instead of squeezing the rest."""

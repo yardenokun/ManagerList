@@ -8,7 +8,8 @@ import types
 from datetime import date, timedelta
 
 import pytest
-from PySide6.QtWidgets import QDialog
+from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtWidgets import QApplication, QDialog, QWidget
 
 from manager_ist import logic
 from manager_ist.ui.context import AppContext, FilterState
@@ -279,12 +280,16 @@ def fake_task_dialog(monkeypatch):
 
     class FakeTaskDialog:
         result = QDialog.DialogCode.Accepted
+        deleted: list = []  # a new class (so a new list) for every test
 
         def __init__(self, ctx, task_id=None, parent=None):
             made.append((ctx, task_id, parent))
 
         def exec(self):
             return type(self).result
+
+        def deleteLater(self):
+            type(self).deleted.append(self)
 
     module = types.ModuleType("manager_ist.ui.task_dialog")
     module.TaskDialog = FakeTaskDialog
@@ -297,6 +302,7 @@ def test_edit_task_is_true_when_the_dialog_saved(ctx, fake_task_dialog):
     assert ctx.edit_task() is True
     assert ctx.edit_task(7, None) is True
     assert made == [(ctx, None, None), (ctx, 7, None)]
+    assert len(dialog.deleted) == 2  # each closed dialog is deleted
 
 
 def test_edit_task_is_false_when_the_dialog_was_cancelled(qtbot, ctx, fake_task_dialog):
@@ -306,3 +312,34 @@ def test_edit_task_is_false_when_the_dialog_was_cancelled(qtbot, ctx, fake_task_
     qtbot.addWidget(parent)
     assert ctx.edit_task(3, parent) is False
     assert made == [(ctx, 3, parent)]
+    assert len(dialog.deleted) == 1
+
+
+def test_a_dialog_that_fails_while_open_is_deleted_too(ctx, fake_task_dialog, monkeypatch):
+    dialog, _made = fake_task_dialog
+
+    def fail(self):
+        raise RuntimeError("the dialog broke")
+
+    monkeypatch.setattr(dialog, "exec", fail)
+    with pytest.raises(RuntimeError, match="broke"):
+        ctx.edit_task()
+    assert len(dialog.deleted) == 1
+
+
+def test_a_closed_task_dialog_does_not_stay_behind_as_a_hidden_child_of_its_page(ctx, qtbot, modal):
+    """Every open used to leave its 346 widgets (and several MB) behind for as long as the page lived."""
+    parent = QWidget()
+    qtbot.addWidget(parent)
+
+    def open_and_cancel() -> None:
+        modal(lambda dialog: dialog.reject())
+        assert ctx.edit_task(None, parent) is False
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)  # what the event loop does next
+
+    open_and_cancel()  # the first one also makes what is made only once
+    before = len(QApplication.allWidgets())
+    for _ in range(10):
+        open_and_cancel()
+    assert len(QApplication.allWidgets()) <= before + 3
+    assert parent.findChildren(QDialog) == []

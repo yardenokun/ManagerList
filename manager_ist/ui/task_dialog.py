@@ -177,6 +177,7 @@ class TaskDialog(QDialog):
         self._build()
         self._load(self.repo.get_task(task_id) if task_id is not None else self._new_task())
         self._initial = self._collect()
+        widgets.fit_to_screen(self)
 
     def _build(self) -> None:
         self.title = QLineEdit()

@@ -5,6 +5,8 @@ from __future__ import annotations
 import ast
 import os
 import re
+import subprocess
+import sys
 import zipfile
 from datetime import date, datetime
 from pathlib import Path
@@ -16,6 +18,7 @@ from manager_ist import excel, logic
 from manager_ist.repo import UserError
 from manager_ist.workspace import create_workspace
 
+ROOT = Path(__file__).resolve().parent.parent
 TODAY = date(2026, 12, 10)
 HEADERS = [header for _, header in excel.IMPORT_FIELDS]
 MAPPING = excel.auto_map(HEADERS)  # every import field maps to its own column
@@ -176,6 +179,68 @@ def test_export_cells_are_typed(seeded, tmp_path):
         assert cell(header).value == datetime(expected.year, expected.month, expected.day)
     assert cell("תאריך השלמה").value is None
     assert cell("בארכיון").value is None and cell("בארכיון", 4).value == "כן"  # the archived task is marked
+
+
+def steps_and_participants_by_get_task(repo, rows) -> list[tuple[str, str]]:
+    """The two cells export_rows used to build by asking for every task on its own (four queries each)."""
+    people = {p["id"]: p["name"] for p in repo.list_people(include_archived=True)}
+    cells = []
+    for r in rows:
+        task = repo.get_task(r.id)
+        work = [s for s in task["steps"] if s["kind"] == "step"]
+        steps = "\n".join((f"{excel.DONE_MARK} " if s["done"] else "") + s["title"] for s in work)
+        cells.append(("; ".join(people[i] for i in task["participants"]), steps))
+    return cells
+
+
+def test_export_steps_and_participants_are_what_get_task_gives(ws):
+    repo = ws.repo
+    a, b, c, d = (repo.add_person(name) for name in ("אבי", "בני", "גלית", "דנה"))
+    add_task(repo, "ללא שלבים וללא משתתפים")
+    add_task(
+        repo, "הכול", responsible_id=a, participants=[d, b, c],
+        steps=[{"title": "ראשון", "done": True}, {"title": "13 בקרה", "kind": "folder", "ref": "x/13"},
+               {"title": "שני"}, {"title": "שלישי", "done": True}],
+    )  # fmt: skip
+    only_folders = add_task(repo, "תיקיות בלבד", participants=[a], steps=[{"title": "תיקייה", "kind": "folder"}])
+    reordered = add_task(repo, "סדר חדש", steps=[{"title": "א"}, {"title": "ב"}, {"title": "ג", "done": True}])
+    repo.save_task(
+        {"id": reordered, "title": "סדר חדש"}, [], [{"title": "ג", "done": True}, {"title": "א"}, {"title": "ב"}]
+    )
+    archived = add_task(repo, "בארכיון", participants=[c], steps=[{"title": "שלב", "done": True}])
+    repo.set_task_archived(archived, True)
+    repo.set_person_archived(d, True)  # an archived participant is still named
+    with repo.conn:  # steps with the same position keep the order of their numbers
+        repo.conn.executemany(
+            "INSERT INTO task_step (task_id, position, title, done) VALUES (?, ?, ?, ?)",
+            [(only_folders, 5, "ב", 1), (only_folders, 2, "ג", 0), (only_folders, 2, "ד", 0)],
+        )
+    rows = tasks(repo)
+    exported = export_all(repo, rows)
+    expected = steps_and_participants_by_get_task(repo, rows)
+    assert [(r["participants"], r["steps"]) for r in exported] == expected
+    assert exported[1]["steps"] == f"{excel.DONE_MARK} ראשון\nשני\n{excel.DONE_MARK} שלישי"  # the folder is no step
+    assert exported[1]["participants"] == "בני; גלית; דנה"
+    assert exported[3]["steps"] == f"{excel.DONE_MARK} ג\nא\nב"
+    assert exported[0]["steps"] == exported[0]["participants"] == ""
+    subset = [rows[3], rows[1]]  # a filtered export lists its rows in the order given
+    assert [(r["participants"], r["steps"]) for r in export_all(repo, subset)] == [expected[3], expected[1]]
+    assert export_all(repo, []) == []
+
+
+def test_export_asks_the_database_a_fixed_number_of_times_not_once_per_task(ws):
+    repo = ws.repo
+    person = repo.add_person("דנה")
+    for number in range(40):
+        add_task(repo, f"משימה {number}", participants=[person], steps=[{"title": "שלב"}, {"title": "עוד"}])
+    statements: list[str] = []
+    ws.conn.set_trace_callback(statements.append)
+    export_all(repo)
+    few = len(statements)
+    statements.clear()
+    export_all(repo, tasks(repo)[:3])
+    ws.conn.set_trace_callback(None)
+    assert few == len(statements) and few <= 5  # the people list and the two bulk reads, whatever the task count
 
 
 def test_export_deadline_state_is_a_label(seeded):
@@ -445,7 +510,7 @@ def test_read_workbook_explains_a_file_that_another_program_holds(tmp_path, monk
     def denied(*_args, **_kwargs):
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(excel, "load_workbook", denied)
+    monkeypatch.setattr("openpyxl.load_workbook", denied)  # read_workbook imports it when it runs
     with pytest.raises(UserError, match="הרשאה"):
         excel.read_workbook(path)
 
@@ -1245,3 +1310,52 @@ def test_the_excel_module_has_no_network_code():
         alias.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for alias in n.names
     } | {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
     assert not imported & {"socket", "ssl", "urllib", "http", "requests", "smtplib", "ftplib", "PySide6"}
+
+
+# ------------------------------------------------------------------------------------------------ lazy openpyxl
+
+
+def run_python(code: str, *args: str) -> None:
+    """Runs `code` in a fresh interpreter (the modules loaded by this test run would hide what it checks)."""
+    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "PYTHONPATH": str(ROOT), "PYTHONUTF8": "1"}
+    subprocess.run(
+        [sys.executable, "-c", code, *args], cwd=ROOT, env=env, check=True, capture_output=True, timeout=120
+    )
+
+
+def test_the_windows_and_the_excel_dialogs_do_not_load_the_excel_library():
+    """openpyxl (and defusedxml, which it brings) take a quarter of a second to import: starting the program, opening
+    a workspace and showing its menus must not pay for them; the first workbook that is written or read does."""
+    run_python(
+        "import sys\n"
+        "import manager_ist.ui.launcher, manager_ist.ui.main_window, manager_ist.ui.excel_ui\n"
+        "from manager_ist import excel\n"
+        "assert 'manager_ist.excel' in sys.modules\n"
+        "loaded = [name for name in ('openpyxl', 'defusedxml') if name in sys.modules]\n"
+        "assert not loaded, loaded\n"
+    )
+
+
+def test_the_first_workbook_may_be_written_and_read_in_a_worker_thread(tmp_path):
+    """The import of openpyxl happens inside the worker thread of the first Excel action (run_and_wait)."""
+    run_python(
+        "import sys, threading\n"
+        "from manager_ist import excel\n"
+        "assert 'openpyxl' not in sys.modules\n"
+        "template, tasks, failures = sys.argv[1] + '/template.xlsx', sys.argv[1] + '/tasks.xlsx', []\n"
+        "def work():\n"
+        "    try:\n"
+        "        excel.write_tasks_template(template)\n"
+        "        excel.write_tasks_workbook(tasks, [])\n"
+        "        headers, rows = excel.read_workbook(template)[excel.TASKS_SHEET]\n"
+        "        assert headers == [header for _, header in excel.IMPORT_FIELDS] and rows == []\n"
+        "        assert list(excel.read_workbook(tasks)) == [excel.TASKS_SHEET, excel.SUMMARY_SHEET]\n"
+        "    except BaseException as error:\n"
+        "        failures.append(repr(error))\n"
+        "thread = threading.Thread(target=work)\n"
+        "thread.start()\n"
+        "thread.join()\n"
+        "assert not failures, failures\n"
+        "assert 'openpyxl' in sys.modules\n",
+        str(tmp_path),
+    )

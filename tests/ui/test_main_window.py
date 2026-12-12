@@ -14,7 +14,9 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu, QToolButton
 
 from manager_ist import excel
+from manager_ist.ui.dashboard import DashboardPage
 from manager_ist.ui.main_window import MainWindow
+from manager_ist.ui.settings_page import SettingsPage
 from manager_ist.ui.widgets import ltr
 
 ADD_MENU = ["משימה חדשה", "העלאת רשימת משימות מקובץ Excel…", "הורדת תבנית לרשימת משימות…"]
@@ -140,3 +142,102 @@ def test_the_window_texts_are_hebrew_but_for_the_word_excel(window, latin_leftov
     assert latin_leftovers(window) == []
     menu_texts = [a.text() for a in window.add_button.menu().actions()]
     assert [t for t in (text.replace("Excel", "") for text in menu_texts) if re.search("[A-Za-z]", t)] == []
+
+
+# ------------------------------------------------------------------------------------------ the settings page
+
+
+def people_listed(page: SettingsPage) -> list[str]:
+    table = page.editors["person"].table
+    return [table.item(row, 0).text() for row in range(table.rowCount())]
+
+
+def test_the_settings_page_is_built_the_first_time_it_is_shown(window):
+    assert window.settings_page is None and window.stack.count() == 2
+    window.show_page(2)
+    page = window.settings_page
+    assert isinstance(page, SettingsPage) and window.stack.count() == 3 and window.stack.widget(2) is page
+    assert window.stack.currentWidget() is page and page.isVisible() and window._nav.checkedId() == 2
+    window.show_page(0)
+    window.show_page(2)
+    assert window.settings_page is page and window.stack.count() == 3  # built once, kept for the session
+
+
+def test_the_settings_page_built_later_lists_what_was_added_before(window, ctx, qtbot):
+    ctx.repo.add_person("דנה לוי")
+    with qtbot.waitSignal(ctx.data_changed, timeout=2000):
+        pass  # a change while there is no settings page yet reaches nobody and breaks nothing
+    window.show_page(2)
+    assert "דנה לוי" in people_listed(window.settings_page)
+
+
+def test_a_workspace_with_a_settings_password_shows_the_lock_screen_at_the_first_visit(window, ctx):
+    ctx.repo.set_settings_password("", "סיסמה1")
+    ctx.settings_unlocked = False
+    window.show_page(2)
+    page = window.settings_page
+    assert page.gate.currentWidget() is page.lock_screen and page.lock_screen.isVisible()
+    assert not page.stack.isVisible()
+
+
+# ------------------------------------------------------------------------------------------ hidden pages
+
+
+def dashboard_snapshot(page: DashboardPage) -> tuple:
+    """What a dashboard shows: cards, chart, urgent list, table rows, count and filter choices."""
+    rows = page.table.model()
+    return (
+        {key: card.value.text() for key, card in page.cards.items()},
+        [(piece.label, piece.count) for piece in page.donut.ring.slices],
+        [item.task_id for item in page.urgent_items],
+        [rows.index(row, 1).data() for row in range(rows.rowCount())],
+        page.count_label.text(),
+        {name: [box.itemText(i) for i in range(box.count())] for name, box in page.filter_panel.combos.items()},
+    )
+
+
+def settings_snapshot(page: SettingsPage) -> dict:
+    """Every list of the settings page with the number of tasks that use each item."""
+    return {
+        name: [
+            (editor.table.item(row, 0).text(), editor.table.item(row, editor._state_column - 1).text())
+            for row in range(editor.table.rowCount())
+        ]
+        for name, editor in page.editors.items()
+    }
+
+
+def test_a_write_redraws_the_page_in_view_and_the_hidden_pages_when_they_are_shown(window, ctx, qtbot):
+    window.show_page(2)  # the settings page exists, and is hidden again
+    window.show_page(1)
+    with qtbot.waitSignal(ctx.data_changed, timeout=2000):
+        ctx.repo.add_person("דנה לוי")
+        ctx.repo.save_task({"title": "נשמרה כשהלוח היה מוסתר"}, [], [])
+    assert window.tasks_page.table.model().rowCount() == 1  # the page in view redraws at once
+    hidden = (window.dashboard, window.dashboard.filter_panel, window.settings_page)
+    assert all(page._stale for page in hidden) and not window.tasks_page.filter_panel._stale
+    assert window.dashboard.cards["total"].value.text() == "0"  # nobody sees it: it did not redraw
+
+    window.show_page(0)
+    fresh = DashboardPage(ctx)
+    qtbot.addWidget(fresh)
+    assert not any(page._stale for page in hidden[:2]) and window.dashboard.cards["total"].value.text() == "1"
+    assert dashboard_snapshot(window.dashboard) == dashboard_snapshot(fresh)
+    window.show_page(2)
+    assert not window.settings_page._stale and "דנה לוי" in people_listed(window.settings_page)
+    assert settings_snapshot(window.settings_page) == settings_snapshot(SettingsPage(ctx))
+
+
+def test_a_filter_set_on_the_tasks_page_reaches_the_dashboard_when_it_is_shown(window, ctx, qtbot):
+    for title in ("רבעון ראשון", "רבעון שני", "דוח שנתי"):
+        ctx.repo.save_task({"title": title}, [], [])
+    qtbot.waitUntil(lambda: window.dashboard.cards["total"].value.text() == "3", timeout=2000)
+    window.show_page(1)
+    ctx.filters.set(text="רבעון")
+    assert window.tasks_page.table.model().rowCount() == 2 and window.dashboard._stale
+    assert window.dashboard.cards["total"].value.text() == "3"  # the hidden dashboard did not redraw
+    window.show_page(0)
+    fresh = DashboardPage(ctx)
+    qtbot.addWidget(fresh)
+    assert window.dashboard.cards["total"].value.text() == "2"
+    assert dashboard_snapshot(window.dashboard) == dashboard_snapshot(fresh)

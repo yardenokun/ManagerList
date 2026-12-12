@@ -1,5 +1,6 @@
 """Tests of manager_ist/repo.py (all SQL and every save rule) and of the demo-workspace tool."""
 
+import dataclasses
 import json
 import re
 import sqlite3
@@ -449,6 +450,49 @@ def test_usage_count_includes_archived_tasks_and_refuses_unknown_tables(repo):
     assert repo.usage_count("project", pid) == 1
     with pytest.raises(ValueError):
         repo.usage_count("setting", 1)
+
+
+def test_usage_counts_of_a_whole_list_equal_the_usage_count_of_each_item(repo):
+    subject = repo.add_item("subject", "נושא")
+    spare = repo.add_item("subject", "נושא שאין בו משימות")
+    subtopic = repo.add_subtopic(subject, "תת")
+    project = repo.add_item("project", "פרויקט")
+    p, q, r, unused = (repo.add_person(name) for name in ("דנה", "נועם", "רות", "ללא משימות"))
+    waiting = status_id(repo, "waiting")
+    new_task(repo, "א", responsible_id=p, issuer_id=p, enterer_id=p, participants=[q], subject_id=subject,
+             subtopic_id=subtopic, project_id=project, status_id=waiting)  # fmt: skip
+    new_task(repo, "ב", issuer_id=q, participants=[p, r], project_id=project)
+    archived = new_task(repo, "ג", responsible_id=r, subject_id=subject)
+    repo.set_task_archived(archived, True)
+    new_task(repo, "ללא הפניות")
+    assert repo.usage_counts("project") == {project: 2}
+    assert repo.usage_counts("subtopic") == {subtopic: 1}
+    assert repo.usage_counts("subject") == {subject: 2}  # an archived task counts; an unused item is absent
+    assert repo.usage_counts("person") == {p: 2, q: 2, r: 2}  # every role of one task counts that task once
+    assert spare not in repo.usage_counts("subject") and unused not in repo.usage_counts("person")
+    for table in (*LOOKUPS, "subtopic", "person"):
+        if table == "person":
+            items = repo.list_people(include_archived=True)
+        elif table == "subtopic":
+            items = repo.list_subtopics(include_archived=True)
+        else:
+            items = repo.list_items(table, include_archived=True)
+        counts = repo.usage_counts(table)
+        assert None not in counts and all(count > 0 for count in counts.values())
+        for item in items:
+            assert counts.get(item["id"], 0) == repo.usage_count(table, item["id"]), (table, item["name"])
+
+
+def test_usage_counts_refuse_an_unknown_table_and_ask_for_one_query(repo):
+    for table in ("setting", "task", "task_person", "", "x; DROP TABLE task"):
+        with pytest.raises(ValueError):
+            repo.usage_counts(table)
+    statements = []
+    repo.conn.set_trace_callback(statements.append)
+    for table in ("person", "project", "subtopic"):
+        repo.usage_counts(table)
+    repo.conn.set_trace_callback(None)
+    assert len(statements) == 3
 
 
 # ------------------------------------------------------------------------------------------ subtopics
@@ -1326,6 +1370,73 @@ def test_all_tasks_of_an_empty_workspace(repo):
     assert repo.all_tasks(TODAY) == []
 
 
+def test_the_task_query_columns_are_the_stored_fields_of_a_task_row_in_order(repo):
+    """all_tasks builds each row from a plain tuple, so the order of the columns IS the order of the fields:
+    reordering either one alone would scramble every row without an error."""
+    columns = [column[0] for column in repo.conn.execute(repo_module._TASK_QUERY).description]
+    fields = [field.name for field in dataclasses.fields(logic.TaskRow)]
+    assert columns == fields[: len(columns)]
+    assert fields[len(columns) :] == ["progress", "days_left", "deadline"]  # only the derived fields come after
+
+
+def test_all_tasks_marks_archived_with_a_real_bool(repo):
+    ids = [new_task(repo, "א"), new_task(repo, "ב")]
+    repo.set_task_archived(ids[1], True)
+    flags = [r.archived for r in repo.all_tasks(TODAY)]
+    assert flags == [False, True] and all(type(flag) is bool for flag in flags)
+
+
+def test_duplicate_keys_are_what_the_import_compares(repo):
+    person = repo.add_person("דנה")
+    first = new_task(repo, "ראשונה", responsible_id=person, current_due="2026-06-20")
+    second = new_task(repo, "שנייה ללא אחראי")
+    third = new_task(repo, "שלישית", responsible_id=person, current_due="2026-07-01")
+    repo.set_task_archived(third, True)
+    keys = repo.duplicate_keys()
+    assert [tuple(k) for k in keys] == [
+        ("ראשונה", "דנה", "2026-06-20", 0),
+        ("שנייה ללא אחראי", "", None, 0),  # no responsible: an empty name; no due date: None
+        ("שלישית", "דנה", "2026-07-01", 1),  # an archived task is returned too, marked
+    ]
+    assert (first, second, third) == (1, 2, 3)  # in task-number order
+    rows = repo.all_tasks(TODAY)
+    assert [tuple(k) for k in keys] == [(r.title, r.responsible_name, r.current_due, int(r.archived)) for r in rows]
+    assert repo.conn.execute("SELECT COUNT(*) FROM task").fetchone()[0] == len(keys)
+
+
+def test_participants_and_work_steps_of_every_task_come_from_two_queries_and_match_get_task(repo):
+    people = [repo.add_person(name) for name in ("אבי", "בני", "גלית", "דנה")]
+    first = new_task(
+        repo, "עם הכול", responsible_id=people[0], participants=[people[3], people[1], people[2]],
+        steps=[{"title": "ראשון", "done": True}, {"title": "13 בקרה", "kind": "folder", "ref": "x/13"},
+               {"title": "שני"}, {"title": "שלישי", "done": True}],
+    )  # fmt: skip
+    second = new_task(repo, "ללא שלבים וללא משתתפים")
+    third = new_task(repo, "תיקיות בלבד", participants=[people[0]], steps=[{"title": "תיקייה", "kind": "folder"}])
+    repo.set_person_archived(people[3], True)
+    repo.set_task_archived(first, True)  # an archived task and an archived participant are still listed
+    with repo.conn:  # steps with the same position keep the order of their numbers
+        repo.conn.executemany(
+            "INSERT INTO task_step (task_id, position, title, done) VALUES (?, ?, ?, ?)",
+            [(third, 5, "ב", 1), (third, 2, "ג", 0), (third, 2, "ד", 0)],
+        )
+    statements = []
+    repo.conn.set_trace_callback(statements.append)
+    participants, work = repo.task_participants(), repo.task_work_steps()
+    repo.conn.set_trace_callback(None)
+    assert len(statements) == 2
+    assert participants == {first: sorted([people[1], people[2], people[3]]), third: [people[0]]}
+    assert work == {
+        first: [("ראשון", True), ("שני", False), ("שלישי", True)],
+        third: [("ג", False), ("ד", False), ("ב", True)],
+    }
+    assert second not in participants and second not in work  # a task with none is simply absent
+    for task_id in (first, second, third):
+        task = repo.get_task(task_id)
+        assert participants.get(task_id, []) == task["participants"]
+        assert work.get(task_id, []) == [(s["title"], s["done"]) for s in task["steps"] if s["kind"] == "step"]
+
+
 def test_all_tasks_feeds_the_dashboard_numbers(repo):
     for kind, offset in (
         ("done", -5),
@@ -1423,6 +1534,11 @@ def test_reads_and_refused_writes_do_not_notify(repo):
     repo.all_tasks(TODAY)
     repo.get_task(tid)
     repo.usage_count("project", 1)
+    repo.usage_counts("project")
+    repo.usage_counts("person")
+    repo.duplicate_keys()
+    repo.task_participants()
+    repo.task_work_steps()
     repo.type_steps(1)
     repo.get_setting("warn_days")
     repo.warn_days()

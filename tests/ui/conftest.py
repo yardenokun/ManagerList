@@ -131,6 +131,14 @@ def folder_asked(dialogs, monkeypatch) -> list[str]:
     return asked
 
 
+@pytest.fixture(autouse=True)
+def windows_ignore_the_screen(monkeypatch):
+    """The offscreen screen is 800x600: the real `widgets.fit_to_screen` would maximize or shrink almost every
+    window and change the geometry that the tests of the dialogs expect. The tests of fit_to_screen itself
+    (test_windows.py) put the real one back and give the windows a screen of their own."""
+    monkeypatch.setattr(widgets, "fit_to_screen", lambda window: None)
+
+
 @pytest.fixture(scope="session", autouse=True)
 def configured_app(qapp):
     """The real Hebrew RTL theme, as in the application."""

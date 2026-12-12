@@ -446,6 +446,29 @@ def run_and_wait(parent, fn, *args):
     return outcome["result"]
 
 
+# ------------------------------------------------------------------------------------------------ window size
+
+_TITLE_BAR_AND_FRAME = 40  # logical pixels a top-level window needs around its client area, taskbar not counted
+
+
+def fit_to_screen(window: QWidget) -> None:
+    """Keeps a window inside the usable screen (the work area, title bar and frame included).
+
+    A window whose minimum size does not fit starts maximized: Windows ignores the minimum size of a maximized window,
+    whereas Qt would leave the Save row of a task dialog under the taskbar on a 1366x768 screen at 125 percent or a
+    1920x1080 one at 150 percent. Any other window only has its starting size reduced. The minimum itself is never
+    lowered, so the layout is never squeezed on a screen that has room. Call it last in `__init__`, before the first
+    show: a state set on a window that is already visible does not resize it.
+    """
+    available = window.screen().availableGeometry()
+    room = available.height() - _TITLE_BAR_AND_FRAME
+    smallest = window.minimumSizeHint().expandedTo(window.minimumSize())  # what the layout and the code require
+    if smallest.width() > available.width() or smallest.height() > room:
+        window.setWindowState(Qt.WindowState.WindowMaximized)
+    else:
+        window.resize(min(window.width(), available.width()), min(window.height(), room))
+
+
 # ------------------------------------------------------------------------------------------------ Explorer
 
 FOLDER_TIMEOUT_MS = 8000

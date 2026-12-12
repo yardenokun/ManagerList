@@ -63,6 +63,17 @@ def test_fusion_style_is_requested(monkeypatch, qapp):
     assert styles == ["Fusion"]
 
 
+def test_qt_roll_and_fade_effects_are_switched_off(monkeypatch, qapp):
+    """The offscreen platform reports every effect as off whatever was asked, so the test records the requests."""
+    requests = []
+    monkeypatch.setattr(qapp, "setEffectEnabled", lambda effect, enable=True: requests.append((effect, enable)))
+    configure_application(qapp)
+    asked = {Qt.UIEffect.UI_AnimateMenu, Qt.UIEffect.UI_FadeMenu, Qt.UIEffect.UI_AnimateCombo,
+             Qt.UIEffect.UI_AnimateTooltip, Qt.UIEffect.UI_FadeTooltip}  # fmt: skip
+    assert {effect for effect, enable in requests if not enable} == asked
+    assert not [effect for effect, enable in requests if enable]  # nothing is switched on
+
+
 def test_qt_strings_are_hebrew(qapp):
     translate = QCoreApplication.translate
     assert translate("QPlatformTheme", "OK") == "אישור"  # from qtbase_he.qm

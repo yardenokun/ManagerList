@@ -13,7 +13,7 @@ from datetime import date, datetime
 
 import pytest
 from openpyxl import Workbook, load_workbook
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QDialog, QMenu, QWidget
 
 from manager_ist import excel
@@ -625,6 +625,18 @@ def test_the_wizard_has_the_window_buttons_and_can_be_resized(ctx, sample_file, 
     assert wizard.isMaximized()
 
 
+@pytest.mark.parametrize("project", [False, True])
+def test_the_wizard_is_fitted_to_the_screen_when_it_is_fully_built(ctx, sample_file, qtbot, monkeypatch, project):
+    """A 920x620 window must not be left under the taskbar of a small screen: the last step of the constructor."""
+    seen = []
+    monkeypatch.setattr(
+        widgets, "fit_to_screen", lambda window: seen.append((window, window.pages.count(), window.heading.text()))
+    )
+    wizard = excel_ui.ImportWizard(ctx.repo, None, project, sample_file)
+    qtbot.addWidget(wizard)
+    assert seen == [(wizard, 3, excel_ui.ImportWizard.STEPS[0])]
+
+
 # ------------------------------------------------------------------------------------------------ the project wizard
 
 
@@ -784,6 +796,28 @@ def test_cancelling_the_real_wizard_changes_nothing(sample_ctx, sample_file, dia
     modal(drive)
     excel_ui.import_tasks_dialog(sample_ctx, None)
     assert titles(sample_ctx.repo) == ["יישור קרן"]
+
+
+def test_a_closed_wizard_does_not_stay_behind_as_a_hidden_child_of_its_page(ctx, sample_file, modal, qtbot):
+    """Every import used to leave the wizard (about 270 widgets and its rows) behind for the life of the page."""
+    parent = QWidget()
+    qtbot.addWidget(parent)
+
+    def read_the_file_then_cancel(dialog):
+        qtbot.waitUntil(lambda: dialog.next_button.isEnabled(), timeout=5000)
+        dialog.reject()
+
+    def open_and_cancel() -> None:
+        modal(read_the_file_then_cancel)
+        excel_ui.ImportWizard(ctx.repo, parent, False, sample_file).exec()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)  # what the event loop does next
+
+    open_and_cancel()  # the first one also makes what is made only once
+    before = len(QApplication.allWidgets())
+    for _ in range(4):
+        open_and_cancel()
+    assert len(QApplication.allWidgets()) <= before + 3
+    assert parent.findChildren(excel_ui.ImportWizard) == []
 
 
 def test_enter_goes_to_the_next_step_and_never_reopens_the_file_picker(ctx, sample_file, qtbot):

@@ -1232,3 +1232,29 @@ def test_the_open_page_locks_itself_when_a_password_appears_that_was_not_typed_i
     ctx.settings_unlocked = False
     ctx.refresh()  # the page redraws itself on data_changed
     assert page.gate.currentWidget() is page.lock_screen
+
+
+def test_a_hidden_page_redraws_when_it_is_shown_not_at_every_change(page, ctx):
+    people = page.editors["person"]
+    page.hide()
+    ctx.repo.add_person("דנה לוי")
+    ctx.refresh()
+    assert page._stale and "דנה לוי" not in names(people)  # nobody sees it: twelve sections are not redrawn
+    page.show()
+    assert not page._stale and "דנה לוי" in names(people)
+    ctx.repo.add_person("יוסי כהן")
+    ctx.refresh()
+    assert "יוסי כהן" in names(people)  # in view again: it follows every change at once
+    page.hide()
+    ctx.repo.add_person("מיכל שרון")
+    page.reload()  # called directly (as the tests do), it always draws
+    assert not page._stale and "מיכל שרון" in names(people)
+
+
+def test_a_hidden_page_that_is_locked_while_hidden_shows_the_lock_screen_when_it_is_shown(page, ctx):
+    page.hide()
+    ctx.repo.set_settings_password("", "סיסמה1")
+    ctx.settings_unlocked = False
+    ctx.refresh()
+    page.show()
+    assert page.gate.currentWidget() is page.lock_screen and not page.stack.isVisible()

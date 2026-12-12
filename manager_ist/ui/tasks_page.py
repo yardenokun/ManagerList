@@ -43,11 +43,13 @@ def _open_steps_text(count: int) -> str:
 class TasksPage(QWidget):
     """Search, filters and the table of tasks. Double click or Enter edits a task, the context menu (or the
     menu key) offers the other actions, Delete archives. The page redraws itself when the data or the shared
-    filters change and keeps the selected tasks selected."""
+    filters change (when it is next shown, if it is hidden at that moment) and keeps the selected tasks
+    selected."""
 
     def __init__(self, ctx, parent: QWidget | None = None):
         super().__init__(parent)
         self.ctx = ctx
+        self._stale = False  # something changed while the page was hidden: it is redrawn when it is shown
         self.search = SearchBox(placeholder="חיפוש משימות...")
         self.search.setMaximumWidth(420)
         self.add_button = QPushButton(icon("plus", COLORS["accent_text"]), "הוספת משימה ▾")
@@ -114,13 +116,26 @@ class TasksPage(QWidget):
         delete.setContext(Qt.ShortcutContext.WidgetShortcut)
         delete.activated.connect(lambda: self.set_archived(self.table.selected_ids(), True))
         ctx.filters.changed.connect(self._filters_changed)
-        ctx.data_changed.connect(self.refresh)
+        ctx.data_changed.connect(self._data_changed)
         self.refresh()
 
     # ---- showing the tasks ------------------------------------------------------------------------------
 
+    def _data_changed(self) -> None:
+        """The data or the shared filters changed: a page nobody sees only notes it; it redraws when shown."""
+        if self.isVisible():
+            self.refresh()
+        else:
+            self._stale = True
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._stale:
+            self.refresh()
+
     def refresh(self) -> None:
         """Shows the tasks that match the shared filters (the selected tasks stay selected)."""
+        self._stale = False
         show_archived = self.archive_toggle.isChecked()
         rows = self.ctx.filtered(show_archived)
         self.table.set_rows(rows)
@@ -148,7 +163,7 @@ class TasksPage(QWidget):
         text = self.ctx.filters.value.text
         if self.search.text() != text:
             self.search.setText(text)
-        self.refresh()
+        self._data_changed()
 
     def _fill_add_menu(self) -> None:
         """Gives the menu of the add button its actions (a new task, tasks from Excel, the Excel template)."""

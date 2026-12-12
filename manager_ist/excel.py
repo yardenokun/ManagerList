@@ -17,16 +17,21 @@ import zipfile
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from functools import cache
 from pathlib import Path
-
-from openpyxl import Workbook, load_workbook
-from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
-from openpyxl.styles import Alignment, Font, PatternFill
-from openpyxl.utils import get_column_letter
+from typing import TYPE_CHECKING
 
 from manager_ist import APP_NAME, db, logic
 from manager_ist.repo import LOOKUPS, Repo, UserError
 from manager_ist.workspace import Workspace
+
+if TYPE_CHECKING:
+    from openpyxl import Workbook
+    from openpyxl.styles import PatternFill
+
+# openpyxl takes a quarter of a second to import (more on a slow PC), so each function that needs it imports it when it
+# first runs: the first workbook is written or read in a worker thread, and neither starting the program nor opening
+# a workspace pays for it.
 
 TASKS_SHEET, SUMMARY_SHEET = "משימות", "סיכום"
 PROJECT_SHEET, INSTRUCTIONS_SHEET = "פרויקט", "הוראות"
@@ -70,7 +75,6 @@ _DEADLINE_ORDER = (logic.DEADLINE_OVERDUE, logic.DEADLINE_SOON, logic.DEADLINE_O
                    logic.DEADLINE_CLOSED)  # fmt: skip
 _WIDTHS = {"id": 10, "title": 36, "description": 40, "steps": 40, "notes": 40, "folder": 30, "subtopic": 20}
 _WRAPPED = ("title", "description", "steps", "notes")
-_HEADER_FILL = PatternFill("solid", fgColor="E6E8FB")
 _DATE_FORMAT = "dd/mm/yyyy"
 
 
@@ -85,8 +89,17 @@ class WorkbookModifiedExternally(UserError):
 # ----- Writing -----
 
 
+@cache
+def _header_fill() -> PatternFill:
+    from openpyxl.styles import PatternFill
+
+    return PatternFill("solid", fgColor="E6E8FB")
+
+
 def _set_text(cell, value: str) -> None:
     """Store text that Excel can never take for a formula, even when it starts with = + - or @."""
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+
     cell.value = ILLEGAL_CHARACTERS_RE.sub("", value)[:MAX_CELL_CHARS]
     cell.data_type = "s"
 
@@ -94,16 +107,15 @@ def _set_text(cell, value: str) -> None:
 def export_rows(repo: Repo, rows: list[logic.TaskRow]) -> list[dict]:
     """The rows as plain dicts keyed by TASK_COLUMNS, ready for write_tasks_workbook (GUI thread)."""
     people = {p["id"]: p["name"] for p in repo.list_people(include_archived=True)}
+    participants, work = repo.task_participants(), repo.task_work_steps()  # two queries, not four per task
     out = []
     for r in rows:
-        task = repo.get_task(r.id)
-        work = [s for s in task["steps"] if s["kind"] == "step"]  # cross-cutting folders are not steps
-        steps = [(f"{DONE_MARK} " if s["done"] else "") + s["title"] for s in work]
+        steps = [(f"{DONE_MARK} " if done else "") + title for title, done in work.get(r.id, [])]
         out.append({
             "id": r.id, "title": r.title, "description": r.description, "type": r.type_name,
             "subject": r.subject_name, "subtopic": r.subtopic_name, "project": r.project_name,
             "issuer": r.issuer_name, "enterer": r.enterer_name, "responsible": r.responsible_name,
-            "participants": "; ".join(people[i] for i in task["participants"]),
+            "participants": "; ".join(people[i] for i in participants.get(r.id, [])),
             "received": logic.parse_date(r.received_date), "start": logic.parse_date(r.start_date),
             "original_due": logic.parse_date(r.original_due), "current_due": logic.parse_date(r.current_due),
             "completed": logic.parse_date(r.completed_date), "priority": r.priority_name,
@@ -128,16 +140,21 @@ def _put(cell, key: str, value) -> None:
     else:
         _set_text(cell, str(value))
         if key in _WRAPPED:
+            from openpyxl.styles import Alignment
+
             cell.alignment = Alignment(wrap_text=True, vertical="top")
 
 
 def _fill_table(ws, columns: list[tuple[str, str]], rows: list[dict]) -> None:
     """A right-to-left sheet: bold shaded frozen header, autofilter, widths, then one line per row."""
+    from openpyxl.styles import Alignment, Font
+    from openpyxl.utils import get_column_letter
+
     ws.sheet_view.rightToLeft = True
     for col, (key, header) in enumerate(columns, start=1):
         cell = ws.cell(1, col, header)
         cell.font = Font(bold=True)
-        cell.fill = _HEADER_FILL
+        cell.fill = _header_fill()
         cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
         ws.column_dimensions[get_column_letter(col)].width = _WIDTHS.get(key, 16)
     for line, row in enumerate(rows, start=2):
@@ -149,6 +166,8 @@ def _fill_table(ws, columns: list[tuple[str, str]], rows: list[dict]) -> None:
 
 def _fill_summary(ws, rows: list[dict]) -> None:
     """Counts of the active (not archived) tasks by status and by deadline state."""
+    from openpyxl.styles import Font
+
     ws.sheet_view.rightToLeft = True
     ws.column_dimensions["A"].width, ws.column_dimensions["B"].width = 30, 16
     active = [r for r in rows if not r["archived"]]
@@ -165,7 +184,7 @@ def _fill_summary(ws, rows: list[dict]) -> None:
     for title, entries in blocks:
         _set_text(ws.cell(line, 1), title)
         ws.cell(line, 1).font = Font(bold=True)
-        ws.cell(line, 1).fill = ws.cell(line, 2).fill = _HEADER_FILL
+        ws.cell(line, 1).fill = ws.cell(line, 2).fill = _header_fill()
         for label, count in entries:
             line += 1
             _set_text(ws.cell(line, 1), label)
@@ -194,6 +213,8 @@ def write_tasks_workbook(path: Path | str, rows: list[dict]) -> None:
 
     Raises WorkbookLocked when the target cannot be replaced (open in Excel); the old file is then untouched.
     """
+    from openpyxl import Workbook
+
     wb = Workbook()
     wb.properties.creator = APP_NAME
     wb.active.title = TASKS_SHEET
@@ -268,6 +289,9 @@ def _list_rules(statuses: list[str] | None, priorities: list[str] | None, create
 def _write_template(path: Path | str, lines: list[str], tables: dict[str, list[tuple[str, str]]]) -> None:
     """Write a workbook: the sheet 'הוראות' (one line per row; a line that ends with ':' is a heading), then one
     empty table (headers only) for each sheet name -> columns of `tables`."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font
+
     wb = Workbook()
     wb.properties.creator = APP_NAME
     notes = wb.active
@@ -387,6 +411,8 @@ def read_workbook(path: Path | str) -> dict[str, tuple[list[str], list[list]]]:
     readable xlsx, always with a Hebrew UserError. Reads data only (no formulas are evaluated), without XML
     entity expansion (defusedxml). Safe in a worker thread.
     """
+    from openpyxl import load_workbook
+
     try:
         if os.path.getsize(path) > MAX_FILE_BYTES:
             raise UserError("הקובץ גדול מדי (מעל 50 מגה־בייט)")
@@ -630,8 +656,8 @@ def validate_rows(
     known = _Lookups(repo)
     # key -> 0 for a task of the workspace, -1 when that task is archived, else the number of the earlier row
     seen = {
-        _duplicate_key(t.title, t.responsible_name, t.current_due): -1 if t.archived else 0
-        for t in repo.all_tasks(date.today())
+        _duplicate_key(title, responsible, due): -1 if archived else 0
+        for title, responsible, due, archived in repo.duplicate_keys()
     }
     used_columns = {i for i in mapping.values() if i is not None}
     results = []

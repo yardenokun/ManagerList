@@ -58,6 +58,8 @@ _CANNOT_WRITE = (
     "SQLITE_CANTOPEN",
 )
 
+# The columns are the stored fields of logic.TaskRow in the same order: all_tasks builds a row from a plain tuple
+# (a test keeps the two in step).
 _TASK_QUERY = """
 SELECT t.id, t.title, t.description, t.notes, t.folder,
        t.type_id, COALESCE(ty.name, '') AS type_name,
@@ -332,6 +334,23 @@ class Repo:
         column = _USAGE_COLUMN[table]
         return self.conn.execute(f"SELECT COUNT(*) FROM task WHERE {column} = ?", (item_id,)).fetchone()[0]
 
+    def usage_counts(self, table: str) -> dict[int, int]:
+        """item id -> how many tasks (archived ones included) use it, for a whole list in one pass (the same
+        numbers as usage_count); an item that no task uses is absent."""
+        if table == "person":
+            sql = (
+                "SELECT person_id, COUNT(DISTINCT task_id) FROM ("
+                "SELECT responsible_id AS person_id, id AS task_id FROM task UNION ALL "
+                "SELECT issuer_id, id FROM task UNION ALL SELECT enterer_id, id FROM task UNION ALL "
+                "SELECT person_id, task_id FROM task_person) WHERE person_id IS NOT NULL GROUP BY person_id"
+            )
+        elif table in _USAGE_COLUMN:
+            column = _USAGE_COLUMN[table]
+            sql = f"SELECT {column}, COUNT(*) FROM task WHERE {column} IS NOT NULL GROUP BY {column}"
+        else:
+            raise ValueError(f"no tasks refer to table: {table}")
+        return dict(self.conn.execute(sql).fetchall())
+
     def _update(self, table: str, item_id: int, values: dict) -> None:
         self._require(table, item_id)
         if not values:
@@ -440,11 +459,38 @@ class Repo:
         if warn_days is None:
             warn_days = self.warn_days()
         rows = []
-        for r in self.conn.execute(_TASK_QUERY):
-            fields = dict(r)
-            fields["archived"] = bool(fields["archived"])
-            rows.append(logic.TaskRow(**fields).derive(today, warn_days))
+        cursor = self.conn.cursor()
+        cursor.row_factory = None  # plain tuples: much faster than a dict per row
+        for values in cursor.execute(_TASK_QUERY):
+            row = logic.TaskRow(*values)
+            row.archived = bool(row.archived)
+            rows.append(row.derive(today, warn_days))
         return rows
+
+    def duplicate_keys(self) -> list[sqlite3.Row]:
+        """(title, responsible's name, current due date, archived) of every task, archived ones too, in id order:
+        all the Excel import needs to spot duplicates, without loading whole tasks."""
+        return self.conn.execute(
+            "SELECT t.title, COALESCE(res.name, ''), t.current_due, t.archived_at IS NOT NULL "
+            "FROM task t LEFT JOIN person res ON res.id = t.responsible_id ORDER BY t.id"
+        ).fetchall()
+
+    def task_participants(self) -> dict[int, list[int]]:
+        """The additional participants (person ids, in id order) of every task, by task id, from one query."""
+        participants: dict[int, list[int]] = {}
+        for r in self.conn.execute("SELECT task_id, person_id FROM task_person ORDER BY task_id, person_id"):
+            participants.setdefault(r["task_id"], []).append(r["person_id"])
+        return participants
+
+    def task_work_steps(self) -> dict[int, list[tuple[str, bool]]]:
+        """(title, done) of the steps of every task in display order, by task id, from one query. The
+        cross-cutting folders of a catalog are not steps and are left out."""
+        steps: dict[int, list[tuple[str, bool]]] = {}
+        for r in self.conn.execute(
+            "SELECT task_id, title, done FROM task_step WHERE kind = 'step' ORDER BY task_id, position, id"
+        ):
+            steps.setdefault(r["task_id"], []).append((r["title"], bool(r["done"])))
+        return steps
 
     def get_task(self, task_id: int) -> dict:
         """The task's columns plus "participants" (person ids) and "steps" ([{id, title, done, documents, kind,

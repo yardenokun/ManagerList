@@ -334,6 +334,7 @@ def test_two_panels_on_one_context_show_the_same_state(qtbot, ctx, data):
     first, second = FilterPanel(ctx), FilterPanel(ctx)
     for p in (first, second):
         qtbot.addWidget(p)
+        p.show()  # a hidden panel reads the new choices only when it is shown
     seen = []
     ctx.filters.changed.connect(lambda: seen.append(1))
     first.combos["project_id"].setCurrentIndex(first.combos["project_id"].findData(data.beta))
