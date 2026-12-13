@@ -693,6 +693,17 @@ def test_empty_status_uses_the_first_active_not_started_status(ws):
     assert tasks(repo)[0].status_id == first
 
 
+def test_a_row_without_an_enterer_gets_the_logged_in_user_and_a_row_with_one_keeps_it(ws):
+    repo = ws.repo
+    me = repo.add_person("מזינה")
+    results = check(repo, line(title="א"), line(title="ב", enterer="דנה"))
+    excel.commit_import(repo, results, enterer_id=me)
+    by_title = {t.title: t for t in tasks(repo)}
+    assert by_title["א"].enterer_name == "מזינה" and by_title["ב"].enterer_name == "דנה"
+    excel.commit_import(repo, check(repo, line(title="ג")))  # nobody logged in: nothing is filled in
+    assert {t.title: t for t in tasks(repo)}["ג"].enterer_name == ""
+
+
 def test_a_database_without_a_not_started_status_gets_the_first_active_status(ws):
     repo = ws.repo
     with repo.conn:

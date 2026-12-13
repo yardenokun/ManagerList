@@ -725,10 +725,13 @@ def _task_record(known: _Lookups, v: dict) -> tuple[dict, list[int], list[dict]]
     return data, [known.ensure("person", name) for name in v["participants"]], v["steps"]
 
 
-def commit_import(repo: Repo, results: list[RowResult], duplicates: str = "skip") -> ImportSummary:
+def commit_import(
+    repo: Repo, results: list[RowResult], duplicates: str = "skip", enterer_id: int | None = None
+) -> ImportSummary:
     """Create the tasks of the valid rows (and the duplicates when `duplicates` is 'import') in ONE transaction.
 
-    Missing people, types, subjects and subtopics are created from their names. If anything fails nothing is
+    Missing people, types, subjects and subtopics are created from their names. A row with no "מזין המשימה" gets
+    `enterer_id` (the logged-in user: the tasks he imports must stay in his view). If anything fails nothing is
     written. Existing tasks are never updated or deleted; error rows are never imported.
     """
     if duplicates not in ("skip", "import"):
@@ -739,7 +742,10 @@ def commit_import(repo: Repo, results: list[RowResult], duplicates: str = "skip"
     with repo.transaction():
         known = _Lookups(repo)
         for r in _to_import(results, duplicates):
-            repo.save_task(*_task_record(known, r.values))
+            data, participants, steps = _task_record(known, r.values)
+            if enterer_id is not None and data.get("enterer_id") is None:
+                data["enterer_id"] = enterer_id
+            repo.save_task(data, participants, steps)
             summary.created_tasks += 1
     summary.created_lookups = known.created
     return summary

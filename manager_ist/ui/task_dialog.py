@@ -500,8 +500,12 @@ class TaskDialog(QDialog):
         self.dates["original_due"].changed.connect(self._original_changed)
 
     def _new_task(self) -> dict:
-        """What a new task starts with: the first 'not started' status and nothing else."""
-        return {"status_id": self._default_status()}
+        """What a new task starts with: the first 'not started' status and, for a logged-in user, himself as the
+        enterer (a task he enters must stay in his view); nothing else."""
+        task = {"status_id": self._default_status()}
+        if (me := self.ctx.me_person_id()) is not None:
+            task["enterer_id"] = me
+        return task
 
     def _default_status(self) -> int | None:
         """The first active status of kind 'not started'."""
@@ -963,8 +967,7 @@ class TaskDialog(QDialog):
             return
         self.cancel_button.setText("סגירה")
         # the next task starts with the context of the series (see KEPT) and nothing else
-        self._load({**{field: data[field] for field in KEPT}, "participants": participants,
-                    **self._new_task()})  # fmt: skip
+        self._load({**self._new_task(), **{field: data[field] for field in KEPT}, "participants": participants})
         self._initial = self._collect()
         self.tabs.setCurrentIndex(0)
         self.title.setFocus()

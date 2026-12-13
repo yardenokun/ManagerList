@@ -13,7 +13,7 @@ from manager_ist.repo import UserError
 from manager_ist.ui import widgets
 from manager_ist.ui.app import COLORS, icon
 from manager_ist.ui.filters import FilterPanel
-from manager_ist.ui.task_table import COLUMNS, EMPTY_TEXT, FIRST_USE_TEXT, TaskTable
+from manager_ist.ui.task_table import COLUMNS, EMPTY_TEXT, FIRST_USE_TEXT, NOTHING_FOR_USER_TEXT, TaskTable
 from manager_ist.ui.widgets import MENU_MARK, SearchBox
 
 
@@ -151,7 +151,8 @@ class TasksPage(QWidget):
         self.empty_archive_button.setVisible(show_archived)
         self.empty_archive_button.setEnabled(any(r.archived for r in self.ctx.tasks()))
         self.count_label.setText(_count_text(len(rows), total))
-        self.table.set_empty_text(EMPTY_TEXT if total else FIRST_USE_TEXT)
+        nothing_yet = NOTHING_FOR_USER_TEXT if self.ctx.user is not None else FIRST_USE_TEXT
+        self.table.set_empty_text(EMPTY_TEXT if total else nothing_yet)
         self._update_selection_buttons()
 
     def _update_selection_buttons(self) -> None:

@@ -30,6 +30,7 @@ PALETTE_DARK = [
 GREY = "#98A2B3"
 EMPTY_TEXT = "אין משימות התואמות את המסננים"
 FIRST_USE_TEXT = "אין משימות עדיין"
+NOTHING_FOR_USER_TEXT = "אין משימות להצגה"  # a logged-in user sees only some of the tasks
 _GROW = 3  # the hovered slice gets this much thicker on each side
 _MARGIN = _GROW + 2
 _GAP_DEGREES = 1.2  # white space between neighbouring slices

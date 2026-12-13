@@ -66,6 +66,8 @@ _MIN_TITLE_WIDTH = 180
 _ROW_HEIGHT = {False: 32, True: 26}
 EMPTY_TEXT = "אין משימות להצגה"
 FIRST_USE_TEXT = "אין משימות עדיין. אפשר להוסיף משימה בכפתור ״הוספת משימה״ או לייבא רשימה מקובץ אקסל."
+# a logged-in user whose view holds no task: the workspace may well have tasks that are not his to see
+NOTHING_FOR_USER_TEXT = "אין משימות להצגה. מוצגות רק משימות היחידה שלכם ומשימות שאתם קשורים אליהן."
 ARCHIVED = " (בארכיון)"  # added to the title of an archived task, which is also drawn in grey
 
 # Text columns: the TaskRow attribute that holds the text.

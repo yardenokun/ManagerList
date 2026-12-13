@@ -561,6 +561,40 @@ def test_a_task_the_user_enters_is_his_even_when_it_belongs_to_the_unit_of_anoth
     assert "בלי מזין" not in titles(ctx.tasks())
 
 
+def test_the_form_of_a_user_starts_with_him_as_the_enterer_so_his_new_task_stays_in_his_view(ctx, company, qtbot):
+    from manager_ist.ui.task_dialog import TaskDialog
+
+    ctx.log_in(company.s2_member)
+    dialog = TaskDialog(ctx)
+    qtbot.addWidget(dialog)
+    assert dialog.combos["enterer_id"].currentText() == "טל אבני"
+    dialog.title.setText("שהזנתי בטופס")
+    responsible = dialog.combos["responsible_id"]
+    responsible.setCurrentIndex(responsible.findText("יואב לוי"))  # the head of the other unit
+    dialog._save(True)  # "save and add another": the next task of the series keeps the enterer
+    assert "שהזנתי בטופס" in titles(ctx.tasks())
+    assert dialog.combos["enterer_id"].currentText() == "טל אבני"
+    ctx.log_in(None)
+    assert TaskDialog(ctx).combos["enterer_id"].currentText() == "ללא"  # without a login nothing is filled in
+
+
+def test_a_user_who_may_see_no_task_is_not_told_the_workspace_is_empty(ctx, company, qtbot):
+    empty_unit = org.add_unit(company.repo, "מדור 3", company.branch)  # a unit that has no task
+    lonely = company.user("בודד שחר", empty_unit, "member", "קוד-בודד-1")
+    ctx.log_in(lonely)
+    assert not ctx.tasks()  # tasks exist in the workspace, none is for him
+    dashboard, tasks = DashboardPage(ctx), TasksPage(ctx)
+    for page in (dashboard, tasks):
+        qtbot.addWidget(page)
+        page.refresh()
+    assert "מוצגות רק משימות היחידה שלכם" in tasks.table.empty_label.text()
+    assert "מוצגות רק משימות היחידה שלכם" in dashboard.table.empty_label.text()
+    assert dashboard.donut.empty_text == "אין משימות להצגה"
+    ctx.log_in(None)
+    tasks.refresh()
+    assert "אין משימות עדיין" not in tasks.table.empty_label.text()  # (the workspace has tasks: the filter text)
+
+
 def test_the_dashboard_and_the_tasks_page_show_only_what_the_user_may_see(ctx, company, qtbot):
     ctx.log_in(company.s2_member)
     dashboard, tasks = DashboardPage(ctx), TasksPage(ctx)

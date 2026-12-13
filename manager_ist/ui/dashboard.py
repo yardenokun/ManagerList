@@ -30,7 +30,7 @@ from manager_ist.ui.app import COLORS, DEADLINE_COLORS, icon
 from manager_ist.ui import donut
 from manager_ist.ui.donut import GREY, DonutChart, Dot, ElidedLabel, count_text
 from manager_ist.ui.filters import FilterPanel
-from manager_ist.ui.task_table import EMPTY_TEXT, FIRST_USE_TEXT, TaskTable
+from manager_ist.ui.task_table import EMPTY_TEXT, FIRST_USE_TEXT, NOTHING_FOR_USER_TEXT, TaskTable
 
 _BOTH = (
     f"סטטוס הביצוע ומצב {logic.DUE_LABEL} נבדקים בנפרד: משימה בתהליך שעבר {logic.DUE_LABEL} שלה נספרת גם "
@@ -377,8 +377,9 @@ class DashboardPage(QScrollArea):
         self._stale = False
         rows = self.ctx.filtered()
         first_use = not any(not r.archived for r in self.ctx.tasks())  # nothing entered yet, not "filtered away"
-        self.donut.empty_text = donut.FIRST_USE_TEXT if first_use else donut.EMPTY_TEXT
-        self.table.set_empty_text(FIRST_USE_TEXT if first_use else EMPTY_TEXT)
+        user = self.ctx.user is not None
+        self.donut.empty_text = (donut.NOTHING_FOR_USER_TEXT if user else donut.FIRST_USE_TEXT) if first_use else donut.EMPTY_TEXT
+        self.table.set_empty_text((NOTHING_FOR_USER_TEXT if user else FIRST_USE_TEXT) if first_use else EMPTY_TEXT)
         self._show_cards(logic.summarize(rows))
         self._show_distribution(rows)
         self._show_urgent(rows)

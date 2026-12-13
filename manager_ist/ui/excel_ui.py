@@ -167,7 +167,7 @@ def _refresh(ctx: AppContext, parent, rows: list[dict], overwrite: bool) -> None
             default=2,
         )
         if choice == 0:
-            ImportWizard(ctx.repo, parent, path=str(ws.workbook_path)).exec()
+            ImportWizard(ctx.repo, parent, path=str(ws.workbook_path), enterer_id=ctx.me_person_id()).exec()
         elif choice == 1:
             _refresh(ctx, parent, rows, overwrite=True)
     except excel.WorkbookLocked:
@@ -219,9 +219,9 @@ class ImportWizard(QDialog):
     PREVIEW_ROWS = 500
     STEPS = ("שלב 1 מתוך 3: בחירת הקובץ", "שלב 2 מתוך 3: התאמת העמודות", "שלב 3 מתוך 3: בדיקה ואישור")
 
-    def __init__(self, repo: Repo, parent: QWidget | None, path: str):
+    def __init__(self, repo: Repo, parent: QWidget | None, path: str, enterer_id: int | None = None):
         super().__init__(parent)
-        self.repo, self.path = repo, path
+        self.repo, self.path, self.enterer_id = repo, path, enterer_id
         self.sheets: dict = {}  # sheet name -> (headers, rows) of the chosen file
         self.mapping: dict[str, int | None] = {}
         self.results: list[excel.RowResult] = []
@@ -498,7 +498,7 @@ class ImportWizard(QDialog):
     def _import(self) -> None:
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            summary = excel.commit_import(self.repo, self.results, self._duplicates())
+            summary = excel.commit_import(self.repo, self.results, self._duplicates(), self.enterer_id)
         except UserError as e:
             summary, failure = None, e
         finally:
@@ -521,4 +521,4 @@ def import_tasks_dialog(ctx: AppContext, parent) -> None:
     """Import tasks from an Excel list: file and sheet, column mapping, preview, approval, one transaction."""
     path = widgets.pick_open_file(parent, "בחירת קובץ Excel לייבוא משימות", EXCEL_FILTER)
     if path:
-        ImportWizard(ctx.repo, parent, path=path).exec()
+        ImportWizard(ctx.repo, parent, path=path, enterer_id=ctx.me_person_id()).exec()
