@@ -136,6 +136,26 @@ class AppContext(QObject):
         finally:
             dialog.deleteLater()  # a closed dialog would stay behind, hidden, in its page (346 widgets)
 
+    def next_cycle(self, task_id: int, parent=None) -> bool:
+        """The command "למחזור הבא": says what the due date becomes, asks ("ביטול" is the default answer), then moves
+        the task one cycle on. True when it was moved; a refusal of the repository is shown and answers False."""
+        from manager_ist.ui import widgets
+
+        try:
+            before, after = self.repo.cycle_preview(task_id)
+            if not widgets.ask(
+                parent,
+                f"מועד היעד יעבור מ־{logic.fmt_date(before)} ל־{logic.fmt_date(after)}.",
+                yes="למחזור הבא",
+                no="ביטול",
+            ):
+                return False
+            self.repo.advance_cycle(task_id)
+        except UserError as error:
+            widgets.error(parent, str(error))
+            return False
+        return True
+
     def _repo_changed(self) -> None:
         self._rows = None  # at once: a read right after a write must see the new data
         with contextlib.suppress(UserError):  # workspace.json is only a hint: the committed write must not fail

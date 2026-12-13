@@ -6,15 +6,21 @@ right mouse button, and Delete removes too; nothing is removed without a questio
 guide are listed after the steps in a group of their own that folds: they are never ticked and never counted in the
 progress. Under the list: the documents of the selected row. Only locations are kept: no file is read, copied or
 looked up (a path may lie on a share that is gone).
+
+Each step has a due date and a done date (days, no hour), set under the list for the selected step. Ticking a step
+sets its done date to today unless it has one; unticking clears it. The row shows the date at its end. A step also
+carries `type_step_id` (the default step of the task type it came from), which the user never sees: it is only
+passed through, so that opening a task and saving it keeps everything the repository stored.
 """
 
 from __future__ import annotations
 
 import os
+from datetime import date
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QIcon, QPixmap
+from PySide6.QtCore import QEvent, QObject, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QColor, QFontMetrics, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemDelegate,
     QFrame,
@@ -23,7 +29,10 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMenu,
+    QApplication,
     QPushButton,
+    QStyle,
+    QStyleOptionViewItem,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -31,13 +40,31 @@ from PySide6.QtWidgets import (
 
 from manager_ist import catalog, logic
 from manager_ist.ui import stage_picker, widgets
-from manager_ist.ui.app import icon
-from manager_ist.ui.stage_picker import CHEVRON, HEADER, KIND, NOTE, REF, ROW_HEIGHT, EntryDelegate, header_item
+from manager_ist.ui.app import COLORS, icon
+from manager_ist.ui.stage_picker import (
+    BADGE,
+    CHEVRON,
+    GAP,
+    HEADER,
+    KIND,
+    NOTE,
+    REF,
+    ROW_HEIGHT,
+    EntryDelegate,
+    _small,
+    header_item,
+)
+from manager_ist.ui.widgets import NullableDateEdit
 
 if TYPE_CHECKING:
     from manager_ist.folders import Link
 
 DOCUMENTS = Qt.ItemDataRole.UserRole  # what a row carries besides its title: its documents and folders
+# the other things a row carries (numbers far from the ones of stage_picker, so that no one takes the same)
+DUE = Qt.ItemDataRole.UserRole + 30  # the due day of a step (ISO text), None for none
+DONE_ON = Qt.ItemDataRole.UserRole + 31  # the day a step was done (ISO text), None for none
+TYPE_STEP = Qt.ItemDataRole.UserRole + 32  # the default step of the task type it was made from (an id), None for none
+TICKED = Qt.ItemDataRole.UserRole + 33  # whether the step was done when last looked at: tells a tick from a rename
 LOCATION = Qt.ItemDataRole.UserRole  # what a document item carries: the stored path (its text is for display)
 FOLDERS = "תיקיות רוחביות"
 FOLDERS_NOTE = "לא נספרות בהתקדמות"
@@ -65,6 +92,54 @@ def guide_steps(catalog_key: str) -> list[dict]:
             for entry in entries if not entry.folder]  # fmt: skip
 
 
+class _StepDelegate(EntryDelegate):
+    """The rows of the steps: a step with a date shows it at the end of its row ("עד 20/06/2026"; a done step: "בוצע
+    15/06/2026"), after its title and before the "?" of a catalog row."""
+
+    @staticmethod
+    def _note(index) -> str:
+        if index.data(KIND) != "step":
+            return ""
+        if index.data(TICKED):
+            day = logic.fmt_date(index.data(DONE_ON))
+            return f"בוצע {day}" if day else ""
+        day = logic.fmt_date(index.data(DUE))
+        return f"עד {day}" if day else ""
+
+    def _reserve(self, option: QStyleOptionViewItem, index) -> int:
+        """The width at the end of the row that the date (and the "?") take: the title is shortened to leave it."""
+        note = self._note(index)
+        if not note:
+            return 0
+        badge = catalog.entry(index.data(REF) or "") is not None
+        return QFontMetrics(_small(option.font)).horizontalAdvance(note) + 2 * GAP + (BADGE + GAP if badge else 0)
+
+    def initStyleOption(self, option: QStyleOptionViewItem, index) -> None:
+        super().initStyleOption(option, index)
+        reserve = self._reserve(option, index)
+        if reserve:
+            style = option.widget.style() if option.widget is not None else QApplication.style()
+            room = style.subElementRect(QStyle.SubElement.SE_ItemViewItemText, option, option.widget).width()
+            option.text = option.fontMetrics.elidedText(option.text, Qt.TextElideMode.ElideRight, room - reserve)
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:
+        super().paint(painter, option, index)
+        note = self._note(index)
+        if not note:
+            return
+        font = _small(option.font)
+        width = QFontMetrics(font).horizontalAdvance(note) + 1
+        rect = option.rect  # laid out from left to right, then mirrored for a right-to-left list
+        badge = catalog.entry(index.data(REF) or "") is not None
+        end = rect.right() - GAP - (BADGE + GAP if badge else 0)
+        place = QStyle.visualRect(option.direction, rect, QRect(end - width + 1, rect.top(), width, rect.height()))
+        painter.save()
+        painter.setFont(font)
+        painter.setPen(QColor(COLORS["muted"]))
+        painter.drawText(place, Qt.AlignmentFlag.AlignCenter, note)
+        painter.restore()
+
+
 class StepsEditor(QWidget):
     """The steps of a task with their documents; see the module docstring."""
 
@@ -75,6 +150,8 @@ class StepsEditor(QWidget):
         self.touched = False  # True once the user has changed the list by hand
         self.status_kind = "not_started"  # a task without steps has binary progress: it follows the status
         self.folders_open = False  # the group of cross-cutting folders starts folded
+        self.today = date.today  # what a tick writes as the day the step was done (the dialog gives the pretend day)
+        self._showing = False  # True while the dates of the selected step are put in their fields
 
         heading = QLabel("שלבי ביצוע")
         heading.setObjectName("subheading")
@@ -93,9 +170,9 @@ class StepsEditor(QWidget):
 
         self.list = QListWidget()
         self.list.setAccessibleName("שלבי ביצוע")
-        self.list.setItemDelegate(EntryDelegate(self.list))
+        self.list.setItemDelegate(_StepDelegate(self.list))
         self.list.setEditTriggers(QListWidget.EditTrigger.DoubleClicked | QListWidget.EditTrigger.EditKeyPressed)
-        self.list.itemChanged.connect(lambda _item: self._edited())  # ticked or renamed
+        self.list.itemChanged.connect(self._item_changed)  # ticked or renamed
         self.list.currentRowChanged.connect(lambda _row: self._show_selected())
         self.list.itemClicked.connect(self._clicked)
         self.list.itemDelegate().closeEditor.connect(lambda *_: QTimer.singleShot(0, self, self._drop_blank))
@@ -137,12 +214,26 @@ class StepsEditor(QWidget):
         top = QHBoxLayout()
         top.addWidget(self.area_title, 1)
         top.addWidget(self.add_document_button)
+        self.due_edit, self.done_edit = NullableDateEdit(), NullableDateEdit()
+        self.due_edit.setAccessibleName("מועד יעד של השלב")
+        self.done_edit.setAccessibleName("תאריך ביצוע של השלב")
+        self.due_edit.changed.connect(lambda: self._date_edited(DUE, self.due_edit))
+        self.done_edit.changed.connect(lambda: self._date_edited(DONE_ON, self.done_edit))
+        self.dates_row = QWidget()  # the dates of the selected step (a folder has none)
+        dates = QHBoxLayout(self.dates_row)
+        dates.setContentsMargins(0, 0, 0, 0)
+        for text, edit in (("יעד", self.due_edit), ("בוצע", self.done_edit)):  # short captions: the column must fit 1000 px
+            label = QLabel(text)
+            label.setBuddy(edit)
+            dates.addWidget(label)
+            dates.addWidget(edit, 1)
         self.area = QFrame()  # the documents of the selected row; hidden while no row is selected
         self.area.setObjectName("card")
         area = QVBoxLayout(self.area)
         area.setContentsMargins(12, 10, 12, 10)
         area.setSpacing(6)
         area.addLayout(top)
+        area.addWidget(self.dates_row)
         area.addWidget(self.documents, 1)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -156,15 +247,18 @@ class StepsEditor(QWidget):
     # ------------------------------------------------------------------------------------------------ the rows
 
     def steps(self) -> list[dict]:
-        """[{"title", "done", "documents", "kind", "ref"}] in display order: the steps, then the cross-cutting folders
-        (blank titles left out)."""
+        """[{"title", "done", "documents", "kind", "ref", "type_step_id", "due_date", "done_date"}] in display order:
+        the steps, then the cross-cutting folders (blank titles left out). A folder has no dates, and a step that is
+        not done has no done date."""
         out = []
         for item in self._rows():
             if item.text().strip():
                 kind = item.data(KIND)
                 done = kind == "step" and item.checkState() == Qt.CheckState.Checked
                 out.append({"title": item.text().strip(), "done": done, "documents": self._documents_of(item),
-                            "kind": kind, "ref": item.data(REF) or ""})  # fmt: skip
+                            "kind": kind, "ref": item.data(REF) or "", "type_step_id": item.data(TYPE_STEP),
+                            "due_date": item.data(DUE) if kind == "step" else None,
+                            "done_date": item.data(DONE_ON) if done else None})  # fmt: skip
         return out
 
     def refs(self) -> set[str]:
@@ -179,11 +273,12 @@ class StepsEditor(QWidget):
         for step in steps:
             if step.get("kind") != "folder":
                 self.list.addItem(self._item(step["title"], step.get("done", False), step.get("documents", []),
-                                             "step", step.get("ref", "")))  # fmt: skip
+                                             "step", step.get("ref", ""), step))  # fmt: skip
         if folders:
             self.list.addItem(header_item(FOLDERS))
         for step in folders:
-            self.list.addItem(self._item(step["title"], False, step.get("documents", []), "folder", step.get("ref", "")))
+            self.list.addItem(self._item(step["title"], False, step.get("documents", []), "folder",
+                                         step.get("ref", ""), step))  # fmt: skip
         self.folders_open = False
         self.list.blockSignals(False)
         self._show_selected()
@@ -313,7 +408,11 @@ class StepsEditor(QWidget):
         self._refresh()
 
     @staticmethod
-    def _item(title: str, done: bool, documents: list[str], kind: str, ref: str) -> QListWidgetItem:
+    def _item(
+        title: str, done: bool, documents: list[str], kind: str, ref: str, stored: dict | None = None
+    ) -> QListWidgetItem:
+        """A row. `stored` is the step as the repository gave it: its dates and `type_step_id` come along."""
+        stored = stored or {}
         item = QListWidgetItem(title)
         flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEditable
         if kind == "step":  # a folder is never done: it has no tick box
@@ -323,6 +422,10 @@ class StepsEditor(QWidget):
             item.setFlags(flags)
         item.setData(KIND, kind)
         item.setData(REF, ref or "")
+        item.setData(TYPE_STEP, stored.get("type_step_id"))
+        item.setData(TICKED, done and kind == "step")
+        item.setData(DUE, logic.iso(stored.get("due_date")) if kind == "step" else None)
+        item.setData(DONE_ON, logic.iso(stored.get("done_date")) if done and kind == "step" else None)
         item.setSizeHint(QSize(0, ROW_HEIGHT))
         StepsEditor._set_documents(item, documents)
         return item
@@ -532,7 +635,46 @@ class StepsEditor(QWidget):
         """Under the list: the documents of the selected step or folder (nothing while none is selected)."""
         self.area.setVisible(self._current() is not None)
         self._show_documents()
+        self._show_dates()
         self._refresh()
+
+    def _show_dates(self) -> None:
+        """The due date and the done date of the selected step (the done date only while it is done)."""
+        item = self._current()
+        step = item is not None and item.data(KIND) == "step"
+        self.dates_row.setVisible(step)
+        if step:
+            self._showing = True
+            self.due_edit.set_date_iso(item.data(DUE))
+            self.done_edit.set_date_iso(item.data(DONE_ON))
+            self.done_edit.setEnabled(bool(item.data(TICKED)))
+            self._showing = False
+
+    def _date_edited(self, role: Qt.ItemDataRole, edit: NullableDateEdit) -> None:
+        """The user changed a date of the selected step."""
+        item = self._current()
+        if self._showing or item is None or item.data(role) == edit.date_iso():
+            return
+        self.list.blockSignals(True)
+        item.setData(role, edit.date_iso())
+        self.list.blockSignals(False)
+        self._edited()
+
+    def _item_changed(self, item: QListWidgetItem) -> None:
+        """A step was ticked or renamed. A tick sets the day it was done, unless it has one; taking it away clears
+        that day."""
+        done = item.data(KIND) == "step" and item.checkState() == Qt.CheckState.Checked
+        if done != bool(item.data(TICKED)):
+            self.list.blockSignals(True)
+            item.setData(TICKED, done)
+            if not done:
+                item.setData(DONE_ON, None)
+            elif not item.data(DONE_ON):
+                item.setData(DONE_ON, self.today().isoformat())
+            self.list.blockSignals(False)
+            if item is self._current():
+                self._show_dates()
+        self._edited()
 
     def _show_documents(self) -> None:
         """Lists the documents of the selected row, as the locations that were saved (nothing is looked up)."""

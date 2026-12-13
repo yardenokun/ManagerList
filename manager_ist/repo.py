@@ -696,14 +696,16 @@ class Repo:
             participants.setdefault(r["task_id"], []).append(r["person_id"])
         return participants
 
-    def task_work_steps(self) -> dict[int, list[tuple[str, bool]]]:
-        """(title, done) of the steps of every task in display order, by task id, from one query. The
-        cross-cutting folders of a catalog are not steps and are left out."""
-        steps: dict[int, list[tuple[str, bool]]] = {}
+    def task_work_steps(self) -> dict[int, list[tuple[str, bool, str | None, str | None]]]:
+        """(title, done, due date, done date) of the steps of every task in display order, by task id, from one
+        query (the dates are ISO days or None). The cross-cutting folders of a catalog are not steps and are left
+        out."""
+        steps: dict[int, list[tuple[str, bool, str | None, str | None]]] = {}
         for r in self.conn.execute(
-            "SELECT task_id, title, done FROM task_step WHERE kind = 'step' ORDER BY task_id, position, id"
+            "SELECT task_id, title, done, due_date, done_date FROM task_step WHERE kind = 'step' "
+            "ORDER BY task_id, position, id"
         ):
-            steps.setdefault(r["task_id"], []).append((r["title"], bool(r["done"])))
+            steps.setdefault(r["task_id"], []).append((r["title"], bool(r["done"]), r["due_date"], r["done_date"]))
         return steps
 
     def get_task(self, task_id: int) -> dict:
@@ -894,14 +896,9 @@ class Repo:
                 (done["id"], date.today().isoformat(), _now(), task_id),
             )
 
-    def advance_cycle(self, task_id: int) -> str:
-        """The command "למחזור הבא": moves the due date of a recurring task forward by ONE cycle, counted from the
-        current due date and not from today (a cycle nobody moved on stays overdue until the user presses again).
-        The original due date, the first one ever, stays. Returns the new due date (ISO). Nothing calls this by
-        itself.
-
-        Refused (UserError): a task that is archived, whose status is not recurring, or that has no cycle or no
-        due date."""
+    def cycle_preview(self, task_id: int) -> tuple[str, str]:
+        """(the current due date, the due date `advance_cycle` would set), both ISO: for the question that is asked
+        before the user moves a task to the next cycle. Refused (UserError) exactly like `advance_cycle`."""
         task = self.conn.execute(
             "SELECT t.original_due, t.current_due, t.recurrence_every, t.recurrence_unit, "
             "t.archived_at IS NOT NULL AS archived, st.recurring "
@@ -924,12 +921,23 @@ class Repo:
             new_due = cycles.next_due(due, task["recurrence_every"], task["recurrence_unit"], series_day)
         except (ValueError, OverflowError) as e:
             raise UserError("המועד הבא חורג מהתאריכים שהתוכנה מכירה") from e
+        return due.isoformat(), new_due.isoformat()
+
+    def advance_cycle(self, task_id: int) -> str:
+        """The command "למחזור הבא": moves the due date of a recurring task forward by ONE cycle, counted from the
+        current due date and not from today (a cycle nobody moved on stays overdue until the user presses again).
+        The original due date, the first one ever, stays. Returns the new due date (ISO). Nothing calls this by
+        itself.
+
+        Refused (UserError): a task that is archived, whose status is not recurring, or that has no cycle or no
+        due date."""
+        new_due = self.cycle_preview(task_id)[1]
         with self._write():
             self.conn.execute(
                 "UPDATE task SET current_due = ?, updated_at = ? WHERE id = ?",
-                (new_due.isoformat(), _now(), task_id),
+                (new_due, _now(), task_id),
             )
-        return new_due.isoformat()
+        return new_due
 
     def set_step_done(self, step_id: int, done: bool, day: date | str | None = None) -> None:
         """Ticks a step off (or back). Ticking sets the day it was done (`day`, today when None) unless the step has

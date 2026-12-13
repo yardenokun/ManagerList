@@ -460,7 +460,7 @@ def make_big(ws, count: int) -> None:
     repo = ws.repo
     subjects = [repo.add_item("subject", f"נושא {i}") for i in range(6)]
     people = [repo.add_person(f"עובד {i}") for i in range(25)]
-    statuses = [s["id"] for s in repo.list_items("status")]
+    statuses = [s["id"] for s in repo.list_items("status") if not s["recurring"]]  # that one needs a cycle
     today = date.today()
     with repo.transaction():
         for i in range(count):

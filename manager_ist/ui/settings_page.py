@@ -68,6 +68,7 @@ SECTIONS = (
         "סטטוסים",
         "checklist",
         "סוג הסטטוס קובע את החישובים: משימה שהושלמה או בוטלה אינה מקבלת התראות מועד יעד. "
+        "משימה בסטטוס מסוג מחזורי חוזרת בכל כמה זמן שנקבע בה, ומעבירים אותה למחזור הבא בלחיצה. "
         "חייב להישאר סטטוס פעיל אחד לפחות מסוג הושלם ואחד מסוג טרם החל.",
     ),
     ("סדרי עדיפויות", "flag", "הסדר קובע את החשיבות: העדיפות הראשונה ברשימה היא החשובה ביותר."),
@@ -98,6 +99,24 @@ def _stamp(moment: datetime) -> str:
 
 def _kinds(_current):
     return [(label, kind) for kind, label in logic.KIND_LABELS.items()]
+
+
+RECURRING = "recurring"  # the choice "מחזורי" of a status: the kind "in progress" with the recurring flag
+
+
+def _status_kinds(_current):
+    """The kinds, with "מחזורי" (a recurring task) after "בתהליך"."""
+    choices = _kinds(None)
+    choices.insert(3, ("מחזורי", RECURRING))
+    return choices
+
+
+def _status_kind(status: dict) -> str:
+    return RECURRING if status["recurring"] else status["kind"]
+
+
+def _status_fields(value: str) -> dict:
+    return {"kind": "in_progress", "recurring": True} if value == RECURRING else {"kind": value, "recurring": False}
 
 
 # ------------------------------------------------------------------------------------------------ urgency
@@ -645,7 +664,7 @@ class SettingsPage(QWidget):
 
         people = self._list("person", "אנשים", "שם האדם החדש")
         types = self._list("task_type", "סוגי משימות", "שם סוג המשימה החדש")
-        statuses = self._list("status", "סטטוסים", "שם הסטטוס החדש", Column("kind", "סוג", _kinds))
+        statuses = self._list("status", "סטטוסים", "שם הסטטוס החדש", Column("kind", "סוג", _status_kinds, _status_kind, _status_fields))
         priorities = self._list("priority", "סדרי עדיפויות", "שם העדיפות החדשה")
         widgets_in_order = (  # the same order as SECTIONS
             people, types, self.steps, subjects, statuses, priorities, self.ranks,

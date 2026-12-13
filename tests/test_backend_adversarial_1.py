@@ -459,7 +459,7 @@ def test_original_due_survives_a_long_edit_history(repo):
 def test_all_tasks_agree_with_the_logic_functions_for_random_data(repo):
     rng = random.Random(11)
     today = date(2024, 2, 27)
-    statuses = repo.list_items("status")
+    statuses = [s for s in repo.list_items("status") if not s["recurring"]]  # a recurring task needs its cycle
     priorities = [None, *[p["id"] for p in repo.list_items("priority")]]
     people = [repo.add_person(f"אדם {i}") for i in range(6)]
     expected = {}

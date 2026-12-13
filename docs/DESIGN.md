@@ -77,6 +77,7 @@ manager_ist/
   ui/mail_ui.py               "שליחת משימה ב־Outlook...": builds the draft in a worker thread and opens it (section 6a)
   ui/person_report.py         the window "דוח משימות לאדם": table with drag-to-reorder, saved order, Excel export (section 6)
   ui/probe_dialog.py          the "בדיקת תיקייה משותפת" dialog: runs probe.run in a worker thread (section 9)
+  ui/today_dialog.py          TodayDialog: "משימות להיום" (non-modal, once a day, with the window's own switch and "me")
   ui/main_window.py           MainWindow: right sidebar, header, page stack
 tools/make_demo_workspace.py  dev tool: builds a clearly-marked FICTIONAL demo workspace (not shipped, not in the UI)
 tests/                        pytest + pytest-qt (offscreen), conftest.py with fixtures
@@ -707,8 +708,8 @@ every starter file (one was opened in Word 16 on the development PC). The explan
 
 ## Recurring tasks, dates of steps and the list for today (owner's requests of 2026-12-13, sections 2, 3 and 7)
 Schema 6 holds the columns (`status.recurring`, `task.recurrence_every` / `recurrence_unit`, `task_step.due_date` /
-`done_date`); this is the behaviour on top of them. The UI wiring (task dialog, steps editor, status editor, tasks page, the
-window at start) is a separate step; the rules below are enforced in `repo.py` and tested without Qt.
+`done_date`); this is the behaviour on top of them. The rules below are enforced in `repo.py` and tested without Qt; the
+screens that use them are described at the end of the section ("The screens").
 
 **Recurring tasks (`cycles.py`, `Repo`).** A status may be flagged `recurring` (`add_item("status", name, kind=..., recurring=True)`,
 `update_item`); only an open kind (not done, not cancelled) can be. A task whose status is recurring must have both
@@ -738,8 +739,51 @@ many. `fillers`: when `due` has fewer than `minimum`, the most urgent other cand
 order of `logic.urgent_tasks` (called with every candidate; `rules` = `Repo.urgency_rules()`), so the window and the dashboard
 cannot disagree; `rows` must be derived for `today` (`Repo.all_tasks(today)`), as for the dashboard. The window opens once a day
 unless switched off: the three preferences live in workspace.json (`today_enabled`, `today_last_shown` as an ISO day,
-`me_id` as a person id), read through `today.should_show_now(prefs, today)` and `today.me_id(prefs)`; the signed-in user will
-override `me_id`. A `me_id` that names a person who no longer exists simply matches no task.
+`me_id` as a person id), read through `today.should_show_now(prefs, today)` and `today.me_id(prefs)`; the signed-in user
+overrides `me_id`. `today_tasks` itself treats a `me_id` that names nobody as matching no task; the window (below) is the one
+that treats a saved id that is no longer among the active people as "no one" and shows everyone's tasks.
+
+**The screens (stage "recurring and today").**
+- *The status "מחזורי".* A new workspace is seeded with a seventh status, "מחזורי" (kind in progress, recurring, last in the
+  order); `db._UPGRADES[6]` adds it to a version-6 file that has none and not when the name is already taken
+  (`db.RECURRING_STATUS`, `db._recurring_status`). In the status list of the settings, "סוג" offers "מחזורי" right after
+  "בתהליך" (`settings_page._status_kinds`): it stores kind in progress with the flag. `settings_lists.Column` got two optional
+  functions for that, `read(item) -> value` and `write(value) -> fields`, so one combo can drive two columns. Code that picks a
+  status by kind must skip a recurring one (`tools/make_demo_workspace.py` does; a task in it needs a cycle).
+- *The task dialog.* When the chosen status is recurring, "כל כמה זמן" (a number 1..3650 and a unit, blank until chosen)
+  takes the place of the note about the original due date in the same grid cells (so the window does not grow: its minimum
+  stays 1000x620), and "למחזור הבא" joins the buttons at the bottom (a saved task only). Both read what is on the form: the
+  button refuses (`NOT_SAVED_FOR_CYCLE`) while the status, the due date or the cycle differ from what is stored, then asks
+  through `AppContext.next_cycle(task_id, parent)`, which previews with `Repo.cycle_preview(task_id) -> (current, next)` ("מועד
+  היעד יעבור מ־... ל־...", "למחזור הבא" / "ביטול") and only then calls `Repo.advance_cycle`. `recurrence_every` and
+  `recurrence_unit` are in `KEPT` (a form that does not show them keeps them) and `_collect` sends them only for a recurring
+  status.
+- *The tasks page and the table.* The footer button and the item of the right-click menu "למחזור הבא" (after "סימון כהושלמה")
+  are offered for exactly one recurring task; a recurring row shows the refresh icon and the tooltip "משימה מחזורית: כל N ...".
+- *Steps (`steps_editor.py`).* The item data carries `DUE`, `DONE_ON`, `TYPE_STEP` and `TICKED` (roles `UserRole + 30..33`,
+  clear of the roles of `stage_picker`), and `steps()` returns `type_step_id`, `due_date` and `done_date` besides the old keys, so
+  opening and saving a task no longer loses them (`tests/ui/test_cycles_ui.py`). Under the list a small panel (two
+  `NullableDateEdit`s, "יעד" and "בוצע"; none for a folder) edits the selected step; the "בוצע" field is enabled only for a ticked
+  step. Ticking in the editor sets the done day to `StepsEditor.today()` unless the step already has one, unticking clears it; a
+  rename is not a tick. A step row shows "עד dd/mm/yyyy" or "בוצע dd/mm/yyyy" muted at its end (`_StepDelegate`, the title is
+  elided first). `tasks_page.mark_done` passes today to `Repo.set_step_done`. `Repo.task_work_steps()` returns four values per
+  step (title, done, due, done day) for the Excel export.
+- *Excel.* The column "כל כמה זמן" (after "סטטוס"; 22 columns in all) is written as the words (`cycles.recurrence_text`) and
+  read back with `cycles.parse_text`; an import row with a recurring status needs a valid cycle, a cycle on any other status is
+  a row error, and a row without a status takes the first not-started status. A step line may end with `(יעד 01/12/2026, בוצע
+  02/12/2026)`; a date that cannot be read, or a done date on an unticked step, is a problem of the row naming the step.
+- *The window "משימות להיום" (`ui/today_dialog.py`).* `open_once_a_day(ctx, parent) -> TodayDialog | None` is called from
+  `MainWindow` `TODAY_DELAY_MS` (1.5 s) after the window is built, so the page paints first; it opens nothing (and does not
+  record the day) when the preference is off, the day was shown, the window was closed meanwhile, or there is nothing to list. It is
+  non-modal (the user can work behind it), deleted on close, closed with the workspace, refreshed on `ctx.data_changed`, and a
+  double click opens the task in `ctx.edit_task`. Columns: name, status, due date (coloured as in the table), the responsible,
+  and the due date of the next step when it is today or earlier; the fillers come after a separator row, muted. Without a login
+  there is an "אני" combo (the active people, blank = everyone) that writes `me_id`; with a login `ctx.me_person_id()` is "me"
+  and the combo is hidden; a saved id that is not among the active people is "no one". The check box "להציג חלון זה בכל
+  פתיחה..." writes `today_enabled`; "הכנת הודעה ב־Outlook" calls `mail_ui.send_today_dialog`. `tests/ui/conftest.py` sets
+  `main_window.TODAY_DELAY_MS` to a huge value for every UI test, so a test window never shows it by itself. The day is
+  recorded per workspace, not per user: after `switch_user` the window is not shown again the same day. There is no menu item
+  to reopen it by hand (open point).
 
 **Steps of a task type with folders and formats (owner's request of 2026-12-13, section 4 of `docs/OWNER_REQUESTS.md`;
 `step_formats.py`, `folders.plan_type_steps`, and the `type_step_*` methods of the repository; the screens come later).**

@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 from manager_ist.logic import DEADLINE_CLOSED, DUE_LABEL, TaskRow, fmt_date, parse_date
-from manager_ist.ui.app import COLORS, DEADLINE_COLORS
+from manager_ist.ui.app import COLORS, DEADLINE_COLORS, icon
 from manager_ist.ui.widgets import ltr, one_line
 
 # (key, Hebrew title, visible by default in the full table, visible by default in the compact table).
@@ -81,10 +81,13 @@ _PERCENT_WIDTH = 44  # room for "100%" next to the bar
 _MIN_BAR = 16  # a column dragged narrower than this shows the percentage only
 _DOT = 12
 
+RECURRING_TEXT = "משימה מחזורית: "  # the tooltip of the title of a recurring task, before its cycle
+
 _collator = QCollator(QLocale("he_IL"))
 _collator.setNumericMode(True)  # "משימה 9" before "משימה 10"
 _collator.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
 _dots: dict[str, QIcon] = {}
+_cycle_icons: list[QIcon] = []  # the mark of a recurring task (made on first use, once)
 
 
 def _text(row: TaskRow, key: str) -> str:
@@ -158,6 +161,15 @@ def _dot(state: str) -> QIcon:
     return _dots[color]
 
 
+def _cycle_icon() -> QIcon:
+    """The arrows that mark a recurring task, in the same colour on a selected row."""
+    if not _cycle_icons:
+        mark = QIcon(icon("refresh"))  # a copy: icon() hands out one shared object
+        mark.addPixmap(mark.pixmap(QSize(_DOT, _DOT), 2.0), QIcon.Mode.Selected)
+        _cycle_icons.append(mark)
+    return _cycle_icons[0]
+
+
 class _Model(QAbstractTableModel):
     def __init__(self, parent) -> None:
         super().__init__(parent)
@@ -182,6 +194,11 @@ class _Model(QAbstractTableModel):
             return _cell_text(row, key)
         if role == Qt.ItemDataRole.ForegroundRole and row.archived:
             return QBrush(QColor(COLORS["muted"]))  # an archived task is greyed out, whatever its deadline
+        if key == "title" and row.recurring:  # recognisable at a glance; the tooltip says how often
+            if role == Qt.ItemDataRole.DecorationRole:
+                return _cycle_icon()
+            if role == Qt.ItemDataRole.ToolTipRole:  # rich text, so that the text of a task is never read as HTML
+                return f"<div>{html.escape(_text(row, key))}<br>{html.escape(RECURRING_TEXT + row.recurrence_text)}</div>"
         if key == "deadline":
             if role == Qt.ItemDataRole.DecorationRole:
                 return _dot(DEADLINE_CLOSED if row.archived else row.deadline)

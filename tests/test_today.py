@@ -189,7 +189,7 @@ def repo(ws):
 
 
 def test_recurring_tasks_whose_cycle_was_not_advanced_are_listed_as_due(repo):
-    status = repo.add_item("status", "מחזורי", kind="in_progress", recurring=True)
+    status = next(s["id"] for s in repo.list_items("status") if s["recurring"])
     missed = repo.save_task(
         {"title": "דוח שבועי", "status_id": status, "current_due": day(-10), "recurrence_every": 1,
          "recurrence_unit": "week"}, [], [])  # fmt: skip

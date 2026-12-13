@@ -40,6 +40,47 @@ def test_recurrence_text_is_empty_without_a_cycle(every, unit):
     assert cycles.recurrence_text(every, unit) == ""
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("כל יום", (1, "day")),
+        ("כל שבוע", (1, "week")),
+        ("כל חודש", (1, "month")),
+        ("כל 3 ימים", (3, "day")),
+        ("כל 2 שבועות", (2, "week")),
+        ("כל 2 חודשים", (2, "month")),
+        ("כל 12 חודשים", (12, "month")),
+        ("כל 3650 ימים", (3650, "day")),
+        ("כל יומיים", (2, "day")),
+        ("כל שבועיים", (2, "week")),
+        ("כל חודשיים", (2, "month")),
+        ("כל 1 חודש", (1, "month")),
+        ("כל 3 חודש", (3, "month")),  # the singular after a number is understood
+        ("2 חודשים", (2, "month")),  # the word "כל" is optional
+        ("חודש", (1, "month")),
+        ("  כל   2   שבועות ", (2, "week")),
+        ("\u200fכל 2 חודשים\u200f", (2, "month")),  # direction marks that Excel keeps
+    ],
+)
+def test_parse_text_reads_what_recurrence_text_writes(text, expected):
+    assert cycles.parse_text(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["", "כל", "כל 0 ימים", "כל 3651 ימים", "כל -1 ימים", "כל 2.5 ימים", "כל 2 שנים", "כל חודשים", "ימים", "כל יומיים 2",
+     "כל 2", "2", "every 2 days", "כל 2 חודשים ועוד", "כל ٣ ימים"],  # fmt: skip
+)
+def test_parse_text_refuses_what_is_not_a_cycle(text):
+    assert cycles.parse_text(text) is None
+
+
+@pytest.mark.parametrize("unit", cycles.UNITS)
+@pytest.mark.parametrize("every", [1, 2, 3, 7, 30, 3650])
+def test_what_recurrence_text_writes_parse_text_reads_back(every, unit):
+    assert cycles.parse_text(cycles.recurrence_text(every, unit)) == (every, unit)
+
+
 def test_every_unit_has_a_label_and_a_singular():
     assert set(cycles.UNIT_LABELS) == set(cycles.UNITS) == {"day", "week", "month"}
     assert [cycles.recurrence_text(1, unit) for unit in cycles.UNITS] == ["כל יום", "כל שבוע", "כל חודש"]
@@ -149,8 +190,10 @@ def repo(ws):
     return ws.repo
 
 
-def recurring_status(repo, name="מחזורי") -> int:
-    """The "מחזורי" status of the owner's request (it is not seeded yet): an open status with the flag on."""
+def recurring_status(repo, name=None) -> int:
+    """The seeded "מחזורי" status, or (with a name) a new open status with the flag on."""
+    if name is None:
+        return next(s["id"] for s in repo.list_items("status") if s["recurring"])
     return repo.add_item("status", name, kind="in_progress", recurring=True)
 
 
@@ -245,7 +288,7 @@ def test_a_task_that_left_the_recurring_status_shows_no_cycle_even_if_the_values
 def test_the_recurring_flag_of_a_status(repo):
     status = recurring_status(repo, "כל כמה")
     assert next(s for s in repo.list_items("status") if s["id"] == status)["recurring"] == 1
-    assert {s["recurring"] for s in repo.list_items("status") if s["id"] != status} == {0}  # the others are not
+    assert [s["name"] for s in repo.list_items("status") if s["recurring"]] == ["מחזורי", "כל כמה"]  # the others are not
     repo.update_item("status", status, recurring=False, name="אחר")
     assert next(s for s in repo.list_items("status") if s["id"] == status)["recurring"] == 0
     repo.update_item("status", status, recurring=True)
@@ -294,6 +337,17 @@ def test_advance_cycle_moves_the_due_date_by_one_cycle(repo, due, every, unit, e
     tid = recurring_task(repo, due, every, unit)
     assert repo.advance_cycle(tid) == expected
     assert repo.get_task(tid)["current_due"] == expected
+
+
+def test_the_preview_says_what_advancing_would_do_and_changes_nothing(repo):
+    tid = recurring_task(repo, "2026-01-31", 1, "month")
+    assert repo.cycle_preview(tid) == ("2026-01-31", "2026-02-28")
+    assert repo.get_task(tid)["current_due"] == "2026-01-31"
+    assert repo.advance_cycle(tid) == "2026-02-28"
+    assert repo.cycle_preview(tid) == ("2026-02-28", "2026-03-31")  # the series keeps its day
+    assert errors(repo.cycle_preview, 999) == "המשימה לא נמצאה"
+    plain = new_task(repo, current_due="2026-06-15")
+    assert errors(repo.cycle_preview, plain) == "המשימה אינה מחזורית"
 
 
 def test_the_cycle_is_counted_from_the_due_date_not_from_today(repo):
