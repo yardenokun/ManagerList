@@ -504,6 +504,11 @@ class Repo:
         self._update("person", item_id, {"name": _clean_name(name)})
 
     def set_person_archived(self, item_id: int, flag: bool) -> None:
+        """An archived person is not offered any more. A user of the organisation (a person with a role) is not
+        archived: he would still log in with his code but vanish from the lists and from the recovery."""
+        row = self.conn.execute("SELECT role FROM person WHERE id = ?", (item_id,)).fetchone()
+        if flag and row is not None and row["role"]:
+            raise UserError('האדם הוא משתמש במבנה הארגוני. יש להסיר אותו קודם בסעיף "מבנה ארגוני ומשתמשים"')
         self._update("person", item_id, {"archived": int(flag)})
 
     def set_issuer_rank(self, person_id: int, rank: int | None) -> None:

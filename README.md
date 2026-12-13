@@ -121,7 +121,9 @@ Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
   right edge of the header changes the user), and every page, search and export shows only the tasks of the user's unit (a branch
   head: the whole branch; a member: his own unit) and the tasks where he is responsible, a participant, the task giver or the
   enterer. After 5 wrong codes the login waits 30 seconds, doubling each time. The first code makes a recovery key that is shown once
-  ("שכחתי את הקוד" asks for it); without the key and a code the structure stays locked. **This is a view filter, not security:** the
+  ("שכחתי את הקוד" asks for it); without the key and a code the workspace cannot be opened in the program (the way out
+  is the one for a lost settings password: set the column `code_hash` of every row of the table `person` of `workspace.db` to
+  an empty text with any SQLite tool; the units and the roles stay). **This is a view filter, not security:** the
   database file is not encrypted, so anyone who can open the workspace folder can read every task; real separation is the
   permissions of the operating system on folders of the file server. The shared workbook holds every task, so only the branch head
   of the whole tree refreshes it. With no code, nothing changes.

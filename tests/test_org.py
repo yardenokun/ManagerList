@@ -196,10 +196,21 @@ def test_a_person_is_placed_with_a_unit_and_a_role_and_the_role_needs_a_unit(rep
 
 def test_the_people_are_listed_alphabetically_without_the_archived_ones_and_with_their_place(repo):
     tree = Tree(repo)
+    org.remove_user(repo, tree.s2_member)  # (a user is not archived: see the next test)
     repo.set_person_archived(tree.s2_member, True)
     names = [p.name for p in org.list_people(repo)]
     assert names == sorted(names) and "טל אבני" not in names and len(names) == 7
     assert org.get_person(repo, tree.s2_member) is not None  # an archived person can still be read by id
+
+
+def test_a_user_is_not_archived_before_he_is_removed_from_the_organisation(repo):
+    tree = Tree(repo)
+    assert "מבנה ארגוני" in errors(repo.set_person_archived, tree.s2_member, True)
+    assert org.get_person(repo, tree.s2_member) in org.list_people(repo)
+    repo.set_person_archived(tree.s2_member, False)  # un-archiving is always fine
+    org.assign(repo, tree.s2_member, tree.s2, None)  # in a unit, but no longer a user
+    repo.set_person_archived(tree.s2_member, True)
+    assert org.get_person(repo, tree.s2_member) not in org.list_people(repo)
 
 
 def test_a_person_without_a_role_loses_his_code_and_removing_a_user_keeps_the_person_and_his_tasks(repo):

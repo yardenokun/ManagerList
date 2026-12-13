@@ -100,9 +100,9 @@ class LoginDialog(_Waiting):
         self.repo = repo
         self.user: org.OrgPerson | None = None
         self.field = password_field("קוד כניסה")
-        self.field.returnPressed.connect(self._try)
         self.forgot_button = QPushButton("שכחתי את הקוד")
         self.forgot_button.setObjectName("flat")
+        self.forgot_button.setAutoDefault(False)  # Enter after a wrong code must press "כניסה", never open the recovery
         self.forgot_button.clicked.connect(self._forgot)
         buttons, self.enter_button = _buttons(self, "כניסה", self._try)
         layout = QVBoxLayout(self)
@@ -227,7 +227,7 @@ class KeyDialog(QDialog):
             "זהו מפתח השחזור של סביבת העבודה. הוא מוצג פעם אחת בלבד ואינו נשמר בשום מקום (נשמר רק צופן שלו), "
             "ולכן אי אפשר להציג אותו שוב.\n\n"
             "שמרו אותו במקום בטוח. בעזרתו אפשר להגדיר קוד חדש לראש ענף ששכח את הקוד שלו. בלי המפתח ובלי קוד "
-            "כניסה, המבנה הארגוני והמשתמשים יישארו נעולים, כמו ההגדרות כשסיסמת ההגדרות אבדה."
+            "כניסה, אי אפשר לפתוח את סביבת העבודה מתוך התוכנה."
         )
         explanation.setWordWrap(True)
         self.saved_button = QPushButton("שמרתי את המפתח")
