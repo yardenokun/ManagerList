@@ -371,7 +371,14 @@ class BackupInfo:
     tasks: int  # all its tasks, archived ones too
     archived: int  # how many of them are archived
     version: int  # its schema version; below db.USER_VERSION it is upgraded when the restored workspace opens
-    modified: datetime  # when the file was last written
+    modified: datetime | None  # when the file was last written (None when the file system gives no usable date)
+
+
+def _file_date(timestamp: float) -> datetime | None:
+    try:
+        return datetime.fromtimestamp(timestamp)
+    except (OverflowError, OSError, ValueError):  # a date before 1970 or far in the future: the file itself is fine
+        return None
 
 
 def read_backup(path: Path | str) -> BackupInfo:
@@ -385,7 +392,7 @@ def read_backup(path: Path | str) -> BackupInfo:
     try:
         if not path.is_file():
             raise UserError("הקובץ לא נמצא")
-        modified = datetime.fromtimestamp(path.stat().st_mtime)
+        stat = path.stat()
         header = db.read_header(path)
     except PermissionError as e:
         raise UserError("אין הרשאה לקרוא את הקובץ") from e
@@ -405,11 +412,14 @@ def read_backup(path: Path | str) -> BackupInfo:
         try:
             row = conn.execute("SELECT value FROM setting WHERE key = 'workspace_name'").fetchone()
             tasks, archived = conn.execute("SELECT COUNT(*), COUNT(archived_at) FROM task").fetchone()
+            pages = conn.execute("PRAGMA page_count").fetchone()[0] * conn.execute("PRAGMA page_size").fetchone()[0]
         finally:
             conn.close()
     except sqlite3.Error as e:  # not evidence of damage: the file may be locked, or the drive gone
         raise UserError("לא ניתן לקרוא את קובץ הגיבוי. ייתכן שהוא נעול על ידי תוכנה אחרת או שהכונן אינו זמין") from e
-    return BackupInfo(path, row["value"] if row else "", tasks, archived, version, modified)
+    if pages != stat.st_size:  # a copy cut off inside its last page passes quick_check but holds damaged data
+        raise UserError("קובץ הגיבוי קטוע (העתקה שלא הסתיימה?) ואי אפשר לשחזר ממנו. נסו גיבוי אחר מתיקיית backups")
+    return BackupInfo(path, row["value"] if row else "", tasks, archived, version, _file_date(stat.st_mtime))
 
 
 def restore_backup(backup: Path | str, checked: tuple[str, Path, bool]) -> None:
