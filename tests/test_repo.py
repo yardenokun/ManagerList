@@ -745,6 +745,22 @@ def test_ensure_deletable_checks_the_item_and_the_table(repo):
     assert count(repo, "task") == 0 and repo.list_people() == []
 
 
+def test_a_person_who_is_a_user_is_not_deleted_before_he_is_removed_from_the_organisation(repo):
+    from manager_ist import org
+
+    unit = org.add_unit(repo, "ענף א")
+    dana, gil = repo.add_person("דנה"), repo.add_person("גיל")
+    org.assign(repo, dana, unit, "member")
+    org.assign(repo, gil, unit, None)  # in a unit, but not a user: his tasks belong to the unit
+    assert "מבנה ארגוני" in errors(repo.ensure_deletable, "person", dana)
+    assert "מבנה ארגוני" in errors(repo.delete_item, "person", dana)
+    assert {p["id"] for p in repo.list_people()} == {dana, gil}
+    repo.delete_item("person", gil)  # not a user
+    org.remove_user(repo, dana)
+    repo.delete_item("person", dana)
+    assert repo.list_people() == []
+
+
 def test_a_failed_deletion_changes_nothing(repo):
     p = repo.add_person("דנה")
     sid = repo.add_item("subject", "נושא")
