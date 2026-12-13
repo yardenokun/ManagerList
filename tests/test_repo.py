@@ -691,6 +691,8 @@ def test_a_used_status_needs_another_active_status_to_move_its_tasks_to(repo):
     repo.set_archived("status", working, True)
     assert "סטטוס אחר" in errors(repo.delete_item, "status", waiting, working)  # an archived one
     repo.set_archived("status", working, False)
+    cycle = next(s["id"] for s in repo.list_items("status") if s["recurring"])  # the seeded one
+    assert "מחזורי" in errors(repo.delete_item, "status", waiting, cycle)  # the moved tasks would have no cycle
     assert [repo.get_task(i)["status_id"] for i in (a, b, c)] == [waiting, waiting, working]  # nothing changed
     assert waiting in [s["id"] for s in repo.list_items("status")]
     assert repo.delete_item("status", waiting, working) == 2
@@ -745,6 +747,23 @@ def test_ensure_deletable_checks_the_item_and_the_table(repo):
         with pytest.raises(ValueError):
             repo.delete_item(table, 1)
     assert count(repo, "task") == 0 and repo.list_people() == []
+
+
+def test_a_person_with_a_place_in_the_organisation_is_not_deleted_before_he_leaves_it(repo):
+    from manager_ist import org
+
+    unit = org.add_unit(repo, "ענף א")
+    dana, gil = repo.add_person("דנה"), repo.add_person("גיל")
+    org.assign(repo, dana, unit, "member")
+    org.assign(repo, gil, unit, None)  # in a unit, but not a user: his tasks belong to the unit
+    for person in (dana, gil):
+        assert "מבנה ארגוני" in errors(repo.ensure_deletable, "person", person)
+        assert "מבנה ארגוני" in errors(repo.delete_item, "person", person)
+    assert {p["id"] for p in repo.list_people()} == {dana, gil}
+    for person in (dana, gil):
+        org.remove_user(repo, person)  # leaves the unit, the role and the code
+        repo.delete_item("person", person)
+    assert repo.list_people() == []
 
 
 def test_a_failed_deletion_changes_nothing(repo):

@@ -412,7 +412,8 @@ def test_a_step_has_a_due_date_and_a_done_date_and_the_link_to_its_default_step(
     assert (two["due_date"], two["done_date"], two["done"], two["type_step_id"]) == ("2026-12-15", None, False, 7)
     assert (three["due_date"], three["done_date"]) == (None, "2026-12-08")
     assert (folder["due_date"], folder["done_date"], folder["kind"]) == (None, None, "folder")  # a folder has no dates
-    assert set(one) == {"title", "done", "documents", "kind", "ref", "type_step_id", "due_date", "done_date"}
+    assert set(one) == {"title", "done", "documents", "kind", "ref", "due_date", "done_date"}  # no link: no key
+    assert set(two) == set(one) | {"type_step_id"}
 
 
 def test_ticking_a_step_sets_today_and_unticking_clears_the_day(editor):
@@ -516,12 +517,14 @@ def test_a_long_title_gives_way_to_the_date(editor):
 
 
 def test_rows_made_by_the_other_ways_of_adding_carry_no_dates(editor):
-    editor.append_missing(["מוצע"])
+    offered = {"id": 5, "title": "מוצע", "mode": "suggested", "folder_name": "", "formats": []}
+    editor.set_offered([offered])
+    editor.append_missing([offered])
     editor.add()
     editor.list.indexWidget(editor.list.currentIndex()).setText("הוקלד")
     editor.commit_edit()
-    assert [(s["title"], s["due_date"], s["done_date"], s["type_step_id"]) for s in step_rows(editor)] == [
-        ("מוצע", None, None, None), ("הוקלד", None, None, None),
+    assert [(s["title"], s["due_date"], s["done_date"], s.get("type_step_id")) for s in step_rows(editor)] == [
+        ("מוצע", None, None, 5), ("הוקלד", None, None, None),
     ]  # fmt: skip
 
 

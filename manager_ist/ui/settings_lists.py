@@ -1,8 +1,8 @@
 """The editors of the settings page that work on lists of items.
 
 `ListEditor` is the one editor behind people, task types, subjects, subtopics, statuses and priorities (add, rename,
-reorder, archive, delete); `SubjectsSection` puts the subjects next to the subtopics of the selected one;
-`StepsSection` edits the default steps of a task type.
+reorder, archive, delete); `SubjectsSection` puts the subjects next to the subtopics of the selected one. The default
+steps of a task type are edited in settings_steps.py. Also the small pieces that every section of the settings uses.
 
 Every edit is written to the repository at once. An edit the repository refuses (`UserError`: empty or duplicate
 name, a rule that must stay true, ...) is shown in red under the editor and the widget shows the stored value again.
@@ -46,12 +46,10 @@ MIN_COLUMN = 100  # no column of a list shrinks below this; the table scrolls si
 USAGE_WIDTH = 150  # 'בשימוש ב־13 משימות' with its cell padding
 COMBO_PADDING = 60  # drop-down arrow, combo padding and border, plus the table cell padding around it
 DELETE_TEXT = "מחיקה..."  # the tool button and the menu item that delete the selected item
+CHOOSE_STATUS = "בחירת סטטוס..."  # the first entry of the status question: Enter there deletes nothing
 HINT = "לחיצה כפולה על שם מאפשרת לשנות אותו. כל שינוי נשמר מיד."
 EMPTY_HINT = "אין עדיין פריטים ברשימה. אפשר להוסיף את הראשון בשדה שמעל הטבלה."
 NO_SUBJECT_HINT = "יש לבחור נושא כדי לערוך את תתי־הנושאים שלו."
-STEPS_NOTE = "שינוי ברירות המחדל אינו משנה משימות שכבר נוצרו. לחיצה כפולה על שלב מאפשרת לשנות אותו."
-NO_TYPE_HINT = "אין סוגי משימות פעילים. אפשר להוסיף סוג בסעיף סוגי משימות."
-STEPS_EMPTY = "לסוג משימה זה אין עדיין שלבי ברירת מחדל. אפשר להוסיף את הראשון בשדה שמעל הטבלה. "
 
 
 def tasks_using(count: int, what: str = "בפריט") -> str:
@@ -551,17 +549,18 @@ class ListEditor(QWidget):
 
     def _status_to_move_to(self, item: dict, used: int) -> int | None:
         """The id of the active status that the tasks of the deleted status move to; None when cancelled."""
-        others = [s for s in self.repo.list_items("status") if s["id"] != item["id"]]
+        others = [s for s in self.repo.list_items("status") if s["id"] != item["id"] and not s["recurring"]]
         if not others:
             raise UserError("אין סטטוס פעיל אחר שאליו אפשר להעביר את המשימות")
         what = f'בסטטוס "{item["name"]}"'
         index = widgets.pick_one(
             self, "מחיקת סטטוס",
             f"{tasks_using(used, what)}. משימה חייבת להיות בסטטוס.\n"
-            "הסטטוס יימחק לצמיתות, ואי אפשר לבטל את המחיקה.\n\nלאיזה סטטוס להעביר את המשימות?",
-            [s["name"] for s in others], ok="מחיקה והעברה",
+            "הסטטוס יימחק לצמיתות, ואי אפשר לבטל את המחיקה. אפשר להעביר לארכיון במקום: הוא יישאר במשימות הקיימות.\n\n"
+            "לאיזה סטטוס להעביר את המשימות?",
+            [CHOOSE_STATUS, *(s["name"] for s in others)], ok="מחיקה והעברה",
         )  # fmt: skip
-        return None if index is None else others[index]["id"]
+        return None if not index else others[index - 1]["id"]  # Enter on the first entry must not delete anything
 
     def _delete_question(self, item: dict, used: int) -> str:
         """What goes with the item, in words: the tasks that lose it and whatever else is deleted with it."""
@@ -578,6 +577,9 @@ class ListEditor(QWidget):
                 lines.append(f"יימחקו גם {steps} שלבי ברירת המחדל שלו. קבצי הפורמטים שהועתקו אינם נמחקים.")
         elif self.source == "person" and used:
             lines.append("האדם יוסר גם מהמשתתפים הנוספים של המשימות.")
+            lines.append("בכל משימה שהוא האחראי עליה יידרש אחראי חדש לפני השמירה.")
+        if used and self.source in ("priority", "task_type"):
+            lines.append("בכל משימה כזאת יידרש ערך חדש לפני שאפשר יהיה לשמור אותה בטופס המשימה.")
         kept = "הפריט יישאר במשימות הקיימות" if used else "הפריט יישאר ברשימה"
         lines.append(f"אי אפשר לבטל את המחיקה. אפשר להעביר לארכיון במקום: {kept}, ולא יוצע לבחירה חדשה.")
         return "\n".join(lines)
@@ -617,138 +619,3 @@ class SubjectsSection(QWidget):
         subject = self.subjects.current_item()
         self.subtopics_title.setText(f'תתי־נושאים של "{subject["name"]}"' if subject else "תתי־נושאים (יש לבחור נושא)")
         self.subtopics.reload()
-
-
-# ------------------------------------------------------------------------------------------------ default steps
-
-
-class StepsSection(QWidget):
-    """The ordered default steps of one task type. Each edit is saved at once with repo.set_type_steps; tasks that
-    already exist keep their own steps."""
-
-    def __init__(self, ctx, parent: QWidget | None = None):
-        super().__init__(parent)
-        self.repo = ctx.repo
-        self._wanted_row: int | None = None  # row to select after the next redraw (-1 = none)
-        self.error = ErrorLine()
-        self.type_combo = QComboBox()
-        self.type_combo.currentIndexChanged.connect(self._type_changed)
-        self.step_edit = QLineEdit()
-        self.step_edit.setPlaceholderText("שם השלב החדש")
-        self.step_edit.setAccessibleName("שם השלב החדש")
-        self.step_edit.returnPressed.connect(self._add_clicked)
-        _escape_clears(self.step_edit)
-        self.add_button = make_button("הוספה", "plus", self._add_clicked, primary=True)
-        self.table = make_table(["מס׳", "שלב"], fixed={0: 60})
-        self.table.setAccessibleName("שלבי ברירת המחדל")
-        self.table.itemSelectionChanged.connect(self._update_buttons)
-        self.table.itemChanged.connect(self._renamed)
-        self.up_button = make_tool_button("arrow-up", "הזזה למעלה", lambda: self._move_clicked(-1))
-        self.down_button = make_tool_button("arrow-down", "הזזה למטה", lambda: self._move_clicked(1))
-        self.remove_button = make_button("הסרת השלב", "trash", self._remove_clicked)
-
-        top = QHBoxLayout()
-        top.addWidget(labelled("סוג משימה:", self.type_combo))
-        top.addWidget(self.type_combo, 1)
-        top.addStretch(2)
-        add_row = QHBoxLayout()
-        add_row.setSpacing(8)
-        add_row.addWidget(self.step_edit, 1)
-        add_row.addWidget(self.add_button)
-        tools = QHBoxLayout()
-        for button in (self.up_button, self.down_button, self.remove_button):
-            tools.addWidget(button)
-        tools.addStretch(1)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
-        layout.addLayout(top)
-        layout.addLayout(add_row)
-        layout.addWidget(self.error)
-        layout.addWidget(self.table, 1)
-        layout.addLayout(tools)
-        self.hint = caption(STEPS_NOTE)
-        layout.addWidget(self.hint)
-        self.reload()
-
-    def reload(self) -> None:
-        types = self.repo.list_items("task_type")
-        self.type_combo.blockSignals(True)
-        _fill_combo(self.type_combo, [(t["name"], t["id"]) for t in types], self.type_combo.currentData())
-        self.type_combo.blockSignals(False)
-        self._show_steps()
-
-    def _type_id(self) -> int | None:
-        return self.type_combo.currentData()
-
-    def _type_changed(self, _index: int) -> None:
-        self._wanted_row = -1  # another type: no step is selected
-        self._show_steps()
-
-    def _show_steps(self) -> None:
-        type_id = self._type_id()
-        titles = self.repo.type_steps(type_id) if type_id is not None else []
-        keep = self._wanted_row if self._wanted_row is not None else self.table.currentRow()
-        self._wanted_row = None
-        for widget in (self.type_combo, self.step_edit, self.add_button, self.table):
-            widget.setEnabled(type_id is not None)
-        self.table.blockSignals(True)
-        self.table.setRowCount(0)
-        self.table.setRowCount(len(titles))
-        for row, title in enumerate(titles):
-            self.table.setItem(row, 0, make_cell(str(row + 1)))
-            self.table.setItem(row, 1, make_cell(title, editable=True))
-        self.table.blockSignals(False)
-        if type_id is None:
-            self.hint.setText(NO_TYPE_HINT)
-        else:
-            self.hint.setText(STEPS_NOTE if titles else STEPS_EMPTY + STEPS_NOTE)
-        if 0 <= keep < len(titles):
-            self.table.setCurrentCell(keep, 0)
-        self._update_buttons()
-
-    def _update_buttons(self) -> None:
-        row, count = self.table.currentRow(), self.table.rowCount()
-        chosen = 0 <= row < count and bool(self.table.selectedItems())
-        self.up_button.setEnabled(chosen and row > 0)
-        self.down_button.setEnabled(chosen and row < count - 1)
-        self.remove_button.setEnabled(chosen)
-
-    def _store(self, titles: list[str], select: int) -> None:
-        self.repo.set_type_steps(self._type_id(), titles)
-        self._wanted_row = select
-
-    def _add_clicked(self) -> None:
-        with self.error.guard():
-            title = self.step_edit.text().strip()
-            if not title:
-                raise UserError("שם השלב הוא שדה חובה")
-            titles = self.repo.type_steps(self._type_id())
-            self._store([*titles, title], select=len(titles))
-            self.step_edit.clear()
-        self.step_edit.setFocus()
-
-    def _renamed(self, cell: QTableWidgetItem) -> None:
-        if cell.column() != 1:
-            return
-        with self.error.guard(undo=self._show_steps):
-            title = cell.text().strip()
-            if not title:
-                raise UserError("שם השלב הוא שדה חובה")
-            titles = self.repo.type_steps(self._type_id())
-            titles[cell.row()] = title
-            self._store(titles, select=cell.row())
-
-    def _move_clicked(self, delta: int) -> None:
-        row = self.table.currentRow()
-        with self.error.guard():
-            titles = self.repo.type_steps(self._type_id())
-            titles[row], titles[row + delta] = titles[row + delta], titles[row]
-            self._store(titles, select=row + delta)
-
-    def _remove_clicked(self) -> None:
-        row = self.table.currentRow()
-        with self.error.guard():
-            titles = self.repo.type_steps(self._type_id())
-            del titles[row]
-            self._store(titles, select=min(row, len(titles) - 1))

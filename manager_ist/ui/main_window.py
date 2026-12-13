@@ -36,6 +36,7 @@ from manager_ist.ui.widgets import MENU_MARK, SearchBox, error
 
 STALE_TEXT = "חוברת לא מעודכנת - רענון"
 TODAY_DELAY_MS = 1500  # "משימות להיום" opens this long after the window (the window is drawn and the user has seen it)
+CHIP_TEXT_WIDTH = 190  # pixels: a longer line of the user chip is cut with "…" (the tooltip has it whole)
 
 
 def _nav_style() -> str:
@@ -294,10 +295,15 @@ class MainWindow(QMainWindow):
         self.user_button.setVisible(user is not None)
         if user is not None:
             rank = f" · דרגה {user.rank}" if user.rank else ""
-            self.user_button.setText(f"{user.role_label} · {user.unit_name}\n{user.name}{rank} {MENU_MARK}")
+            cut = self.user_button.fontMetrics().elidedText  # a long name must not push the chip out of the header
+            first = cut(f"{user.role_label} · {user.unit_name}", Qt.TextElideMode.ElideRight, CHIP_TEXT_WIDTH)
+            second = cut(f"{user.name}{rank}", Qt.TextElideMode.ElideRight, CHIP_TEXT_WIDTH)
+            self.user_button.setText(f"{first}\n{second} {MENU_MARK}")
             self.user_button.ensurePolished()  # the style sheet's padding is part of the width that the text needs
             self.user_button.setFixedWidth(self.user_button.sizeHint().width())  # never squeezed to a few letters
-            self.user_button.setToolTip("מי שמחובר כעת. אפשר לחזור למסך הכניסה ולהיכנס בקוד של משתמש אחר")
+            self.user_button.setToolTip(
+                f"{user.role_label} · {user.unit_name} · {user.name}\nמי שמחובר כעת. אפשר לחזור למסך הכניסה ולהיכנס בקוד של משתמש אחר"
+            )
 
     def _sync_search(self) -> None:
         if self.search.text() != self.ctx.filters.value.text and not self.search.pending():

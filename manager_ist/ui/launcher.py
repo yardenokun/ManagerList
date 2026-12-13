@@ -180,7 +180,7 @@ class RestoreDialog(CreateDialog):
             ("קובץ הגיבוי:", LtrLabel(str(backup.path))),
             ("השם בגיבוי:", self._value(backup.name or "ללא שם")),
             ("מספר משימות:", self._value(tasks)),
-            ("תאריך הקובץ:", self._value(f"‏{backup.modified:%d/%m/%Y %H:%M}")),
+            ("תאריך הקובץ:", self._value(f"‏{backup.modified:%d/%m/%Y %H:%M}" if backup.modified else "לא ידוע")),
         ]
         note = "תיווצר סביבת עבודה חדשה בתיקייה חדשה, עם עותק של הגיבוי. הגיבוי עצמו וסביבת העבודה שממנה נלקח לא ישתנו."
         if backup.version < db.USER_VERSION:

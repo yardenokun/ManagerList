@@ -205,6 +205,23 @@ def test_a_damaged_backup_is_called_damaged(source, tmp_path):
     refused(truncated, "פגום")
 
 
+@pytest.mark.parametrize("cut", [1, 16, 200])
+def test_a_backup_cut_off_inside_its_last_page_is_refused_and_cannot_be_restored(source, tmp_path, cut):
+    _, backup = source
+    cutoff = tmp_path / "קטוע-מעט.db"
+    cutoff.write_bytes(backup.read_bytes()[:-cut])  # an interrupted copy: SQLite zero-fills the missing tail
+    refused(cutoff, "קטוע")
+    with pytest.raises(UserError, match="קטוע"):  # the restore looks again and never builds a workspace from it
+        restore_backup(cutoff, check_new_workspace(str(tmp_path), "משוחזר"))
+    assert not (tmp_path / "משוחזר").exists()
+
+
+@pytest.mark.parametrize("timestamp", [1e12, -1e12, float("inf")])
+def test_a_file_date_that_cannot_be_shown_does_not_stop_the_restore(timestamp):
+    assert workspace._file_date(timestamp) is None
+    assert workspace._file_date(1_700_000_000) == datetime.fromtimestamp(1_700_000_000)
+
+
 def test_a_file_that_cannot_be_read_for_another_reason_is_not_called_damaged(source, monkeypatch):
     _, backup = source
 

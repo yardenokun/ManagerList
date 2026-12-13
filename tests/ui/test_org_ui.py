@@ -118,11 +118,39 @@ def test_the_login_asks_for_the_code_with_dots_and_a_wrong_code_enters_nobody(co
     assert dialog.field.hasSelectedText() or dialog.field.text() == ""  # the wrong text is ready to be replaced
 
 
+class CountedLockout(org.Lockout):
+    def __init__(self):
+        super().__init__(Clock())
+        self.misses = 0
+
+    def failed(self) -> None:
+        self.misses += 1
+        super().failed()
+
+
+def test_the_enter_key_after_a_wrong_code_counts_one_try_and_never_opens_the_recovery(company, qtbot, monkeypatch):
+    opened = []
+    monkeypatch.setattr(RecoveryDialog, "exec", lambda self: opened.append(self) or 0)
+    lockout = CountedLockout()
+    dialog = LoginDialog(company.repo, None, lockout)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitExposed(dialog)
+    dialog.field.setText("לא-נכון")
+    qtbot.keyClick(dialog.field, Qt.Key.Key_Return)  # a real key: it reaches the default button of the window
+    assert (lockout.misses, opened) == (1, []) and dialog.problem.text() == "הקוד שגוי"
+    assert not dialog.forgot_button.isDefault() and not dialog.forgot_button.autoDefault()
+    qtbot.keyClick(dialog.field, Qt.Key.Key_Return)  # an empty field
+    assert (lockout.misses, opened) == (2, [])
+
+
 def test_the_right_code_enters_the_user_whose_code_it_is_and_enter_in_the_field_does_the_same(company, qtbot):
     dialog = LoginDialog(company.repo, None, org.Lockout(Clock()))
     qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitExposed(dialog)
     dialog.field.setText(f"  {S1_CODE}  ")  # spaces at the ends do not count
-    dialog.field.returnPressed.emit()
+    qtbot.keyClick(dialog.field, Qt.Key.Key_Return)
     assert dialog.result() == QDialog.DialogCode.Accepted
     assert dialog.user.id == company.s1_head and dialog.user.role == "section_head"
 
@@ -428,6 +456,30 @@ def test_at_the_minimum_size_the_user_and_the_buttons_of_the_header_all_fit_with
         assert window.rect().contains(button.mapTo(window, button.rect().bottomRight())), button.text()
     spans = sorted((b.mapTo(window, b.rect().topLeft()).x(), b.mapTo(window, b.rect().topRight()).x()) for b in buttons)
     assert all(before[1] < after[0] for before, after in zip(spans, spans[1:], strict=False))
+
+
+@pytest.mark.parametrize(
+    ("long_unit", "long_name"),
+    [
+        ("מערך הפיתוח והניסויים של הענף " * 2, "שם פרטי ארוך מאוד ושם משפחה ארוך עוד יותר"),
+        ("W" * 40, "M" * 40),  # the widest letters
+        ("מ" * 60, "ש" * 60),
+    ],
+)
+def test_a_very_long_unit_and_person_name_is_cut_in_the_chip_and_the_chip_stays_clear_of_the_sidebar(
+    window, ctx, company, long_unit, long_name
+):
+    org.rename_unit(company.repo, company.s1, long_unit.strip())
+    company.repo.update_person(company.s1_head, long_name)
+    ctx.log_in(company.s1_head)
+    window.resize(1100, 680)
+    QApplication.processEvents()
+    chip = window.user_button
+    assert "…" in chip.text() and long_unit.strip() not in chip.text() and long_name not in chip.text()
+    assert long_unit.strip() in chip.toolTip() and long_name in chip.toolTip()  # whole in the tooltip
+    header = chip.parentWidget()
+    assert header.rect().contains(chip.mapTo(header, chip.rect().topLeft()))  # inside the header, not under the sidebar
+    assert header.rect().contains(chip.mapTo(header, chip.rect().bottomRight()))
 
 
 def test_changing_user_hides_the_pages_while_the_code_is_asked_and_shows_what_the_new_user_may_see(
@@ -828,6 +880,19 @@ def test_a_place_and_a_role_are_given_in_a_window_and_it_says_when_they_do_not_f
     assert seen and "יחידה" in seen[0]
     assert table_rows(editor)["רן שחר"] == ["מדור 1", "חבר צוות", "אין"]
     assert org.get_person(company.repo, person).role == "member" and editor.code_button.isEnabled()
+
+
+def test_taking_the_role_away_from_a_user_with_a_code_asks_first_because_the_code_goes(editor, company, modal, dialogs):
+    pick_person(editor, "יואב לוי")
+    modal(lambda dialog: (dialog.role.setCurrentIndex(0), press(dialog, "שמירה")))
+    dialogs.expect("ask", False)  # "ביטול"
+    editor.place_button.click()
+    assert "הקוד האישי של יואב לוי יימחק" in dialogs.texts("ask")[0]
+    assert org.get_person(company.repo, company.s1_head).has_code  # nothing changed
+    modal(lambda dialog: (dialog.role.setCurrentIndex(0), press(dialog, "שמירה")))
+    dialogs.expect("ask", True)
+    editor.place_button.click()
+    assert not org.get_person(company.repo, company.s1_head).has_code
 
 
 def test_cancelling_the_window_of_place_and_role_changes_nothing(editor, company, modal):

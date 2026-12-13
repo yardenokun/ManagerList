@@ -39,7 +39,6 @@ from manager_ist.ui.settings_lists import (
     Column,
     ErrorLine,
     ListEditor,
-    StepsSection,
     SubjectsSection,
     caption,
     labelled,
@@ -49,6 +48,7 @@ from manager_ist.ui.settings_lists import (
 )
 from manager_ist.ui.settings_org import OrgSection
 from manager_ist.ui.settings_ranks import RanksSection
+from manager_ist.ui.settings_steps import StepsSection
 from manager_ist.ui.task_table import COLUMNS
 
 URGENT_LIMITS = (3, 30)
@@ -62,7 +62,12 @@ SECTIONS = (
         "tag",
         "סוגי המשימות מוצעים בעת יצירת משימה. את שלבי העבודה של כל סוג מגדירים בסעיף שלבי ברירת מחדל.",
     ),
-    ("שלבי ברירת מחדל", "list-numbers", "בחרו סוג משימה וערכו את השלבים שיועתקו למשימה חדשה מסוגו."),
+    (
+        "שלבי ברירת מחדל",
+        "list-numbers",
+        "בחרו סוג משימה, או הוסיפו סוג חדש, וערכו את השלבים שלו: שלב אוטומטי נוסף לכל משימה חדשה מהסוג, שלב מוצע "
+        "נבחר לפי הצורך. לכל שלב אפשר לקבוע שם תיקייה ולצרף פורמטים.",
+    ),
     ("נושאים ותתי־נושאים", "flask", "בחרו נושא כדי לראות ולערוך את תתי־הנושאים שלו."),
     (
         "סטטוסים",
