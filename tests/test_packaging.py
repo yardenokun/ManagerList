@@ -426,3 +426,27 @@ def test_the_hook_does_not_import_ctypes_on_the_normal_path():
                          timeout=60)  # fmt: skip
     assert run.returncode == 0, run.stderr[-1500:]
     assert run.stdout.strip() == "False"
+
+
+def test_the_embedded_package_keeps_only_what_the_program_loads_and_no_tool_exe(tmp_path):
+    spec = importlib.util.spec_from_file_location("make_embedded", ROOT / "packaging" / "make_embedded.py")
+    make_embedded = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(make_embedded)
+    pyside = tmp_path / "PySide6"
+    for name in (*make_embedded.KEEP_PYSIDE["pyside6"], "Qt6Network.dll", "QtCore.pyi", "plugins/generic/x.dll"):
+        (pyside / name).parent.mkdir(parents=True, exist_ok=True)
+        (pyside / name).write_bytes(b"x")
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "pyside6-designer.exe").write_bytes(b"x")
+    shiboken = tmp_path / "shiboken6"
+    shiboken.mkdir()
+    for name in (*make_embedded.KEEP_PYSIDE["shiboken6"], "vcamp140.dll"):
+        (shiboken / name).write_bytes(b"x")
+    make_embedded.prune(tmp_path)
+    kept = sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if p.is_file())
+    wanted = sorted(
+        [f"PySide6/{n}" for n in make_embedded.KEEP_PYSIDE["pyside6"]]
+        + [f"shiboken6/{n}" for n in make_embedded.KEEP_PYSIDE["shiboken6"]]
+    )
+    assert kept == wanted and not (tmp_path / "bin").exists() and not (pyside / "plugins" / "generic").exists()
+    assert not any(name.endswith(".exe") for name in kept)

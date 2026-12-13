@@ -177,6 +177,20 @@ both files, only the zip, or neither. Before the real upload:
   already been allowed on the build PC passed there while a byte-identical fresh copy was stopped.
 - The zip holds `.exe` and `.dll` files, which a mail or web gateway may block by itself; that is IT's call.
 
+**A third form with no exe of ours (for a gate that holds `Manager-ist.exe`):** `dist\Manager-ist-embedded.zip`, made by
+`uv run python packaging/make_embedded.py` (it needs the internet once, for python.org, and checks the SHA-256 of what it
+downloads). Unzip it and open `Manager-ist.bat` (it starts `python\pythonw.exe app\main.py`; if `.bat` files are blocked, start
+that command from a shortcut). It holds the program as plain `.py` files (`app\`, compiled once, so a start compiles nothing),
+the official Python 3.12.10 "embeddable package" (`python\`) and the three libraries cut down to what the program loads
+(`libs\`: 627 files, 61 MB, 28 MB zipped). No Python needs to be installed. Every one of its 43 program files (`.exe`, `.dll`,
+`.pyd`) carries a valid digital signature: 23 The Qt Company, 18 the Python Software Foundation, 2 Microsoft; nothing in it is
+unsigned except our own Python text. The sockets, TLS, asyncio, bz2 and lzma parts of the Python package are removed
+(`DROP_FROM_PYTHON`). Checked on the build PC (unzipped fresh, no Python on `PATH`): the self-test passes (9 checks), the window
+shows after 0.5 s, one process, no TCP or UDP endpoint, the program folder and `%LOCALAPPDATA%` unchanged after a start and a
+close. **Not verified:** any gate or antivirus other than the build PC's Avast (which let it run), Windows 10 on a clean
+machine, and that a company's application control accepts a `python.exe` in a user folder. The Windows 10 1809 check of
+the exe is not in this form (it runs only inside the exe), so an older Windows fails with Python's own message.
+
 **What the program does, for IT** (read from the finished files, not from the source):
 
 - It is PyInstaller 6.22 with its stock bootloader (the code sections of the bootloader are byte-identical to PyInstaller's own),
