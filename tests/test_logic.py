@@ -316,14 +316,14 @@ def test_summary_of_nothing_is_all_zero():
 
 def test_distribution_counts_every_task_once_and_sorts():
     rows = [
-        row(1, project_id=1, project_name="ב"),
-        row(2, project_id=2, project_name="א"),
-        row(3, project_id=1, project_name="ב"),
-        row(4, project_id=3, project_name="ג"),
-        row(5, project_id=3, project_name="ג"),
-        row(6, project_id=1, project_name="ב"),
+        row(1, subject_id=1, subject_name="ב"),
+        row(2, subject_id=2, subject_name="א"),
+        row(3, subject_id=1, subject_name="ב"),
+        row(4, subject_id=3, subject_name="ג"),
+        row(5, subject_id=3, subject_name="ג"),
+        row(6, subject_id=1, subject_name="ב"),
     ]
-    slices = logic.distribution(rows, "project")
+    slices = logic.distribution(rows, "subject")
     assert [(s.key, s.count) for s in slices] == [(1, 3), (3, 2), (2, 1)]
     assert sum(s.count for s in slices) == len(rows)
     assert sum(s.percent for s in slices) == pytest.approx(100.0)
@@ -340,8 +340,8 @@ def test_distribution_ties_are_ordered_by_label():
 
 
 def test_distribution_unassigned_group():
-    rows = [row(1, project_id=None), row(2, project_id=None), row(3, project_id=7, project_name="פרויקט")]
-    slices = logic.distribution(rows, "project")
+    rows = [row(1, subject_id=None), row(2, subject_id=None), row(3, subject_id=7, subject_name="אופטיקה")]
+    slices = logic.distribution(rows, "subject")
     assert slices[0].key is None
     assert slices[0].label == logic.UNASSIGNED_LABEL
     assert slices[0].count == 2
@@ -390,9 +390,9 @@ def test_every_grouping_works_and_is_complete(group_by):
 
 def test_the_groupings_offer_no_organisation_unit():
     assert set(logic.GROUPINGS) == {
-        "responsible", "issuer", "enterer", "type", "subject", "subtopic", "project", "status", "priority",
+        "responsible", "issuer", "enterer", "type", "subject", "subtopic", "status", "priority",
     }  # fmt: skip
-    for removed in ("branch", "department", "group"):
+    for removed in ("branch", "department", "group", "project"):
         assert removed not in logic.GROUPINGS
     assert all(label for label, _id_attr, _name_attr in logic.GROUPINGS.values())
 
@@ -565,7 +565,6 @@ def table():
             type_id=1,
             subject_id=1,
             subtopic_id=1,
-            project_id=1,
             status_id=1,
             priority_id=1,
             offset=-100,
@@ -578,7 +577,6 @@ def table():
             type_id=2,
             subject_id=1,
             subtopic_id=2,
-            project_id=1,
             status_id=2,
             priority_id=2,
             offset=-40,
@@ -589,7 +587,6 @@ def table():
             responsible_name="הילה",
             type_id=1,
             subject_id=2,
-            project_id=2,
             status_id=1,
             priority_id=2,
             offset=0,
@@ -637,14 +634,65 @@ def test_no_filters_returns_everything_but_archived(table):
         ("type_id", 1, [1, 3]),
         ("subject_id", 2, [3, 4]),
         ("subtopic_id", 2, [2]),
-        ("project_id", 1, [1, 2]),
         ("status_id", 1, [1, 3, 5]),
         ("priority_id", 2, [2, 3]),
-        ("project_id", 99, []),
+        ("priority_id", 99, []),
     ],
 )
 def test_each_id_filter(table, field, value, expected):
     assert result(table, **{field: value}) == expected
+
+
+@pytest.fixture
+def involved():
+    """Who is on which task: responsible person and additional participants."""
+    return [
+        row(1, responsible_id=1, participant_ids=(2, 3)),
+        row(2, responsible_id=2),
+        row(3, responsible_id=3, participant_ids=(1,)),
+        row(4, responsible_id=None, participant_ids=(2,)),
+        row(5, responsible_id=1, participant_ids=(1,)),  # responsible and a participant: still one task
+        row(6, responsible_id=2, participant_ids=(1,), archived=True),
+    ]
+
+
+def test_a_task_has_no_participants_unless_told_so():
+    assert TaskRow(id=1, title="x").participant_ids == ()
+    assert row(1).participant_ids == ()
+
+
+@pytest.mark.parametrize(
+    ("person", "expected"),
+    [(1, [1, 3, 5]), (2, [1, 2, 4]), (3, [1, 3]), (99, [])],
+)
+def test_the_involved_filter_finds_the_responsible_person_and_the_participants(involved, person, expected):
+    assert result(involved, involved_id=person) == expected
+
+
+def test_the_involved_filter_follows_the_archive_rule_and_combines_with_the_others(involved):
+    assert result(involved, involved_id=1, include_archived=True) == [1, 3, 5, 6]
+    assert result(involved, involved_id=2, responsible_id=2) == [2]  # AND with the responsible filter
+    assert result(involved, involved_id=2, responsible_id=1) == [1]
+
+
+def test_the_involved_filter_does_not_change_the_groupings(involved):
+    plain = logic.distribution(logic.apply_filters(involved, Filters()), "responsible")
+    kept = logic.apply_filters(involved, Filters(involved_id=3))
+    assert [r.id for r in kept] == [1, 3]
+    assert sum(s.count for s in logic.distribution(kept, "responsible")) == 2
+    assert sum(s.count for s in plain) == 5  # every task is still counted once in its group
+
+
+def test_the_involved_filter_is_counted_and_reset():
+    f = Filters(involved_id=2)
+    assert f.active_count() == 1
+    assert Filters(involved_id=2, responsible_id=2).active_count() == 2  # they are two filters
+    assert f.copy(involved_id=None).active_count() == 0
+    assert not hasattr(Filters(), "project_id")
+
+
+def test_the_due_label_is_one_text_everywhere():
+    assert logic.DUE_LABEL == 'מועד יעד (תג"ב)'
 
 
 def test_filters_combine_with_and(table):
@@ -700,8 +748,8 @@ def test_tasks_without_a_due_date_never_match_a_date_filter(table):
 def test_text_search_covers_many_fields():
     rows = [
         row(1, title="הזמנת ציוד", responsible_name="דנה"),
-        row(2, title="כיול", project_name="פרויקט אורון"),
-        row(3, title="ניתוח", description="תיאור ארוך על מדידות", notes="לבדוק עם הספק"),
+        row(2, title="כיול", description="חיבור לרשת האורון"),
+        row(3, title="ניתוח", description="תיאור ארוך על מדידות"),
         row(4, title="סקירה", status_name="בתהליך", priority_name="קריטית", type_name="מחקר ופיתוח"),
         row(
             5,
@@ -717,7 +765,6 @@ def test_text_search_covers_many_fields():
     assert result(rows, text="דנה") == [1]
     assert result(rows, text="אורון") == [2]
     assert result(rows, text="מדידות") == [3]
-    assert result(rows, text="הספק") == [3]
     assert result(rows, text="קריטית") == [4]
     assert result(rows, text="ופיתוח") == [4]
     assert result(rows, text="סיבים") == [5]
@@ -805,8 +852,8 @@ def titled():
     return [
         row(1, title="הזמנת ציוד למעבדה"),
         row(2, title="כיול מד לחץ"),
-        row(3, title="כיול מצלמה", responsible_name="דנה", notes="להזמין מד חדש", description="ציוד ישן"),
-        row(4, title="סיכום חודשי", project_name="מעבדה", status_name="בתהליך"),
+        row(3, title="כיול מצלמה", responsible_name="דנה", description="ציוד ישן"),
+        row(4, title="סיכום חודשי", subject_name="מעבדה", status_name="בתהליך"),
         row(5, title="Review of PLC Firmware"),
     ]
 
@@ -844,12 +891,10 @@ def test_title_filter_ignores_niqqud_final_letters_and_case():
 
 def test_title_filter_looks_only_at_the_name(titled):
     assert result(titled, title="דנה") == []  # the responsible person
-    assert result(titled, title="להזמין") == []  # the notes
     assert result(titled, title="ישן") == []  # the description
     assert result(titled, title="בתהליך") == []  # the status
     assert result(titled, title="3") == []  # the task number
     assert result(titled, text="דנה") == [3]  # the free-text search is the one that looks everywhere
-    assert result(titled, text="להזמין") == [3]
 
 
 def test_title_filter_combines_with_the_other_filters(table):

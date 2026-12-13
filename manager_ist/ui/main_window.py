@@ -220,8 +220,6 @@ class MainWindow(QMainWindow):
         return [
             (excel_ui.IMPORT_TASKS_TEXT, lambda: excel_ui.import_tasks_dialog(self.ctx, self)),
             (excel_ui.TASKS_TEMPLATE_TEXT, lambda: excel_ui.save_tasks_template_dialog(self.ctx, self)),
-            ("ייבוא פרויקט ומשימותיו מתבנית...", lambda: excel_ui.import_project_dialog(self.ctx, self)),
-            ("שמירת תבנית לייבוא פרויקט...", lambda: excel_ui.save_import_template_dialog(self.ctx, self)),
         ]
 
     def _export_actions(self):

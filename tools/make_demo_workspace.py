@@ -2,7 +2,7 @@
 
     python tools/make_demo_workspace.py <parent_dir>
 
-Everything is invented (names, projects, tasks). Dates are relative to today (4 months back to 2 months ahead)
+Everything is invented (names, tasks, project folders). Dates are relative to today (4 months back to 2 months ahead)
 and the random choices are seeded, so every run produces the same demo. Never imported by the application.
 """
 
@@ -25,16 +25,13 @@ PEOPLE = (
     "שירן יובל", "עומר כפיר", "ליאור לביא", "תמר מגן", "אלון נחום", "מאיה סער", "איתי פלד",
 )  # fmt: skip
 
-# name, folder
-PROJECTS = (
-    ("פרויקט אורון - מקור לייזר יציב", DEMO_FOLDERS + "\\Oron"),
-    ("פרויקט גל - ציפויים לעדשות", DEMO_FOLDERS + "\\Gal"),
-    ("פרויקט שחר - מערכת בקרה חדשה", DEMO_FOLDERS + "\\Shahar"),
-    ("פרויקט נחל - מידול תרמי", DEMO_FOLDERS + "\\Nahal"),
-    ("תחזוקה שוטפת של המעבדה", ""),
+# the folder of the tasks of the type "ניהול פרויקט" (a project is a task of that type), one for each subject
+PROJECT_FOLDERS = (
+    DEMO_FOLDERS + "\\Oron", DEMO_FOLDERS + "\\Gal", DEMO_FOLDERS + "\\Shahar", DEMO_FOLDERS + "\\Nahal", "",
 )
+PROJECT_TYPE = "ניהול פרויקט"
 
-# subject, subtopics, task types used for it, index of its project, task titles
+# subject, subtopics, task types used for it, index of its project folder, task titles
 SUBJECTS = (
     (
         "אופטיקה ולייזרים", ("לייזרי סיבים", "אופטיקה אדפטיבית", "כיול ויישור"), ("ניהול פרויקט", "בחינה"), 0,
@@ -96,15 +93,8 @@ KIND_CYCLE = (
 )  # fmt: skip
 
 
-def _add_structure(repo: Repo) -> tuple[list[int], list[int]]:
-    """People and projects. Returns (person ids, project ids)."""
-    people = [repo.add_person(name) for name in PEOPLE]
-    projects = [repo.add_item("project", name, folder=folder) for name, folder in PROJECTS]
-    return people, projects
-
-
-def _dates(rng: random.Random, today: date, kind: str, warn_days: int) -> dict:
-    """The five task dates (ISO text or None) for one task, relative to today."""
+def _dates(rng: random.Random, today: date, kind: str, warn_days: int) -> tuple[dict, date]:
+    """The four task dates (ISO text or None) for one task, relative to today, and the day it was created."""
     closed = kind in ("done", "cancelled")
     case = "closed" if closed else rng.choices(("overdue", "soon", "ok", "none"), weights=(3, 3, 5, 2))[0]
     if case == "closed":
@@ -117,21 +107,20 @@ def _dates(rng: random.Random, today: date, kind: str, warn_days: int) -> dict:
         due = today + timedelta(days=rng.randint(warn_days + 1, 60))
     else:
         due = None
-    received = min((due or today) - timedelta(days=rng.randint(14, 70)), today)
-    start = None if kind == "not_started" else min(received + timedelta(days=rng.randint(0, 10)), today)
+    created = min((due or today) - timedelta(days=rng.randint(14, 70)), today)
+    start = None if kind == "not_started" else min(created + timedelta(days=rng.randint(0, 10)), today)
     original = due - timedelta(days=rng.randint(3, 21)) if due and rng.random() < 0.25 else None  # postponed
     completed = None
     if kind == "done":
         completed = min(today, due + timedelta(days=rng.randint(-12, 6))) if due else today
     return {
-        "received_date": received.isoformat(),
         "start_date": start.isoformat() if start else None,
         "original_due": original.isoformat()
         if original
         else None,  # None: the first current deadline is kept
         "current_due": due.isoformat() if due else None,
         "completed_date": completed.isoformat() if completed else None,
-    }
+    }, created
 
 
 def _steps(rng: random.Random, kind: str, titles: list[str]) -> list[dict]:
@@ -148,13 +137,13 @@ def _steps(rng: random.Random, kind: str, titles: list[str]) -> list[dict]:
     return [{"title": t, "done": i < done} for i, t in enumerate(titles)]
 
 
-def _add_tasks(repo: Repo, rng: random.Random, today: date, people: list[int], projects: list[int]) -> None:
+def _add_tasks(repo: Repo, rng: random.Random, today: date, people: list[int]) -> None:
     status_ids = {s["kind"]: s["id"] for s in repo.list_items("status")}
     type_ids = {t["name"]: t["id"] for t in repo.list_items("task_type")}
     priority_ids = [p["id"] for p in repo.list_items("priority")]
     warn_days = repo.warn_days()
 
-    # (title, type name, subject id, subtopic id, project id)
+    # (title, type name, subject id, subtopic id, folder of a project)
     plan = []
     for subject, subtopics, types, project_index, titles in SUBJECTS:
         subject_id = repo.add_item("subject", subject)
@@ -162,40 +151,41 @@ def _add_tasks(repo: Repo, rng: random.Random, today: date, people: list[int], p
         for i, title in enumerate(titles):
             type_name = types[i % len(types)]
             subtopic_id = subtopic_ids[i % len(subtopic_ids)]
-            plan.append((title, type_name, subject_id, subtopic_id, projects[project_index]))
-    plan += [(title, type_name, None, None, None) for title, type_name in GENERAL_TASKS]
+            plan.append((title, type_name, subject_id, subtopic_id, PROJECT_FOLDERS[project_index]))
+    plan += [(title, type_name, None, None, "") for title, type_name in GENERAL_TASKS]
     rng.shuffle(plan)  # neighbouring task numbers should not all belong to one subject
 
     closed_ids = []
-    for i, (title, type_name, subject_id, subtopic_id, project_id) in enumerate(plan):
+    for i, (title, type_name, subject_id, subtopic_id, project_folder) in enumerate(plan):
         kind = KIND_CYCLE[i % len(KIND_CYCLE)]
         responsible = rng.choice(people) if i % 16 != 5 else None  # a few tasks have nobody responsible yet
         others = [p for p in people if p != responsible]
+        dates, created = _dates(rng, today, kind, warn_days)
+        if type_name == PROJECT_TYPE:
+            folder = project_folder
+        else:
+            folder = DEMO_FOLDERS + "\\Oron\\משימות" if i % 16 == 0 else ""
         data = {
             "title": title,
             "description": f"תיאור לדוגמה למשימה: {title}." if i % 4 == 0 else "",
-            "notes": "הערה לדוגמה: נדרש תיאום עם הצוות לפני הביצוע." if i % 7 == 0 else "",
-            "folder": PROJECTS[0][1] + "\\משימות" if i % 16 == 0 else "",
+            "folder": folder,
             "type_id": type_ids[type_name],
             "subject_id": subject_id,
             "subtopic_id": subtopic_id,
-            "project_id": project_id,
             "issuer_id": rng.choice(others) if i % 11 != 3 else None,
             "enterer_id": people[i * 3 % len(people)] if i % 13 != 7 else None,  # no random draw: the demo stays stable
             "responsible_id": responsible,
             "priority_id": rng.choices(priority_ids, weights=(1, 3, 5, 2, 1))[0] if i % 20 != 9 else None,
             "status_id": status_ids[kind],
-            **_dates(rng, today, kind, warn_days),
+            **dates,
         }
         step_titles = repo.type_steps(type_ids[type_name]) or (
             list(STEP_TITLES[: rng.randint(2, 5)]) if rng.random() < 0.4 else []
         )
         participants = rng.sample(others, rng.choice((0, 0, 1, 1, 2, 3)))
         task_id = repo.save_task(data, participants, _steps(rng, kind, step_titles) if step_titles else [])
-        # created_at follows the received date, so the "oldest first" urgency rule has something to sort by
-        repo.conn.execute(
-            "UPDATE task SET created_at = ? WHERE id = ?", (data["received_date"] + "T09:00:00", task_id)
-        )
+        # created_at is a few weeks before the due date, so the "oldest first" urgency rule has something to sort by
+        repo.conn.execute("UPDATE task SET created_at = ? WHERE id = ?", (created.isoformat() + "T09:00:00", task_id))
         if kind in ("done", "cancelled"):
             closed_ids.append(task_id)
     for task_id in closed_ids[:4]:
@@ -207,8 +197,8 @@ def build(parent_dir: str, name: str = DEMO_NAME) -> Workspace:
     ws = create_workspace(parent_dir, name)
     rng = random.Random(SEED)
     with ws.repo.transaction():
-        people, projects = _add_structure(ws.repo)
-        _add_tasks(ws.repo, rng, date.today(), people, projects)
+        people = [ws.repo.add_person(name) for name in PEOPLE]
+        _add_tasks(ws.repo, rng, date.today(), people)
     return ws
 
 

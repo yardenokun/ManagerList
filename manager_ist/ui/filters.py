@@ -27,19 +27,19 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from manager_ist.logic import parse_date
+from manager_ist.logic import DUE_LABEL, parse_date
 from manager_ist.ui.app import icon
 from manager_ist.ui.widgets import NullableDateEdit, SearchBox
 
 # (filter field, Hebrew label, where the choices come from: a lookup table of the repo, "person" or "subtopic")
 ID_FIELDS = [
     ("responsible_id", "אחראי משימה", "person"),
+    ("involved_id", "אחראי או משתתף", "person"),
     ("issuer_id", "נותן המשימה", "person"),
     ("enterer_id", "מזין המשימה", "person"),
     ("type_id", "סוג משימה", "task_type"),
     ("subject_id", "נושא", "subject"),
     ("subtopic_id", "תת־נושא", "subtopic"),
-    ("project_id", "פרויקט", "project"),
     ("status_id", "סטטוס", "status"),
     ("priority_id", "עדיפות", "priority"),
 ]
@@ -49,7 +49,8 @@ MONTHS = [
 ]  # fmt: skip
 ALL = "הכל"
 ARCHIVED = " (בארכיון)"
-DUE_DATE_TIP = "הסינון לפי מועד היעד הנוכחי של המשימה"
+DUE_DATE_TIP = f"הסינון לפי {DUE_LABEL} של המשימה"
+INVOLVED_TIP = "משימות שהאדם אחראי עליהן, וגם משימות שהוא משתתף נוסף בהן"
 TITLE_LABEL = "שם משימה"
 TITLE_TIP = "מציג משימות ששמן מכיל את הטקסט שהוקלד"
 RANGE_WARNING = "תאריך הסיום מוקדם מתאריך ההתחלה, ולכן לא יוצגו משימות"
@@ -150,9 +151,10 @@ class FilterPanel(QFrame):
         self.title_edit.setAccessibleName(TITLE_LABEL)
         self.title_edit.text_changed.connect(lambda text: self._user_changed("title", text))
         for field, label, _source in ID_FIELDS:
-            if field == "status_id":  # the task name sits between the project and the status
+            if field == "status_id":  # the task name sits between the subtopic and the status
                 self._cells.append(_cell(TITLE_LABEL, self.title_edit, TITLE_TIP))
-            self._cells.append(_cell(label, self._add_combo(field, label)))
+            tip = INVOLVED_TIP if field == "involved_id" else ""
+            self._cells.append(_cell(label, self._add_combo(field, label), tip))
         month = self._add_combo("month", "חודש")
         self._busy = True  # filling the box must not write "all" into a filter that is already set
         _fill(month, [(name, number) for number, name in enumerate(MONTHS, 1)])

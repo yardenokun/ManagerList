@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
     QToolTip,
 )
 
-from manager_ist.logic import DEADLINE_CLOSED, TaskRow, fmt_date, parse_date
+from manager_ist.logic import DEADLINE_CLOSED, DUE_LABEL, TaskRow, fmt_date, parse_date
 from manager_ist.ui.app import COLORS, DEADLINE_COLORS
 from manager_ist.ui.widgets import ltr, one_line
 
@@ -49,7 +49,7 @@ COLUMNS = [
     ("issuer", "נותן המשימה", False, False),
     ("enterer", "מזין המשימה", False, False),
     ("responsible", "אחראי משימה", True, True),
-    ("due", "מועד יעד", True, True),
+    ("due", DUE_LABEL, True, True),
     ("days_left", "ימים שנותרו", True, False),
     ("priority", "עדיפות", True, False),
     ("status", "סטטוס", True, True),
@@ -59,7 +59,7 @@ COLUMNS = [
 _KEYS = [c[0] for c in COLUMNS]
 _TITLE = _KEYS.index("title")
 _WIDTHS = {  # wide enough for the bold header text plus the sort arrow
-    "id": 100, "type": 100, "subject": 110, "issuer": 110, "enterer": 110, "responsible": 110, "due": 92,
+    "id": 100, "type": 100, "subject": 110, "issuer": 110, "enterer": 110, "responsible": 110, "due": 128,
     "days_left": 100, "priority": 76, "status": 84, "progress": 110, "deadline": 150,
 }  # fmt: skip
 _MIN_TITLE_WIDTH = 180

@@ -145,8 +145,7 @@ def test_default_lists(repo):
     types = repo.list_items("task_type")
     assert [t["name"] for t in types] == list(db.DEFAULT_TASK_TYPES) and [t["catalog"] for t in types].count("") == 11
     assert (types[1]["name"], types[1]["catalog"]) == ("ניהול פרויקט", "engineering_project")
-    for table in ("subject", "project"):
-        assert repo.list_items(table) == []
+    assert repo.list_items("subject") == []
     first = repo.list_items("priority")[0]
     assert set(first) == {"id", "name", "sort", "archived"}
     assert set(repo.list_items("status")[0]) == {"id", "name", "sort", "archived", "kind", "recurring"}
@@ -173,32 +172,31 @@ def test_add_status_needs_a_valid_kind(repo):
     assert [s["name"] for s in repo.list_items("status")][-1] == "בבדיקה"
 
 
-def test_project_folder_is_stored_trimmed(repo):
-    pid = repo.add_item("project", "פרויקט", folder="  C:\\Work\\Project  ")
-    assert repo.list_items("project")[0]["folder"] == "C:\\Work\\Project"
-    repo.update_item("project", pid, folder="")
-    assert repo.list_items("project")[0]["folder"] == ""
-    assert repo.list_items("project")[0]["id"] == pid
-    other = repo.add_item("project", "בלי תיקייה")
-    assert next(p for p in repo.list_items("project") if p["id"] == other)["folder"] == ""
+def test_there_is_no_project_list_any_more(repo):
+    assert LOOKUPS == ("subject", "task_type", "priority", "status")
+    for call in (lambda: repo.list_items("project"), lambda: repo.add_item("project", "x"),
+                 lambda: repo.usage_count("project", 1), lambda: repo.usage_counts("project"),
+                 lambda: repo.delete_item("project", 1)):  # fmt: skip
+        with pytest.raises(ValueError):
+            call()
 
 
 def test_unknown_extras_are_a_programming_error_not_a_user_error(repo):
     with pytest.raises(ValueError):
         repo.add_item("subject", "x", folder="C:\\")
     with pytest.raises(ValueError):
-        repo.add_item("project", "x", kind="done")
+        repo.add_item("subject", "x", kind="done")
     with pytest.raises(ValueError):
         repo.update_item("subject", repo.add_item("subject", "y"), sort=9)
 
 
 @pytest.mark.parametrize("name", ["", "   ", "\t\n", None])
 def test_blank_names_are_refused_everywhere(repo, name):
-    assert errors(repo.add_item, "project", name) == "השם הוא שדה חובה"
+    assert errors(repo.add_item, "subject", name) == "השם הוא שדה חובה"
     errors(repo.add_person, name)
     sid = repo.add_item("subject", "נושא")
     errors(repo.add_subtopic, sid, name)
-    assert repo.list_items("project") == [] and repo.list_people() == [] and repo.list_subtopics() == []
+    assert len(repo.list_items("subject")) == 1 and repo.list_people() == [] and repo.list_subtopics() == []
 
 
 def test_duplicate_names_are_refused_in_every_list(repo):
@@ -213,9 +211,9 @@ def test_duplicate_names_are_refused_in_every_list(repo):
 
 
 def test_duplicate_names_ignore_latin_case_and_the_same_name_may_live_in_two_lists(repo):
-    repo.add_item("project", "Alpha")
-    assert errors(repo.add_item, "project", "ALPHA") == "שם זה כבר קיים"
-    repo.add_item("subject", "Alpha")  # a different list
+    repo.add_item("subject", "Alpha")
+    assert errors(repo.add_item, "subject", "ALPHA") == "שם זה כבר קיים"
+    repo.add_item("priority", "Alpha")  # a different list
 
 
 def test_an_archived_item_still_reserves_its_name(repo):
@@ -337,12 +335,12 @@ def test_archiving_hides_items_but_keeps_them(repo):
 
 
 def test_an_item_in_use_can_be_archived_and_stays_on_its_tasks(repo):
-    pid = repo.add_item("project", "פרויקט")
-    tid = new_task(repo, project_id=pid)
-    assert repo.usage_count("project", pid) == 1
-    repo.set_archived("project", pid, True)
-    assert repo.all_tasks(TODAY)[0].project_name == "פרויקט"
-    assert repo.get_task(tid)["project_id"] == pid
+    sid = repo.add_item("subject", "נושא")
+    tid = new_task(repo, subject_id=sid)
+    assert repo.usage_count("subject", sid) == 1
+    repo.set_archived("subject", sid, True)
+    assert repo.all_tasks(TODAY)[0].subject_name == "נושא"
+    assert repo.get_task(tid)["subject_id"] == sid
 
 
 def names(repo, table, **kw):
@@ -409,7 +407,6 @@ def test_move_status_and_priority_change_the_ranks_used_by_the_dashboard(repo):
 def test_usage_count_for_every_kind_of_reference(repo):
     ids = {
         "subject": repo.add_item("subject", "נושא"),
-        "project": repo.add_item("project", "פרויקט"),
         "task_type": repo.list_items("task_type")[0]["id"],
         "priority": repo.list_items("priority")[0]["id"],
         "status": status_id(repo, "waiting"),
@@ -418,11 +415,11 @@ def test_usage_count_for_every_kind_of_reference(repo):
     for table, item_id in ids.items():
         assert repo.usage_count(table, item_id) == 0
     new_task(
-        repo, subject_id=ids["subject"], subtopic_id=ids["subtopic"], project_id=ids["project"],
+        repo, subject_id=ids["subject"], subtopic_id=ids["subtopic"],
         type_id=ids["task_type"], priority_id=ids["priority"], status_id=ids["status"],
     )  # fmt: skip
-    new_task(repo, project_id=ids["project"], status_id=ids["status"])
-    expected = {"project": 2, "status": 2}
+    new_task(repo, status_id=ids["status"])
+    expected = {"status": 2}
     for table, item_id in ids.items():
         assert repo.usage_count(table, item_id) == expected.get(table, 1), table
 
@@ -444,10 +441,10 @@ def test_usage_count_of_a_person_counts_each_task_once(repo):
 
 
 def test_usage_count_includes_archived_tasks_and_refuses_unknown_tables(repo):
-    pid = repo.add_item("project", "פרויקט")
-    tid = new_task(repo, project_id=pid)
+    sid = repo.add_item("subject", "נושא")
+    tid = new_task(repo, subject_id=sid)
     repo.set_task_archived(tid, True)
-    assert repo.usage_count("project", pid) == 1
+    assert repo.usage_count("subject", sid) == 1
     with pytest.raises(ValueError):
         repo.usage_count("setting", 1)
 
@@ -456,65 +453,69 @@ def count(repo, table):
     return repo.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
 
 
-def test_deleting_archived_tasks_removes_them_with_their_steps_and_documents(repo):
+def test_deleting_tasks_removes_them_with_their_steps_and_documents(repo):
     person = repo.add_person("דנה")
     steps = [{"title": "שלב", "documents": [r"C:\docs\a.docx"]}, {"title": "עוד שלב"}]
-    gone = new_task(repo, "ישנה", participants=[person], steps=steps)
+    gone = new_task(repo, "ישנה", participants=[person], steps=steps, responsible_id=person)
     kept = new_task(repo, "פעילה", participants=[person], steps=steps)
     other = new_task(repo, "בארכיון אחר")
     for task_id in (gone, other):
         repo.set_task_archived(task_id, True)
-    assert repo.delete_archived_tasks([gone]) == 1
+    with repo.conn:
+        repo.conn.execute("INSERT INTO person_task_order (person_id, task_id, position) VALUES (?, ?, 1)", (person, gone))
+    assert repo.delete_tasks([gone]) == 1
     assert {t.id for t in repo.all_tasks(TODAY)} == {kept, other}
     assert (count(repo, "task"), count(repo, "task_person"), count(repo, "task_step")) == (2, 1, 2)
     assert count(repo, "step_document") == 1  # the documents of the deleted task went with its steps
+    assert count(repo, "person_task_order") == 0  # so did its place in the order a person set
     assert [p["name"] for p in repo.list_people()] == ["דנה"]  # people and lookups stay
 
 
-def test_deleting_archived_tasks_never_touches_a_task_that_is_not_archived(repo):
+def test_tasks_can_be_deleted_whether_or_not_they_are_archived(repo):
     active = new_task(repo, "פעילה", steps=[{"title": "שלב"}])
     archived = new_task(repo, "ישנה")
+    third = new_task(repo, "שלישית")
     repo.set_task_archived(archived, True)
-    assert repo.delete_archived_tasks([active, archived, 999]) == 1  # 999 does not exist: ignored
-    assert repo.delete_archived_tasks([active]) == 0
-    assert repo.delete_archived_tasks([]) == 0
-    assert repo.get_task(active)["steps"][0]["title"] == "שלב"
-    assert count(repo, "task") == 1
+    assert repo.delete_tasks([active, archived, 999]) == 2  # 999 does not exist: ignored
+    assert repo.delete_tasks([active]) == 0  # already gone
+    assert repo.delete_tasks([]) == 0
+    assert [r.id for r in repo.all_tasks(TODAY)] == [third]
+    assert count(repo, "task_step") == 0
 
 
-def test_a_task_restored_from_the_archive_can_no_longer_be_deleted_for_good(repo):
-    task_id = new_task(repo)
-    repo.set_task_archived(task_id, True)
-    repo.set_task_archived(task_id, False)
-    assert repo.delete_archived_tasks([task_id]) == 0
-    assert count(repo, "task") == 1
-
-
-def test_deleting_archived_tasks_marks_the_workspace_changed_only_when_something_went(repo):
+def test_deleting_tasks_marks_the_workspace_changed_only_when_something_went(repo):
     task_id = new_task(repo)
     repo.dirty = False
-    assert repo.delete_archived_tasks([task_id]) == 0
+    assert repo.delete_tasks([999]) == 0
     assert not repo.dirty
-    repo.set_task_archived(task_id, True)
-    repo.dirty = False
-    assert repo.delete_archived_tasks([task_id]) == 1
+    assert repo.delete_tasks([task_id, task_id]) == 1  # a repeated number is deleted once
     assert repo.dirty
+
+
+def test_deleting_tasks_is_all_or_nothing(repo):
+    ids = [new_task(repo, f"משימה {i}", steps=[{"title": "שלב"}]) for i in range(3)]
+    with repo.conn:
+        repo.conn.execute(
+            f"CREATE TRIGGER stop BEFORE DELETE ON task WHEN old.id = {ids[2]} BEGIN SELECT RAISE(ABORT, 'no'); END"
+        )
+    with pytest.raises(sqlite3.DatabaseError):
+        repo.delete_tasks(ids)
+    assert [r.id for r in repo.all_tasks(TODAY)] == ids and count(repo, "task_step") == 3
 
 
 def test_usage_counts_of_a_whole_list_equal_the_usage_count_of_each_item(repo):
     subject = repo.add_item("subject", "נושא")
     spare = repo.add_item("subject", "נושא שאין בו משימות")
     subtopic = repo.add_subtopic(subject, "תת")
-    project = repo.add_item("project", "פרויקט")
     p, q, r, unused = (repo.add_person(name) for name in ("דנה", "נועם", "רות", "ללא משימות"))
     waiting = status_id(repo, "waiting")
     new_task(repo, "א", responsible_id=p, issuer_id=p, enterer_id=p, participants=[q], subject_id=subject,
-             subtopic_id=subtopic, project_id=project, status_id=waiting)  # fmt: skip
-    new_task(repo, "ב", issuer_id=q, participants=[p, r], project_id=project)
+             subtopic_id=subtopic, status_id=waiting)  # fmt: skip
+    new_task(repo, "ב", issuer_id=q, participants=[p, r], status_id=waiting)
     archived = new_task(repo, "ג", responsible_id=r, subject_id=subject)
     repo.set_task_archived(archived, True)
     new_task(repo, "ללא הפניות")
-    assert repo.usage_counts("project") == {project: 2}
+    assert repo.usage_counts("status")[waiting] == 2
     assert repo.usage_counts("subtopic") == {subtopic: 1}
     assert repo.usage_counts("subject") == {subject: 2}  # an archived task counts; an unused item is absent
     assert repo.usage_counts("person") == {p: 2, q: 2, r: 2}  # every role of one task counts that task once
@@ -538,10 +539,231 @@ def test_usage_counts_refuse_an_unknown_table_and_ask_for_one_query(repo):
             repo.usage_counts(table)
     statements = []
     repo.conn.set_trace_callback(statements.append)
-    for table in ("person", "project", "subtopic"):
+    for table in ("person", "subject", "subtopic"):
         repo.usage_counts(table)
     repo.conn.set_trace_callback(None)
     assert len(statements) == 3
+
+
+# ------------------------------------------------------------------------------------------ deleting list items
+
+
+def task_of(repo, task_id):
+    return repo.get_task(task_id)
+
+
+def test_deleting_an_unused_item_of_every_list_changes_no_task(repo):
+    task = new_task(repo, "לא קשורה")
+    subject = repo.add_item("subject", "נושא")
+    ids = {
+        "subject": subject,
+        "subtopic": repo.add_subtopic(subject, "תת"),
+        "task_type": repo.add_item("task_type", "סוג"),
+        "priority": repo.add_item("priority", "דחיפות"),
+        "status": status_id(repo, "waiting"),
+        "person": repo.add_person("דנה"),
+    }
+    for table in ("subtopic", "subject", "task_type", "priority", "status", "person"):
+        assert repo.delete_item(table, ids[table]) == 0, table  # an unused status needs no replacement
+        assert errors(repo.delete_item, table, ids[table]) == "הפריט לא נמצא"  # it is really gone
+    assert repo.list_people(include_archived=True) == [] and repo.list_subtopics(include_archived=True) == []
+    assert repo.list_items("subject", include_archived=True) == []
+    assert "ממתין לאישור" not in names(repo, "status", include_archived=True)
+    assert [r.id for r in repo.all_tasks(TODAY)] == [task]
+
+
+def test_deleting_a_subject_takes_its_subtopics_and_empties_the_field_of_its_tasks(repo):
+    subject, other = repo.add_item("subject", "נושא"), repo.add_item("subject", "אחר")
+    sub, sub2 = repo.add_subtopic(subject, "תת"), repo.add_subtopic(subject, "עוד")
+    foreign = repo.add_subtopic(other, "של אחר")
+    person = repo.add_person("דנה")
+    a = new_task(repo, "א", subject_id=subject, subtopic_id=sub, responsible_id=person, description="תיאור")
+    b = new_task(repo, "ב", subject_id=subject)
+    c = new_task(repo, "ג", subject_id=other, subtopic_id=foreign)
+    repo.set_task_archived(b, True)  # an archived task is changed too
+    assert repo.usage_count("subject", subject) == 2
+    assert repo.delete_item("subject", subject) == 2
+    assert names(repo, "subject", include_archived=True) == ["אחר"]
+    assert [t["name"] for t in repo.list_subtopics(include_archived=True)] == ["של אחר"]
+    for task_id in (a, b):
+        task = repo.get_task(task_id)
+        assert (task["subject_id"], task["subtopic_id"]) == (None, None)
+    kept = repo.get_task(a)
+    assert (kept["title"], kept["description"], kept["responsible_id"]) == ("א", "תיאור", person)
+    assert repo.get_task(b)["archived_at"] is not None
+    assert (repo.get_task(c)["subject_id"], repo.get_task(c)["subtopic_id"]) == (other, foreign)
+    assert sub2 not in [t["id"] for t in repo.list_subtopics(include_archived=True)]
+
+
+def test_deleting_a_subject_with_only_subtopics_and_archived_ones(repo):
+    subject = repo.add_item("subject", "נושא")
+    sub = repo.add_subtopic(subject, "תת")
+    repo.set_subtopic_archived(sub, True)
+    assert repo.delete_item("subject", subject) == 0
+    assert repo.list_subtopics(include_archived=True) == []
+
+
+def test_deleting_a_subtopic_keeps_the_subject_of_its_tasks(repo):
+    subject = repo.add_item("subject", "נושא")
+    sub, spare = repo.add_subtopic(subject, "תת"), repo.add_subtopic(subject, "אחר")
+    task_id = new_task(repo, "א", subtopic_id=sub)
+    assert repo.delete_item("subtopic", sub) == 1
+    task = repo.get_task(task_id)
+    assert (task["subject_id"], task["subtopic_id"]) == (subject, None)
+    assert [t["id"] for t in repo.list_subtopics()] == [spare]
+
+
+def test_deleting_a_priority_leaves_its_tasks_without_one(repo):
+    first, second = repo.list_items("priority")[0]["id"], repo.list_items("priority")[1]["id"]
+    a = new_task(repo, "א", priority_id=first)
+    b = new_task(repo, "ב", priority_id=second)
+    assert repo.delete_item("priority", first) == 1
+    assert repo.get_task(a)["priority_id"] is None and repo.get_task(b)["priority_id"] == second
+    assert {r.id: r.priority_rank for r in repo.all_tasks(TODAY)}[a] == 9999  # as any task without one
+    assert first not in [i["id"] for i in repo.list_items("priority", include_archived=True)]
+
+
+def test_deleting_a_task_type_takes_its_default_steps_and_never_a_file(repo, tmp_path):
+    kept_type, doomed = repo.list_items("task_type")[0]["id"], repo.add_item("task_type", "לפרק")
+    repo.set_type_steps(doomed, ["א", "ב"])
+    repo.set_type_steps(kept_type, ["ג"])
+    format_file = tmp_path / "טופס.docx"
+    format_file.write_text("x", encoding="utf-8")
+    with repo.conn:
+        step = repo.conn.execute("SELECT id FROM task_type_step WHERE type_id = ?", (doomed,)).fetchone()[0]
+        repo.conn.execute(
+            "INSERT INTO type_step_format (type_step_id, position, rel_path) VALUES (?, 1, ?)", (step, "טופס.docx")
+        )
+    task_id = new_task(repo, "א", type_id=doomed, steps=[{"title": "שלב משלו"}])
+    assert repo.usage_count("task_type", doomed) == 1
+    assert repo.delete_item("task_type", doomed) == 1
+    assert repo.get_task(task_id)["type_id"] is None
+    assert [s["title"] for s in repo.get_task(task_id)["steps"]] == ["שלב משלו"]  # its own steps stay
+    assert repo.type_steps(doomed) == [] and repo.type_steps(kept_type) == ["ג"]
+    assert count(repo, "type_step_format") == 0  # only the database rows go
+    assert format_file.read_text(encoding="utf-8") == "x"
+    assert doomed not in [t["id"] for t in repo.list_items("task_type", include_archived=True)]
+
+
+def test_deleting_a_person_removes_them_from_every_role(repo):
+    p, q = repo.add_person("דנה"), repo.add_person("נועם")
+    a = new_task(repo, "א", responsible_id=p, issuer_id=q, enterer_id=p, participants=[p, q])
+    b = new_task(repo, "ב", issuer_id=p, participants=[q])
+    c = new_task(repo, "ג", responsible_id=q, participants=[p])
+    d = new_task(repo, "ד", responsible_id=q, enterer_id=q)
+    repo.set_task_archived(c, True)
+    with repo.conn:
+        repo.conn.execute("INSERT INTO person_task_order (person_id, task_id, position) VALUES (?, ?, 1)", (p, a))
+    assert repo.usage_count("person", p) == 3
+    assert repo.delete_item("person", p) == 3
+    assert [x["name"] for x in repo.list_people(include_archived=True)] == ["נועם"]
+    task = repo.get_task(a)
+    assert (task["responsible_id"], task["issuer_id"], task["enterer_id"], task["participants"]) == (None, q, None, [q])
+    assert (repo.get_task(b)["issuer_id"], repo.get_task(b)["participants"]) == (None, [q])
+    assert (repo.get_task(c)["responsible_id"], repo.get_task(c)["participants"]) == (q, [])
+    assert (repo.get_task(d)["responsible_id"], repo.get_task(d)["enterer_id"]) == (q, q)
+    assert count(repo, "person_task_order") == 0 and count(repo, "task") == 4
+    assert repo.usage_count("person", q) == 4
+
+
+def test_deleting_an_item_stamps_the_tasks_it_changed_only(repo, monkeypatch):
+    monkeypatch.setattr(repo_module, "_now", lambda: "2026-01-01T08:00:00")
+    sid = repo.add_item("subject", "נושא")
+    used, untouched = new_task(repo, "א", subject_id=sid), new_task(repo, "ב")
+    monkeypatch.setattr(repo_module, "_now", lambda: "2026-02-02T09:00:00")
+    repo.delete_item("subject", sid)
+    assert repo.get_task(used)["updated_at"] == "2026-02-02T09:00:00"
+    assert repo.get_task(untouched)["updated_at"] == "2026-01-01T08:00:00"
+
+
+def test_a_used_status_needs_another_active_status_to_move_its_tasks_to(repo):
+    waiting, working = status_id(repo, "waiting"), status_id(repo, "in_progress")
+    a = new_task(repo, "א", status_id=waiting)
+    b = new_task(repo, "ב", status_id=waiting)
+    c = new_task(repo, "ג", status_id=working)
+    repo.set_task_archived(b, True)
+    assert repo.usage_count("status", waiting) == 2
+    assert "סטטוס אחר" in errors(repo.delete_item, "status", waiting)  # no replacement given
+    assert "סטטוס אחר" in errors(repo.delete_item, "status", waiting, 999)  # one that does not exist
+    assert "סטטוס אחר" in errors(repo.delete_item, "status", waiting, waiting)  # itself
+    repo.set_archived("status", working, True)
+    assert "סטטוס אחר" in errors(repo.delete_item, "status", waiting, working)  # an archived one
+    repo.set_archived("status", working, False)
+    assert [repo.get_task(i)["status_id"] for i in (a, b, c)] == [waiting, waiting, working]  # nothing changed
+    assert waiting in [s["id"] for s in repo.list_items("status")]
+    assert repo.delete_item("status", waiting, working) == 2
+    assert [repo.get_task(i)["status_id"] for i in (a, b, c)] == [working] * 3
+    assert waiting not in [s["id"] for s in repo.list_items("status", include_archived=True)]
+    assert repo.get_task(b)["archived_at"] is not None
+
+
+def test_moving_tasks_to_a_done_status_sets_the_completion_date_and_away_from_it_clears_it(repo):
+    done, working = status_id(repo, "done"), status_id(repo, "in_progress")
+    extra_done = repo.add_item("status", "הסתיים", kind="done")  # so that the original may go
+    a = new_task(repo, "א", status_id=working)
+    b = new_task(repo, "ב", status_id=done, completed_date="2026-03-03")
+    c = new_task(repo, "ג", status_id=done)
+    repo.delete_item("status", working, extra_done)
+    assert repo.get_task(a)["completed_date"] == date.today().isoformat()
+    repo.delete_item("status", done, extra_done)
+    assert repo.get_task(b)["completed_date"] == "2026-03-03"  # done to done: the date stays
+    assert repo.get_task(c)["completed_date"] is not None
+    open_status = status_id(repo, "waiting")
+    repo.add_item("status", "סיום", kind="done")  # a done status stays, so extra_done may go
+    repo.delete_item("status", extra_done, open_status)
+    assert [repo.get_task(i)["completed_date"] for i in (a, b, c)] == [None] * 3
+    assert {repo.get_task(i)["status_id"] for i in (a, b, c)} == {open_status}
+
+
+def test_the_last_active_done_or_not_started_status_can_never_be_deleted(repo):
+    done, not_started = status_id(repo, "done"), status_id(repo, "not_started")
+    task_id = new_task(repo, "א", status_id=done)
+    other = status_id(repo, "waiting")
+    assert 'מסוג "הושלם"' in errors(repo.delete_item, "status", done)
+    assert 'מסוג "הושלם"' in errors(repo.delete_item, "status", done, other)  # nor with a replacement
+    assert 'מסוג "טרם החל"' in errors(repo.delete_item, "status", not_started)
+    assert 'מסוג "טרם החל"' in errors(repo.ensure_deletable, "status", not_started)
+    repo.ensure_deletable("status", other)  # no error: it is deletable
+    assert repo.get_task(task_id)["status_id"] == done
+    second = repo.add_item("status", "הסתיים", kind="done")
+    repo.delete_item("status", done, second)  # now another active one of its kind remains
+    assert repo.get_task(task_id)["status_id"] == second
+    assert 'מסוג "הושלם"' in errors(repo.delete_item, "status", second)  # and now it is the last one
+    repo.add_item("status", "סיום", kind="done")
+    repo.set_archived("status", second, True)
+    repo.delete_item("status", second, other)  # an archived status is not "the last active one"
+    assert repo.get_task(task_id)["status_id"] == other
+
+
+def test_ensure_deletable_checks_the_item_and_the_table(repo):
+    assert errors(repo.ensure_deletable, "person", 999) == "הפריט לא נמצא"
+    for table in ("project", "task", "setting", "", "person; DROP TABLE task"):
+        with pytest.raises(ValueError):
+            repo.ensure_deletable(table, 1)
+        with pytest.raises(ValueError):
+            repo.delete_item(table, 1)
+    assert count(repo, "task") == 0 and repo.list_people() == []
+
+
+def test_a_failed_deletion_changes_nothing(repo):
+    p = repo.add_person("דנה")
+    sid = repo.add_item("subject", "נושא")
+    sub = repo.add_subtopic(sid, "תת")
+    waiting, working = status_id(repo, "waiting"), status_id(repo, "in_progress")
+    a = new_task(repo, "א", responsible_id=p, participants=[p], subject_id=sid, subtopic_id=sub, status_id=waiting)
+    before = repo.get_task(a)
+    with repo.conn:
+        for table in ("person", "subtopic", "subject", "status"):
+            repo.conn.execute(
+                f"CREATE TRIGGER stop_{table} BEFORE DELETE ON {table} BEGIN SELECT RAISE(ABORT, 'no'); END"
+            )
+    for table, item_id, args in (("person", p, ()), ("subject", sid, ()), ("status", waiting, (working,))):
+        with pytest.raises(sqlite3.DatabaseError):
+            repo.delete_item(table, item_id, *args)
+        assert repo.get_task(a) == before, table  # the tasks were not touched either
+        assert not repo.conn.in_transaction
+    assert [x["id"] for x in repo.list_people()] == [p] and [t["id"] for t in repo.list_subtopics()] == [sub]
+    assert repo.dirty is True  # from the set-up writes: the failed deletions added nothing
 
 
 # ------------------------------------------------------------------------------------------ subtopics
@@ -696,14 +918,44 @@ def test_minimal_task(repo, monkeypatch):
     assert task["status_id"] == status_id(repo, "not_started")  # the first status of the list
     assert (task["description"], task["notes"], task["folder"]) == ("", "", "")
     for column in ("type_id", "subject_id", "subtopic_id", "project_id", "issuer_id", "enterer_id",
-                   "responsible_id", "priority_id", "received_date", "start_date", "original_due", "current_due", "completed_date",
-                   "archived_at"):  # fmt: skip
+                   "responsible_id", "priority_id", "received_date", "start_date", "original_due", "current_due",
+                   "completed_date", "archived_at"):  # fmt: skip
         assert task[column] is None, column
     assert task["created_at"] == task["updated_at"] == "2026-06-15T09:30:00"
     assert task["participants"] == [] and task["steps"] == []
     assert not {"branch_id", "department_id", "group_id"} & set(task)
     assert tid == 1
     assert new_task(repo, "שנייה") == 2
+
+
+def set_hidden_columns(repo, task_id) -> int:
+    """Fills the three columns that left the program (notes, project, received date) the way an old file has them."""
+    with repo.conn:
+        project = repo.conn.execute("INSERT INTO project (name, sort) VALUES ('פרויקט ישן', 1)").lastrowid
+        repo.conn.execute(
+            "UPDATE task SET notes = 'הערה ישנה', project_id = ?, received_date = '2026-05-01' WHERE id = ?",
+            (project, task_id),
+        )
+    return project
+
+
+def test_a_save_keeps_the_columns_that_left_the_program(repo):
+    tid = new_task(repo, "ישנה", description="תיאור")
+    project = set_hidden_columns(repo, tid)
+    task = repo.get_task(tid)
+    task["title"], task["description"] = "ערוכה", ""
+    repo.save_task(task, [], [])  # also when the data given has none of them at all
+    repo.save_task({"id": tid, "title": "שוב ערוכה"}, [], [])
+    kept = repo.get_task(tid)
+    assert (kept["title"], kept["description"]) == ("שוב ערוכה", "")
+    assert (kept["notes"], kept["project_id"], kept["received_date"]) == ("הערה ישנה", project, "2026-05-01")
+    assert "notes" not in {f.name for f in dataclasses.fields(logic.TaskRow)}
+
+
+def test_a_new_task_has_no_notes_project_or_received_date_even_when_given_some(repo):
+    tid = new_task(repo, "חדשה", notes="x", project_id=1, received_date="2026-05-01")
+    task = repo.get_task(tid)
+    assert (task["notes"], task["project_id"], task["received_date"]) == ("", None, None)
 
 
 @pytest.mark.parametrize("title", ["", "   ", "\n\t", None])
@@ -716,15 +968,14 @@ def test_title_is_required(repo, title):
 def test_every_field_round_trips(repo):
     subject = repo.add_item("subject", "נושא")
     sub = repo.add_subtopic(subject, "תת")
-    project = repo.add_item("project", "פרויקט")
     issuer, resp, other = repo.add_person("נותן"), repo.add_person("אחראי"), repo.add_person("משתתף")
     enterer = repo.add_person("מזין")
     data = {
-        "title": "משימה מלאה", "description": "תיאור\nבשתי שורות", "notes": "הערות", "folder": "  C:\\Work\\משימה ",
-        "type_id": repo.list_items("task_type")[1]["id"], "subject_id": subject, "subtopic_id": sub, "project_id": project,
+        "title": "משימה מלאה", "description": "תיאור\nבשתי שורות", "folder": "  C:\\Work\\משימה ",
+        "type_id": repo.list_items("task_type")[1]["id"], "subject_id": subject, "subtopic_id": sub,
         "issuer_id": issuer, "enterer_id": enterer, "responsible_id": resp,
         "priority_id": repo.list_items("priority")[0]["id"], "status_id": status_id(repo, "in_progress"),
-        "received_date": "2026-05-01", "start_date": "2026-05-02", "original_due": "2026-06-01", "current_due": "2026-06-20",
+        "start_date": "2026-05-02", "original_due": "2026-06-01", "current_due": "2026-06-20",
     }  # fmt: skip
     tid = repo.save_task(data, [other], [{"title": "שלב", "done": True}])
     task = repo.get_task(tid)
@@ -734,12 +985,7 @@ def test_every_field_round_trips(repo):
     assert task["steps"][0]["title"] == "שלב" and task["steps"][0]["done"] is True
     row = repo.all_tasks(TODAY)[0]
     assert (row.issuer_name, row.enterer_name, row.responsible_name) == ("נותן", "מזין", "אחראי")
-    assert (row.subject_name, row.subtopic_name, row.project_name, row.priority_name) == (
-        "נושא",
-        "תת",
-        "פרויקט",
-        "מיידי",
-    )
+    assert (row.subject_name, row.subtopic_name, row.priority_name) == ("נושא", "תת", "מיידי")
 
 
 def test_unknown_keys_in_data_are_ignored_so_a_loaded_task_can_be_saved_back(repo):
@@ -785,10 +1031,9 @@ def test_a_failed_save_changes_nothing(repo):
 
 
 DATE_LABELS = {
-    "received_date": "תאריך קבלת המשימה",
     "start_date": "תאריך התחלה",
     "original_due": "מועד יעד מקורי",
-    "current_due": "מועד יעד נוכחי",
+    "current_due": 'מועד יעד (תג"ב)',
     "completed_date": "תאריך השלמה",
 }
 
@@ -802,7 +1047,7 @@ def test_invalid_dates_are_refused_with_the_field_name(repo, column, bad):
     assert repo.all_tasks(TODAY) == []
 
 
-@pytest.mark.parametrize("column", ["received_date", "start_date", "current_due"])
+@pytest.mark.parametrize("column", ["start_date", "current_due"])
 def test_dates_are_normalised_to_iso(repo, column):
     for given in ("10/12/2026", "2026-12-10", " 10.12.2026 ", date(2026, 12, 10)):
         tid = new_task(repo, "x", **{column: given})
@@ -811,11 +1056,9 @@ def test_dates_are_normalised_to_iso(repo, column):
 
 @pytest.mark.parametrize("empty", [None, "", "   "])
 def test_empty_dates_mean_no_date(repo, empty):
-    tid = new_task(repo, "x", received_date=empty, start_date=empty, original_due=empty, current_due=empty)
+    tid = new_task(repo, "x", start_date=empty, original_due=empty, current_due=empty)
     task = repo.get_task(tid)
-    assert (task["received_date"], task["start_date"], task["original_due"], task["current_due"]) == (
-        None,
-    ) * 4
+    assert (task["start_date"], task["original_due"], task["current_due"]) == (None,) * 3
 
 
 def test_original_due_is_taken_from_the_first_current_due(repo):
@@ -922,7 +1165,7 @@ def test_missing_status_defaults_to_the_first_active_status(repo):
 # ------------------------------------------------------------------------------------------ save_task: references
 
 
-@pytest.mark.parametrize("column", ["type_id", "subject_id", "subtopic_id", "project_id", "issuer_id", "enterer_id",
+@pytest.mark.parametrize("column", ["type_id", "subject_id", "subtopic_id", "issuer_id", "enterer_id",
                                     "responsible_id", "priority_id", "status_id"])  # fmt: skip
 def test_references_must_exist(repo, column):
     assert errors(repo.save_task, {"title": "x", column: 999}, [], []) == "הפריט שנבחר אינו קיים"
@@ -932,7 +1175,6 @@ def test_references_must_exist(repo, column):
 def test_archived_items_cannot_be_newly_chosen(repo):
     items = {
         "subject_id": repo.add_item("subject", "נושא"),
-        "project_id": repo.add_item("project", "פרויקט"),
         "type_id": repo.list_items("task_type")[0]["id"],
         "priority_id": repo.list_items("priority")[0]["id"],
         "status_id": status_id(repo, "waiting"),
@@ -940,8 +1182,7 @@ def test_archived_items_cannot_be_newly_chosen(repo):
         "enterer_id": repo.add_person("מזין"),
         "responsible_id": repo.add_person("אחראי"),
     }
-    tables = {"subject_id": "subject", "project_id": "project", "type_id": "task_type",
-              "priority_id": "priority", "status_id": "status"}  # fmt: skip
+    tables = {"subject_id": "subject", "type_id": "task_type", "priority_id": "priority", "status_id": "status"}
     for column, item_id in items.items():
         if column in tables:
             repo.set_archived(tables[column], item_id, True)
@@ -968,7 +1209,6 @@ def test_archived_subtopic_and_participant_cannot_be_newly_chosen(repo):
 
 
 def test_archived_items_may_stay_on_an_existing_task(repo):
-    project = repo.add_item("project", "פרויקט")
     resp, part, enterer = repo.add_person("אחראי"), repo.add_person("משתתף"), repo.add_person("מזין")
     waiting = status_id(repo, "waiting")
     subject = repo.add_item("subject", "נושא")
@@ -977,14 +1217,13 @@ def test_archived_items_may_stay_on_an_existing_task(repo):
         repo,
         "x",
         participants=[part],
-        project_id=project,
         enterer_id=enterer,
         responsible_id=resp,
         status_id=waiting,
         subject_id=subject,
         subtopic_id=sub,
     )
-    repo.set_archived("project", project, True)
+    repo.set_archived("subject", subject, True)
     repo.set_person_archived(resp, True)
     repo.set_person_archived(part, True)
     repo.set_person_archived(enterer, True)
@@ -994,9 +1233,9 @@ def test_archived_items_may_stay_on_an_existing_task(repo):
     task["title"] = "נערכה"
     repo.save_task(task, task["participants"], task["steps"])  # nothing newly chosen: fine
     saved = repo.get_task(tid)
-    assert (saved["title"], saved["project_id"], saved["responsible_id"], saved["status_id"]) == (
+    assert (saved["title"], saved["subject_id"], saved["responsible_id"], saved["status_id"]) == (
         "נערכה",
-        project,
+        subject,
         resp,
         waiting,
     )
@@ -1005,15 +1244,15 @@ def test_archived_items_may_stay_on_an_existing_task(repo):
 
 
 def test_moving_away_from_an_archived_item_and_back_is_a_new_choice(repo):
-    p1, p2 = repo.add_item("project", "א"), repo.add_item("project", "ב")
-    tid = new_task(repo, "x", project_id=p1)
-    repo.set_archived("project", p1, True)
+    p1, p2 = repo.add_item("subject", "א"), repo.add_item("subject", "ב")
+    tid = new_task(repo, "x", subject_id=p1)
+    repo.set_archived("subject", p1, True)
     task = repo.get_task(tid)
-    task["project_id"] = p2
+    task["subject_id"] = p2
     repo.save_task(task, [], [])
-    task["project_id"] = p1
+    task["subject_id"] = p1
     assert errors(repo.save_task, task, [], []) == "לא ניתן לבחור פריט שהועבר לארכיון"
-    assert repo.get_task(tid)["project_id"] == p2
+    assert repo.get_task(tid)["subject_id"] == p2
 
 
 def test_a_subtopic_fills_in_its_subject_and_must_match_it(repo):
@@ -1424,7 +1663,8 @@ def test_the_next_step_due_comes_with_the_one_query_of_all_tasks(repo):
         rows = repo.all_tasks(TODAY, warn_days=3)  # (the number of days is a setting: one more query)
     finally:
         repo.conn.set_trace_callback(None)
-    assert len(rows) == 30 and len(statements) == 1
+    # the additional participants are one query and the tasks (with the next step due date) the other: never one per task
+    assert len(rows) == 30 and len(statements) == 2
     assert rows[0].next_step_due == "2026-07-01" and rows[29].next_step_due == "2026-07-02"
 
 
@@ -1494,11 +1734,13 @@ def test_archiving_tasks(repo, monkeypatch):
     assert errors(repo.set_task_archived, 999, True) == "המשימה לא נמצאה"
 
 
-def test_the_only_way_to_delete_a_task_is_to_delete_it_from_the_archive(repo):
+def test_the_only_ways_to_delete_are_whole_tasks_and_items_of_the_lists(repo):
     assert [n for n in dir(repo) if n.startswith(("delete", "remove"))] == [
-        "delete_archived_tasks",
+        "delete_item",
+        "delete_tasks",
         "remove_step_format",  # the row of a format of a default step: no task and no file
     ]
+    assert "delete_archived_tasks" not in dir(repo)  # any task can be deleted, not only an archived one
 
 
 # ------------------------------------------------------------------------------------------ all_tasks
@@ -1509,24 +1751,18 @@ def test_all_tasks_builds_complete_rows(repo):
     waiting = status_id(repo, "waiting")
     subject = repo.add_item("subject", "נושא")
     sub = repo.add_subtopic(subject, "תת")
-    project = repo.add_item("project", "פרויקט")
-    issuer, resp = repo.add_person("נותן"), repo.add_person("אחראי")
+    issuer, resp, member = repo.add_person("נותן"), repo.add_person("אחראי"), repo.add_person("משתתף")
     task_type = repo.list_items("task_type")[3]
     tid = new_task(
-        repo, "מלאה", description="תיאור", notes="הערה", folder="C:\\x", type_id=task_type["id"], subject_id=subject,
-        subtopic_id=sub, project_id=project, issuer_id=issuer, responsible_id=resp,
-        priority_id=prio[2]["id"], status_id=waiting, received_date="2026-06-01", start_date="2026-06-02",
+        repo, "מלאה", description="תיאור", folder="C:\\x", type_id=task_type["id"], subject_id=subject,
+        subtopic_id=sub, issuer_id=issuer, responsible_id=resp, participants=[member],
+        priority_id=prio[2]["id"], status_id=waiting, start_date="2026-06-02",
         original_due="2026-06-10", current_due="2026-06-17", steps=[{"title": "א", "done": True}, {"title": "ב"}],
     )  # fmt: skip
     (row,) = repo.all_tasks(TODAY)
     assert isinstance(row, logic.TaskRow)
-    assert (row.id, row.title, row.description, row.notes, row.folder) == (
-        tid,
-        "מלאה",
-        "תיאור",
-        "הערה",
-        "C:\\x",
-    )
+    assert (row.id, row.title, row.description, row.folder) == (tid, "מלאה", "תיאור", "C:\\x")
+    assert row.participant_ids == (member,)
     assert (row.type_id, row.type_name) == (task_type["id"], task_type["name"])
     assert (row.subject_id, row.subject_name, row.subtopic_id, row.subtopic_name) == (
         subject,
@@ -1534,7 +1770,6 @@ def test_all_tasks_builds_complete_rows(repo):
         sub,
         "תת",
     )
-    assert (row.project_id, row.project_name) == (project, "פרויקט")
     assert (row.issuer_id, row.issuer_name, row.responsible_id, row.responsible_name) == (
         issuer,
         "נותן",
@@ -1552,8 +1787,7 @@ def test_all_tasks_builds_complete_rows(repo):
         "waiting",
         2,
     )
-    assert (row.received_date, row.start_date, row.original_due, row.current_due) == (
-        "2026-06-01",
+    assert (row.start_date, row.original_due, row.current_due) == (
         "2026-06-02",
         "2026-06-10",
         "2026-06-17",
@@ -1567,9 +1801,10 @@ def test_all_tasks_builds_complete_rows(repo):
 def test_all_tasks_leaves_unset_references_empty_and_never_none_for_names(repo):
     new_task(repo, "ריקה")
     (row,) = repo.all_tasks(TODAY)
-    for name in ("type_name", "subject_name", "subtopic_name", "project_name", "issuer_name", "enterer_name",
+    for name in ("type_name", "subject_name", "subtopic_name", "issuer_name", "enterer_name",
                  "responsible_name", "priority_name"):  # fmt: skip
         assert getattr(row, name) == ""
+    assert row.participant_ids == ()
     assert (row.priority_rank, row.priority_id, row.responsible_id) == (9999, None, None)
     assert logic.apply_filters([row], logic.Filters(text="ריקה")) == [
         row
@@ -1588,7 +1823,8 @@ def test_all_tasks_uses_one_query_and_derives_with_the_given_or_stored_warning(r
     repo.conn.set_trace_callback(statements.append)
     rows = repo.all_tasks(TODAY, warn_days=3)
     repo.conn.set_trace_callback(None)
-    assert len(statements) == 1 and statements[0].lstrip().upper().startswith("SELECT")
+    # one query for the tasks and one for their additional participants
+    assert len(statements) == 2 and all(s.lstrip().upper().startswith("SELECT") for s in statements)
     assert [r.deadline for r in rows] == ["soon", "soon", "ok", "overdue"]
     assert [r.deadline for r in repo.all_tasks(TODAY, warn_days=0)] == ["soon", "ok", "ok", "overdue"]
     repo.set_warn_days(4)
@@ -1619,7 +1855,8 @@ def test_the_task_query_columns_are_the_stored_fields_of_a_task_row_in_order(rep
     columns = [column[0] for column in repo.conn.execute(repo_module._TASK_QUERY).description]
     fields = [field.name for field in dataclasses.fields(logic.TaskRow)]
     assert columns == fields[: len(columns)]
-    assert fields[len(columns) :] == ["progress", "days_left", "deadline"]  # only the derived fields come after
+    # after them: the additional participants (from a second query) and the derived fields
+    assert fields[len(columns) :] == ["participant_ids", "progress", "days_left", "deadline"]
 
 
 def test_all_tasks_marks_archived_with_a_real_bool(repo):
@@ -1743,20 +1980,22 @@ def test_every_committed_write_notifies_once(repo):
     calls = []
     repo.on_change = lambda: calls.append(1)
     assert repo.dirty is False
-    pid = repo.add_item("project", "פרויקט")
+    pid = repo.add_item("subject", "ראשון")
     p = repo.add_person("דנה")
     sid = repo.add_item("subject", "נושא")
-    second, third = repo.add_item("project", "שני"), repo.add_item("project", "שלישי")
+    second, third = repo.add_item("subject", "שני"), repo.add_item("subject", "שלישי")
     writes = [
         lambda: repo.set_setting("x", "1"), lambda: repo.set_warn_days(5), lambda: repo.set_urgent_limit(5),
         lambda: repo.set_urgency_rules(["status"]), lambda: repo.set_workspace_name("שם"),
-        lambda: repo.update_item("project", pid, name="חדש"), lambda: repo.set_archived("project", pid, True),
-        lambda: repo.add_item("project", "רביעי"), lambda: repo.move_item("project", third, -1),
-        lambda: repo.move_item("project", second, +1), lambda: repo.add_subtopic(sid, "תת"),
+        lambda: repo.update_item("subject", pid, name="חדש"), lambda: repo.set_archived("subject", pid, True),
+        lambda: repo.add_item("subject", "רביעי"), lambda: repo.move_item("subject", third, -1),
+        lambda: repo.move_item("subject", second, +1), lambda: repo.add_subtopic(sid, "תת"),
         lambda: repo.update_subtopic(1, "תת חדש"), lambda: repo.set_subtopic_archived(1, True),
         lambda: repo.add_person("נועם"), lambda: repo.update_person(p, name="דנה ב"), lambda: repo.set_person_archived(p, True),
         lambda: repo.set_type_steps(1, ["א"]), lambda: repo.save_task({"title": "x"}, [], [{"title": "שלב"}]),
         lambda: repo.set_step_done(1, True), lambda: repo.set_task_done(1), lambda: repo.set_task_archived(1, True),
+        lambda: repo.delete_tasks([1]), lambda: repo.delete_item("subject", second),
+        lambda: repo.delete_item("person", p),
     ]  # fmt: skip
     calls.clear()
     for number, write in enumerate(writes, 1):
@@ -1771,13 +2010,13 @@ def test_reads_and_refused_writes_do_not_notify(repo):
     tid = new_task(repo, "x")
     calls.clear()
     repo.dirty = False
-    repo.list_items("project")
+    repo.list_items("subject")
     repo.list_people()
     repo.list_subtopics()
     repo.all_tasks(TODAY)
     repo.get_task(tid)
-    repo.usage_count("project", 1)
-    repo.usage_counts("project")
+    repo.usage_count("subject", 1)
+    repo.usage_counts("subject")
     repo.usage_counts("person")
     repo.duplicate_keys()
     repo.task_participants()
@@ -1785,10 +2024,12 @@ def test_reads_and_refused_writes_do_not_notify(repo):
     repo.type_steps(1)
     repo.get_setting("warn_days")
     repo.warn_days()
-    errors(repo.add_item, "project", "")
+    errors(repo.add_item, "subject", "")
     errors(repo.save_task, {"title": ""}, [], [])
     errors(repo.set_warn_days, -5)
-    errors(repo.update_item, "project", 999, name="x")
+    errors(repo.update_item, "subject", 999, name="x")
+    errors(repo.delete_item, "subject", 999)
+    assert repo.delete_tasks([]) == 0 and repo.delete_tasks([999]) == 0
     repo.move_item("priority", repo.list_items("priority")[0]["id"], -1)  # already first: no change
     assert calls == []
     assert repo.dirty is False
@@ -1796,7 +2037,7 @@ def test_reads_and_refused_writes_do_not_notify(repo):
 
 def test_a_repo_without_a_callback_works(ws):
     assert ws.repo.on_change is None
-    ws.repo.add_item("project", "x")
+    ws.repo.add_item("subject", "x")
     assert ws.repo.dirty
 
 
@@ -1804,9 +2045,9 @@ def test_transaction_commits_everything_at_once_and_notifies_once(repo):
     calls = []
     repo.on_change = lambda: calls.append(1)
     with repo.transaction():
-        project = repo.add_item("project", "פרויקט")
+        subject = repo.add_item("subject", "נושא")
         p = repo.add_person("דנה")
-        new_task(repo, "משימה", responsible_id=p, project_id=project)
+        new_task(repo, "משימה", responsible_id=p, subject_id=subject)
         assert calls == []  # nothing is reported before the commit
     assert calls == [1]
     assert repo.dirty
@@ -1818,45 +2059,51 @@ def test_transaction_rolls_back_everything_when_a_step_fails(repo):
     calls = []
     repo.on_change = lambda: calls.append(1)
     with pytest.raises(UserError), repo.transaction():
-        repo.add_item("project", "פרויקט")
+        repo.add_item("subject", "נושא")
         new_task(repo, "משימה")
-        repo.add_item("project", "פרויקט")  # duplicate: the import would stop here
-    assert repo.list_items("project") == [] and repo.all_tasks(TODAY) == []
+        repo.add_item("subject", "נושא")  # duplicate: the import would stop here
+    assert repo.list_items("subject") == [] and repo.all_tasks(TODAY) == []
     assert calls == [] and repo.dirty is False
     assert not repo.conn.in_transaction
-    repo.add_item("project", "אחרי")  # the repository is usable afterwards
+    repo.add_item("subject", "אחרי")  # the repository is usable afterwards
     assert calls == [1]
 
 
 def test_transaction_rolls_back_on_unexpected_errors_too(repo):
     with pytest.raises(RuntimeError), repo.transaction():
-        repo.add_item("project", "פרויקט")
+        repo.add_item("subject", "נושא")
         raise RuntimeError("bug")
-    assert repo.list_items("project") == []
+    assert repo.list_items("subject") == []
 
 
 def test_an_empty_transaction_does_not_count_as_a_change(repo):
     calls = []
     repo.on_change = lambda: calls.append(1)
     with repo.transaction():
-        repo.list_items("project")
+        repo.list_items("subject")
     assert calls == [] and repo.dirty is False
 
 
 def test_each_plain_write_is_its_own_transaction(repo):
-    repo.add_item("project", "א")
+    repo.add_item("subject", "א")
     assert not repo.conn.in_transaction
-    errors(repo.add_item, "project", "א")
+    errors(repo.add_item, "subject", "א")
     assert not repo.conn.in_transaction
-    assert [p["name"] for p in repo.list_items("project")] == ["א"]
+    assert [p["name"] for p in repo.list_items("subject")] == ["א"]
 
 
 def test_writes_that_cannot_happen_are_reported_in_hebrew_and_roll_back(repo):
+    person = repo.add_person("דנה")
+    task = new_task(repo, "משימה", responsible_id=person)
+    repo.dirty = False
     repo.conn.execute("PRAGMA query_only = ON")  # what a write-protected database looks like
-    assert "לשמור" in errors(repo.add_item, "project", "x")
+    assert "לשמור" in errors(repo.add_item, "subject", "x")
     assert "לשמור" in errors(repo.save_task, {"title": "x"}, [], [])
+    assert "לשמור" in errors(repo.delete_item, "person", person)
+    assert "לשמור" in errors(repo.delete_tasks, [task])
     repo.conn.execute("PRAGMA query_only = OFF")
-    assert repo.list_items("project") == [] and repo.all_tasks(TODAY) == []
+    assert repo.list_items("subject") == [] and [r.id for r in repo.all_tasks(TODAY)] == [task]
+    assert [p["id"] for p in repo.list_people()] == [person] and repo.get_task(task)["responsible_id"] == person
     assert repo.dirty is False
 
 
@@ -1873,7 +2120,6 @@ def test_demo_workspace_has_the_documented_shape(demo_ws):
     repo = demo_ws.repo
     assert "נתונים מדומים" in demo_ws.name
     assert len(repo.list_people()) == 14
-    assert len(repo.list_items("project")) == 5
     subjects = repo.list_items("subject")
     assert len(subjects) == 6
     assert all(2 <= len(repo.list_subtopics(s["id"])) <= 3 for s in subjects)
@@ -1902,7 +2148,7 @@ def test_demo_tasks_cover_every_case(demo_ws):
     assert sum(1 for r in rows if r.original_due != r.current_due) >= 5  # postponed deadlines
     assert any(r.responsible_id is None for r in rows) and any(r.issuer_id is None for r in rows)
     assert any(demo_ws.repo.get_task(r.id)["participants"] for r in rows)
-    assert all(r.received_date and r.created_at for r in rows)
+    assert all(r.created_at for r in rows)
     assert all(r.title.strip() for r in rows) and len({r.title for r in rows}) == 80
 
 

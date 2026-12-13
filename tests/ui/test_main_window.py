@@ -101,11 +101,7 @@ def test_the_add_menu_survives_a_theme_switch(window, edits):
 def test_the_import_menu_also_saves_the_template_of_a_task_list(window, dialogs, tmp_path):
     menu = header_menu(window, "ייבוא")
     texts = [a.text() for a in menu.actions()]
-    assert texts == [
-        *ADD_MENU[1:],  # the same words as in the menu of the add button
-        "ייבוא פרויקט ומשימותיו מתבנית...",
-        "שמירת תבנית לייבוא פרויקט...",
-    ]
+    assert texts == ADD_MENU[1:]  # the same words as in the menu of the add button: no project import any more
     target = str(tmp_path / "רשימה.xlsx")
     dialogs.expect("pick_save_file", target)
     dialogs.expect("say")

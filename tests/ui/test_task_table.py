@@ -21,7 +21,7 @@ from manager_ist.ui.task_table import COLUMNS, EMPTY_TEXT, TaskTable
 TODAY = date(2026, 12, 10)
 SPEC_COLUMNS = [
     "מספר משימה", "שם המשימה", "סוג משימה", "נושא", "נותן המשימה", "מזין המשימה", "אחראי משימה",
-    "מועד יעד", "ימים שנותרו", "עדיפות", "סטטוס", "התקדמות", "מצב מועד יעד",
+    'מועד יעד (תג"ב)', "ימים שנותרו", "עדיפות", "סטטוס", "התקדמות", "מצב מועד יעד",
 ]  # fmt: skip
 RUN_START = "\N{RIGHT-TO-LEFT MARK}\N{LEFT-TO-RIGHT EMBEDDING}"  # what ltr() puts before and after a text
 RUN_END = "\N{POP DIRECTIONAL FORMATTING}\N{RIGHT-TO-LEFT MARK}"

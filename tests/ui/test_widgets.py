@@ -17,6 +17,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
     QCalendarWidget,
+    QComboBox,
     QDateEdit,
     QDialogButtonBox,
     QLabel,
@@ -30,7 +31,7 @@ from manager_ist.ui.widgets import LtrLabel, LtrLineEdit, NullableDateEdit, Sear
 
 # The real helpers: the autouse `dialogs` fixture replaces the module attributes during every test.
 real_say, real_ask, real_error, real_choose = widgets.say, widgets.ask, widgets.error, widgets.choose
-real_ask_text = widgets.ask_text
+real_ask_text, real_pick_one = widgets.ask_text, widgets.pick_one
 real_pick_folder, real_pick_open_file, real_pick_open_files, real_pick_save_file = (
     widgets.pick_folder,
     widgets.pick_open_file,
@@ -519,6 +520,46 @@ def test_ask_text_cancel_and_escape_give_none(modal):
     assert real_ask_text(None, "אדם חדש", "שם האדם:") is None
 
 
+def combo_of(box):
+    return box.findChild(QComboBox)
+
+
+def test_pick_one_returns_the_index_of_the_chosen_item(modal):
+    seen = {}
+
+    def answer(box):
+        ok = ok_button(box)
+        seen.update(
+            title=box.windowTitle(), label=box.labelText(), ok=ok.text(), cancel=box.findChild(QDialogButtonBox)
+            .button(QDialogButtonBox.StandardButton.Cancel).text(), flags=box.windowFlags(),
+            items=[combo_of(box).itemText(i) for i in range(combo_of(box).count())],
+            first=combo_of(box).currentIndex(), editable=combo_of(box).isEditable(),
+        )
+        combo_of(box).setCurrentIndex(2)
+        ok.click()
+
+    modal(answer)
+    assert real_pick_one(None, "מחיקת סטטוס", "לאיזה סטטוס להעביר?", ["א", "ב", "ג"], ok="מחיקה והעברה") == 2
+    assert (seen["title"], seen["label"], seen["ok"], seen["cancel"]) == (
+        "מחיקת סטטוס", "לאיזה סטטוס להעביר?", "מחיקה והעברה", "ביטול"
+    )
+    assert seen["items"] == ["א", "ב", "ג"] and seen["first"] == 0 and seen["editable"] is False
+    assert seen["flags"] & Qt.WindowType.WindowMinMaxButtonsHint  # every window can be minimised and maximised
+
+
+def test_pick_one_enter_takes_the_first_item_and_cancel_escape_and_closing_give_none(modal):
+    modal(lambda box: QTest.keyClick(box, Qt.Key.Key_Return))
+    assert real_pick_one(None, "כותרת", "שאלה", ["א", "ב"]) == 0
+    modal(lambda box: (combo_of(box).setCurrentIndex(1), ok_button(box).click()))
+    assert real_pick_one(None, "כותרת", "שאלה", ["א", "ב"]) == 1
+    modal(lambda box: box.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Cancel).click())
+    assert real_pick_one(None, "כותרת", "שאלה", ["א", "ב"]) is None
+    modal(lambda box: QTest.keyClick(box, Qt.Key.Key_Escape))
+    assert real_pick_one(None, "כותרת", "שאלה", ["א", "ב"]) is None
+    modal(lambda box: box.close())
+    assert real_pick_one(None, "כותרת", "שאלה", ["א", "ב"]) is None
+
+
 def test_error_shows_details_only_when_given(modal):
     seen = []
 
@@ -821,17 +862,118 @@ def test_open_folder_denied(qtbot, monkeypatch, tmp_path, dialogs):
     assert opened == []
 
 
-def test_open_folder_on_a_disconnected_drive_is_missing(qtbot, monkeypatch, tmp_path, dialogs):
+def win_error(code: int, name: str = "") -> OSError:
+    """What Windows raises for a failed file call whose Win32 code is `code` (error 5 arrives as PermissionError,
+    errors 2, 3, 53 and 67 as FileNotFoundError: the class alone says nothing)."""
+    cls = {5: PermissionError, 2: FileNotFoundError, 3: FileNotFoundError, 53: FileNotFoundError,
+           67: FileNotFoundError}.get(code, OSError)  # fmt: skip
+    return cls(0, "Win32 error", name or None, code)
+
+
+DENIED_TEXT, MISSING_TEXT, UNAVAILABLE_TEXT = "אין הרשאה", "לא נמצאו", "אינם זמינים"
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        (5, DENIED_TEXT), (65, DENIED_TEXT),  # no permission
+        (1326, DENIED_TEXT), (1219, DENIED_TEXT),  # the server wants other credentials
+        (2, MISSING_TEXT), (3, MISSING_TEXT), (67, MISSING_TEXT),  # the folder or the share is not there
+        (53, UNAVAILABLE_TEXT), (51, UNAVAILABLE_TEXT), (1231, UNAVAILABLE_TEXT),  # the server does not answer
+        (64, UNAVAILABLE_TEXT), (121, UNAVAILABLE_TEXT),
+    ],
+)  # fmt: skip
+@pytest.mark.parametrize("failing_call", ["stat", "scandir"])
+def test_open_folder_tells_the_causes_apart_by_the_win32_code(
+    qtbot, monkeypatch, tmp_path, dialogs, code, expected, failing_call
+):
+    opened = fake_startfile(monkeypatch)
+    dialogs.expect("error")
+    real = getattr(os, failing_call)
+
+    def fail(path, *args, **kwargs):
+        if str(path) == str(tmp_path):
+            raise win_error(code, str(path))
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(widgets.os, failing_call, fail)
+    widgets.open_folder_in_explorer(None, str(tmp_path))
+    qtbot.waitUntil(lambda: bool(dialogs.calls), timeout=5000)
+    text = dialogs.texts("error")[0]
+    assert expected in text and ltr(str(tmp_path)) in text and opened == []
+    for other in {DENIED_TEXT, MISSING_TEXT, UNAVAILABLE_TEXT} - {expected}:
+        assert other not in text  # one cause is named, never two
+    assert "details" not in dialogs.calls[0][2]  # these are not technical failures: no raw text
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (PermissionError(13, "Permission denied"), DENIED_TEXT),  # no Win32 code: the class decides
+        (FileNotFoundError(2, "No such file"), MISSING_TEXT),
+        (NotADirectoryError(20, "Not a directory"), MISSING_TEXT),
+    ],
+)
+def test_open_folder_without_a_win32_code_uses_the_kind_of_the_error(qtbot, monkeypatch, tmp_path, dialogs, error, expected):
     opened = fake_startfile(monkeypatch)
     dialogs.expect("error")
 
-    def offline(path):
-        raise OSError(53, "The network path was not found")
+    def fail(path, *args, **kwargs):
+        raise error
 
-    monkeypatch.setattr(widgets.os, "scandir", offline)
+    monkeypatch.setattr(widgets.os, "stat", fail)
     widgets.open_folder_in_explorer(None, str(tmp_path))
     qtbot.waitUntil(lambda: bool(dialogs.calls), timeout=5000)
-    assert "לא נמצאו" in dialogs.texts("error")[0] and opened == []
+    assert expected in dialogs.texts("error")[0] and opened == []
+
+
+def test_open_folder_never_crashes_on_a_win32_error_it_does_not_know(qtbot, monkeypatch, tmp_path, dialogs):
+    opened = fake_startfile(monkeypatch)
+    dialogs.expect("error")
+    real_stat = os.stat
+
+    def fail(path, *args, **kwargs):
+        if str(path) == str(tmp_path):
+            raise win_error(1450)  # a code that is in none of the three kinds
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(widgets.os, "stat", fail)
+    widgets.open_folder_in_explorer(None, str(tmp_path))
+    qtbot.waitUntil(lambda: bool(dialogs.calls), timeout=5000)
+    text, kwargs = dialogs.calls[0][1][0], dialogs.calls[0][2]
+    assert "לא ניתן לבדוק" in text and ltr(str(tmp_path)) in text and "Win32 error" in kwargs["details"]
+    assert opened == []
+
+
+def test_open_folder_never_crashes_on_a_failure_that_is_no_file_error_at_all(qtbot, monkeypatch, tmp_path, dialogs):
+    opened = fake_startfile(monkeypatch)
+    dialogs.expect("error")
+
+    def broken(path):
+        raise ValueError("embedded null character")
+
+    monkeypatch.setattr(widgets, "_folder_status", broken)
+    widgets.open_folder_in_explorer(None, str(tmp_path))
+    qtbot.waitUntil(lambda: bool(dialogs.calls), timeout=5000)
+    assert "לא ניתן לבדוק" in dialogs.texts("error")[0] and "embedded null" in dialogs.calls[0][2]["details"]
+    assert opened == []
+
+
+def test_the_folder_status_of_a_folder_a_document_and_nothing(tmp_path):
+    document = tmp_path / "דוח.docx"
+    document.write_text("x", encoding="utf-8")
+    assert widgets._folder_status(str(tmp_path)) == "ok"
+    assert widgets._folder_status(str(document)) == "file"
+    assert widgets._folder_status(str(tmp_path / "לא קיימת")) == "missing"
+
+
+def test_the_failure_kind_names_what_it_does_not_know_by_raising_it():
+    for code, kind in ((5, "denied"), (1326, "denied"), (3, "missing"), (67, "missing"), (53, "unavailable")):
+        assert widgets._failure_kind(win_error(code)) == kind
+    unknown = win_error(1450)
+    with pytest.raises(OSError) as raised:
+        widgets._failure_kind(unknown)
+    assert raised.value is unknown
 
 
 def test_open_folder_that_does_not_answer_gives_a_still_working_message(qtbot, monkeypatch, tmp_path, dialogs):

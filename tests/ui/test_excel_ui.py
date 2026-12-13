@@ -14,9 +14,9 @@ from datetime import date, datetime
 import pytest
 from openpyxl import Workbook, load_workbook
 from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer
-from PySide6.QtWidgets import QApplication, QDialog, QMenu, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMenu, QWidget
 
-from manager_ist import excel
+from manager_ist import excel, logic
 from manager_ist.repo import UserError
 from manager_ist.ui import excel_ui
 from manager_ist.ui import widgets
@@ -37,14 +37,14 @@ def make_book(path, sheets: dict[str, list[list]]) -> str:
     return str(path)
 
 
-HEADERS = ["שם המשימה", "אחראי משימה", "מועד יעד נוכחי", "סטטוס", "עדיפות", "פרויקט", "הערות", "עמודה מיותרת"]
+HEADERS = ["שם המשימה", "אחראי משימה", logic.DUE_LABEL, "סטטוס", "עדיפות", "נושא", "תיאור", "עמודה מיותרת"]
 SAMPLE = [
     HEADERS,
-    ["יישור קרן", "דנה אלון", datetime(2026, 12, 31), "בתהליך", "גבוה", "פרויקט חומרים", "", "x"],  # row 2: duplicate
-    ["כיול מד הספק", "יואב ברק", "15/01/2027", "בתהליך", "גבוה", "פרויקט חומרים", "", ""],  # row 3: ok
+    ["יישור קרן", "דנה אלון", datetime(2026, 12, 31), "בתהליך", "גבוה", "אופטיקה", "", "x"],  # row 2: duplicate
+    ["כיול מד הספק", "יואב ברק", "15/01/2027", "בתהליך", "גבוה", "אופטיקה", "", ""],  # row 3: ok
     ["", "דנה אלון", None, None, None, None, "אין שם", None],  # row 4: error
     ["משימה עם תאריך שגוי", None, "מחר", "בבדיקה", None, None, None, None],  # row 5: error, two problems
-    ["משימה תקינה אחרת", "נועה לוי", None, None, "בינוני", "פרויקט חדש", "הערה", None],  # row 6: ok
+    ["משימה תקינה אחרת", "נועה לוי", None, None, "בינוני", "כימיה", "תיאור", None],  # row 6: ok
 ]
 
 
@@ -78,8 +78,8 @@ def sample_file(tmp_path):
     return make_book(tmp_path / "משימות לייבוא.xlsx", {"משימות": SAMPLE})
 
 
-def open_wizard(ctx, path, project=False) -> excel_ui.ImportWizard:
-    wizard = excel_ui.ImportWizard(ctx.repo, None, project, path)
+def open_wizard(ctx, path) -> excel_ui.ImportWizard:
+    wizard = excel_ui.ImportWizard(ctx.repo, None, path)
     wizard.load_file(path)
     return wizard
 
@@ -340,35 +340,13 @@ def test_overwrite_of_a_locked_file_still_reports_the_lock(tasks_ctx, dialogs, m
 def test_importing_the_changes_opens_the_wizard_on_the_workbook(tasks_ctx, dialogs, monkeypatch):
     path, edited = changed_outside(tasks_ctx, dialogs)
     opened = []
-    monkeypatch.setattr(excel_ui.ImportWizard, "exec", lambda self: opened.append((self.path, self.project)) or 0)
+    monkeypatch.setattr(excel_ui.ImportWizard, "exec", lambda self: opened.append(self.path) or 0)
     dialogs.expect("choose", 0)
     excel_ui.refresh_workbook_dialog(tasks_ctx, None)
-    assert opened == [(str(path), False)] and path.read_bytes() == edited
+    assert opened == [str(path)] and path.read_bytes() == edited
 
 
 # ------------------------------------------------------------------------------------------------ template
-
-
-def test_save_template_lists_the_statuses_and_priorities_of_this_workspace(ctx, dialogs, tmp_path):
-    ctx.repo.add_item("status", "ממתין לאישור יו״ר", kind="waiting")
-    target = str(tmp_path / "תבנית.xlsx")
-    dialogs.expect("pick_save_file", target)
-    dialogs.expect("say")
-    excel_ui.save_import_template_dialog(ctx, None)
-    book = load_workbook(target)
-    assert book.sheetnames == ["הוראות", "פרויקט", "משימות"]
-    text = "\n".join(str(c.value) for c in book["הוראות"]["A"] if c.value)
-    assert "ממתין לאישור יו״ר" in text and "מיידי" in text
-    assert dialogs.calls[0][1][2] == "תבנית ייבוא פרויקט.xlsx" and ltr(target) in dialogs.texts("say")[0]
-
-
-def test_save_template_cancelled_or_locked(ctx, dialogs, tmp_path, monkeypatch):
-    dialogs.expect("pick_save_file", None, str(tmp_path / "x.xlsx"))
-    excel_ui.save_import_template_dialog(ctx, None)
-    dialogs.expect("error")
-    with excel_has_the_file_open(monkeypatch):
-        excel_ui.save_import_template_dialog(ctx, None)
-    assert "Excel" in dialogs.texts("error")[0]
 
 
 def test_save_tasks_template_writes_a_template_the_import_reads(ctx, dialogs, tmp_path):
@@ -410,8 +388,10 @@ def test_the_wizard_walks_through_file_mapping_and_preview(sample_ctx, sample_fi
     assert wizard.pages.currentIndex() == 1 and not wizard.back_button.isHidden()
     combo = wizard.combos["title"]
     assert combo.currentData() == 0 and combo.currentText() == "שם המשימה"
-    assert wizard.combos["status"].currentData() == 3 and wizard.combos["notes"].currentData() == 6
-    assert wizard.combos["description"].currentData() is None  # nothing guessed for the missing columns
+    assert wizard.combos["status"].currentData() == 3 and wizard.combos["current_due"].currentData() == 2
+    assert wizard.combos["description"].currentData() == 6 and wizard.combos["subject"].currentData() == 5
+    assert wizard.combos["folder"].currentData() is None  # nothing guessed for the missing columns
+    assert set(wizard.combos) == {key for key, _ in excel.IMPORT_FIELDS}  # no project, received date or notes
     assert [wizard.combos["title"].itemText(i) for i in range(wizard.combos["title"].count())][:2] == [
         "— ללא —", "שם המשימה",
     ]  # fmt: skip
@@ -437,7 +417,7 @@ def test_the_summary_counts_rows_and_lists_what_will_be_created(sample_ctx, samp
     text = wizard.summary.text()
     assert "שורות בקובץ: 5 (תקינות: 2, כפילויות: 1, שגיאות: 2)" in text
     assert "ייובאו 2 משימות" in text and "לא ייובאו" in text
-    assert "אנשים (2): יואב ברק, נועה לוי" in text and "פרויקטים (2): פרויקט חומרים, פרויקט חדש" in text
+    assert "אנשים (2): יואב ברק, נועה לוי" in text and "נושאים (2): אופטיקה, כימיה" in text
     assert wizard.skip_radio.isChecked() and not wizard.import_radio.isChecked()  # skipping is the default
 
 
@@ -476,7 +456,7 @@ def test_duplicates_can_be_imported_on_request_and_the_approval_is_asked_again(s
     wizard.approve.setChecked(True)
     wizard.import_radio.setChecked(True)
     assert not wizard.approve.isChecked() and not wizard.import_button.isEnabled()  # the plan changed
-    assert "ייובאו 3 משימות" in wizard.summary.text() and "פרויקט חומרים" in wizard.summary.text()
+    assert "ייובאו 3 משימות" in wizard.summary.text() and "אופטיקה" in wizard.summary.text()
     wizard.approve.setChecked(True)
     dialogs.expect("say")
     wizard.import_button.click()
@@ -498,19 +478,19 @@ def test_the_user_can_change_the_mapping(ctx, dialogs, tmp_path):
     wizard = open_wizard(ctx, path)
     wizard.next_button.click()
     assert wizard.combos["title"].currentData() is None  # "כותרת" is not one of our headers
+    assert all(combo.currentData() is None for combo in wizard.combos.values())  # nor is "הערות" any more
     dialogs.expect("say")
     wizard.next_button.click()  # no title column: refused, stays on this page
     assert wizard.pages.currentIndex() == 1 and dialogs.texts("say") == ["יש לבחור את העמודה של שם המשימה."]
     wizard.combos["title"].setCurrentIndex(wizard.combos["title"].findData(0))
     wizard.combos["description"].setCurrentIndex(wizard.combos["description"].findData(1))
-    wizard.combos["notes"].setCurrentIndex(0)  # "הערות" was detected: switch it off
     wizard.next_button.click()
     assert [r[2] for r in table_rows(wizard)] == ["א", "ג"]
     wizard.approve.setChecked(True)
     dialogs.expect("say")
     wizard.import_button.click()
     task = ctx.repo.get_task(1)
-    assert (task["title"], task["description"], task["notes"]) == ("א", "ב", "")
+    assert (task["title"], task["description"], task["notes"]) == ("א", "ב", "")  # the old notes column is not used
 
 
 def test_going_back_and_forward_rechecks_the_rows_and_asks_for_approval_again(sample_ctx, sample_file):
@@ -588,7 +568,7 @@ def test_a_commit_that_fails_leaves_the_wizard_open_and_the_database_unchanged(s
 
 
 def test_the_preview_is_limited_but_the_import_covers_every_valid_row(ctx, dialogs, tmp_path):
-    rows = [["שם המשימה", "הערות"]] + [[f"משימה {i}", None] for i in range(600)] + [[None, "אין שם"]]
+    rows = [["שם המשימה", "תיאור"]] + [[f"משימה {i}", None] for i in range(600)] + [[None, "אין שם"]]
     path = make_book(tmp_path / "big.xlsx", {"משימות": rows})
     wizard = open_wizard(ctx, path)
     to_preview(wizard)
@@ -630,10 +610,9 @@ def test_every_page_of_the_wizard_is_hebrew(sample_ctx, sample_file, latin_lefto
     assert wizard.windowTitle() == "ייבוא משימות מ־Excel"
 
 
-@pytest.mark.parametrize("project", [False, True])
-def test_the_wizard_has_the_window_buttons_and_can_be_resized(ctx, sample_file, qtbot, project):
+def test_the_wizard_has_the_window_buttons_and_can_be_resized(ctx, sample_file, qtbot):
     """DESIGN section 7 (user requirement): minimize, maximize and close buttons; freely resizable."""
-    wizard = excel_ui.ImportWizard(ctx.repo, None, project, sample_file)
+    wizard = excel_ui.ImportWizard(ctx.repo, None, sample_file)
     qtbot.addWidget(wizard)
     flags = wizard.windowFlags()
     for hint in (
@@ -658,58 +637,52 @@ def test_the_wizard_has_the_window_buttons_and_can_be_resized(ctx, sample_file, 
     assert wizard.isMaximized()
 
 
-@pytest.mark.parametrize("project", [False, True])
-def test_the_wizard_is_fitted_to_the_screen_when_it_is_fully_built(ctx, sample_file, qtbot, monkeypatch, project):
+def test_the_wizard_is_fitted_to_the_screen_when_it_is_fully_built(ctx, sample_file, qtbot, monkeypatch):
     """A 920x620 window must not be left under the taskbar of a small screen: the last step of the constructor."""
     seen = []
     monkeypatch.setattr(
         widgets, "fit_to_screen", lambda window: seen.append((window, window.pages.count(), window.heading.text()))
     )
-    wizard = excel_ui.ImportWizard(ctx.repo, None, project, sample_file)
+    wizard = excel_ui.ImportWizard(ctx.repo, None, sample_file)
     qtbot.addWidget(wizard)
     assert seen == [(wizard, 3, excel_ui.ImportWizard.STEPS[0])]
 
 
-# ------------------------------------------------------------------------------------------------ the project wizard
+# ------------------------------------------------------------------------------------------------ old files
 
 
-def fill_template(tmp_path, project="פרויקט נחל", folder="D:\\Projects\\Nahal", tasks=("הקמת מודל", "אימות מודל")):
-    path = tmp_path / "project.xlsx"
-    excel.write_project_template(str(path))
-    book = load_workbook(path)
-    book["פרויקט"].append([project, folder])
-    headers = [c.value for c in book["משימות"][1]]
-    for title in tasks:
-        book["משימות"].append([title if h == "שם המשימה" else None for h in headers])
-    book.save(path)
-    return str(path)
-
-
-def test_the_project_wizard_imports_the_template_with_its_folder(ctx, dialogs, tmp_path):
-    path = fill_template(tmp_path)
-    wizard = open_wizard(ctx, path, project=True)
-    assert wizard.windowTitle() == "ייבוא פרויקט מ־Excel" and wizard.sheet_row.isHidden()
-    assert "פרויקט נחל" in wizard.file_info.text() and ltr("D:\\Projects\\Nahal") in wizard.file_info.text()
+def test_a_file_of_an_old_version_is_read_and_the_columns_that_left_the_program_are_ignored(ctx, dialogs, tmp_path):
+    path = make_book(
+        tmp_path / "old.xlsx",
+        {
+            "משימות": [
+                ["מספר משימה", "שם המשימה", "פרויקט", "תאריך קבלה", "מועד יעד נוכחי", "הערות", "סטטוס"],
+                [1, "משימה מגרסה ישנה", "פרויקט ישן", "01/11/2026", "05/01/2027", "הערה ישנה", "בתהליך"],
+            ]
+        },
+    )
+    wizard = open_wizard(ctx, path)
     wizard.next_button.click()
-    assert "project" not in wizard.combos  # the project comes from its own sheet
+    assert wizard.combos["title"].currentData() == 1 and wizard.combos["status"].currentData() == 6
+    assert wizard.combos["current_due"].currentData() == 4  # the old header of the due date finds its field
+    assert sorted(c.currentData() for c in wizard.combos.values() if c.currentData() is not None) == [1, 4, 6]
     wizard.next_button.click()
-    assert "פרויקט: פרויקט נחל" in wizard.summary.text() and "פרויקטים (1): פרויקט נחל" in wizard.summary.text()
+    assert [(r[1], r[2]) for r in table_rows(wizard)] == [("תקין", "משימה מגרסה ישנה")]
+    assert "פרויקט" not in wizard.summary.text()  # no project is created from the old column
     wizard.approve.setChecked(True)
     dialogs.expect("say")
     wizard.import_button.click()
-    [project] = ctx.repo.list_items("project")
-    assert (project["name"], project["folder"]) == ("פרויקט נחל", "D:\\Projects\\Nahal")
-    assert {t.project_name for t in ctx.repo.all_tasks(date(2026, 12, 10))} == {"פרויקט נחל"}
-    assert "נוצרו 2 משימות" in dialogs.texts("say")[0]
+    [task] = ctx.repo.all_tasks(date(2026, 12, 10))
+    assert (task.title, task.current_due, task.status_name) == ("משימה מגרסה ישנה", "2027-01-05", "בתהליך")
+    assert ctx.repo.get_task(task.id)["notes"] == "" and ctx.repo.get_task(task.id)["project_id"] is None
 
 
-def test_the_project_wizard_refuses_files_that_are_not_templates(ctx, dialogs, sample_file, tmp_path):
-    dialogs.expect("error", None, None)
-    wizard = open_wizard(ctx, sample_file, project=True)
-    assert "תבנית" in dialogs.texts("error")[0] and not wizard.next_button.isEnabled()
-    nameless = fill_template(tmp_path, project="")
-    wizard = open_wizard(ctx, nameless, project=True)
-    assert "שם הפרויקט" in dialogs.texts("error")[1] and not wizard.next_button.isEnabled()
+def test_the_mapping_page_offers_the_due_date_under_its_new_name(ctx, sample_file):
+    wizard = open_wizard(ctx, sample_file)
+    wizard.next_button.click()
+    texts = [label.text() for label in wizard.pages.findChildren(QLabel)]
+    assert logic.DUE_LABEL in texts and "מועד יעד נוכחי" not in texts
+    assert not {"פרויקט", "תאריך קבלה", "הערות"} & set(texts)
 
 
 # ------------------------------------------------------------------------------------------------ the add menu
@@ -753,13 +726,13 @@ def test_the_excel_action_asks_for_the_file_and_a_cancelled_picker_does_nothing(
     ctx, edits, dialogs, sample_file, monkeypatch
 ):
     opened = []
-    monkeypatch.setattr(excel_ui.ImportWizard, "exec", lambda self: opened.append((self.path, self.project)) or 0)
+    monkeypatch.setattr(excel_ui.ImportWizard, "exec", lambda self: opened.append(self.path) or 0)
     menu = excel_ui.add_task_menu(ctx, None, QMenu())
     dialogs.expect("pick_open_file", None, sample_file)
     menu.actions()[1].trigger()
     assert [name for name, *_ in dialogs.calls] == ["pick_open_file"] and opened == []  # cancelled: nothing opens
     menu.actions()[1].trigger()
-    assert opened == [(sample_file, False)] and edits == []
+    assert opened == [sample_file] and edits == []
 
 
 def test_the_template_action_saves_a_template_with_the_headers_of_the_import(ctx, edits, dialogs, tmp_path):
@@ -793,12 +766,12 @@ def test_the_wizard_selects_the_tasks_sheet_of_the_template(ctx, tmp_path):
 
 def test_the_import_dialogs_open_the_wizard_on_the_chosen_file(ctx, dialogs, sample_file, monkeypatch):
     opened = []
-    monkeypatch.setattr(excel_ui.ImportWizard, "exec", lambda self: opened.append((self.path, self.project)) or 0)
-    dialogs.expect("pick_open_file", sample_file, None, sample_file)
+    monkeypatch.setattr(excel_ui.ImportWizard, "exec", lambda self: opened.append(self.path) or 0)
+    dialogs.expect("pick_open_file", sample_file, None)
     excel_ui.import_tasks_dialog(ctx, None)
     excel_ui.import_tasks_dialog(ctx, None)  # cancelled: no wizard
-    excel_ui.import_project_dialog(ctx, None)
-    assert opened == [(sample_file, False), (sample_file, True)]
+    assert opened == [sample_file]
+    assert not hasattr(excel_ui, "import_project_dialog") and not hasattr(excel_ui, "save_import_template_dialog")
 
 
 def test_the_real_wizard_reads_the_file_when_it_opens(sample_ctx, sample_file, dialogs, modal, qtbot):
@@ -843,7 +816,7 @@ def test_a_closed_wizard_does_not_stay_behind_as_a_hidden_child_of_its_page(ctx,
 
     def open_and_cancel() -> None:
         modal(read_the_file_then_cancel)
-        excel_ui.ImportWizard(ctx.repo, parent, False, sample_file).exec()
+        excel_ui.ImportWizard(ctx.repo, parent, sample_file).exec()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)  # what the event loop does next
 
     open_and_cancel()  # the first one also makes what is made only once

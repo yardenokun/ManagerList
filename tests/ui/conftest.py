@@ -39,7 +39,8 @@ from manager_ist.ui.app import apply_theme, configure_application  # noqa: E402
 from manager_ist.ui.context import AppContext  # noqa: E402
 
 HELPERS = (
-    "say", "ask", "error", "choose", "ask_text", "pick_folder", "pick_open_file", "pick_open_files", "pick_save_file"
+    "say", "ask", "error", "choose", "ask_text", "pick_folder", "pick_open_file", "pick_open_files", "pick_save_file",
+    "pick_one",
 )  # fmt: skip
 
 
@@ -129,6 +130,22 @@ def folder_asked(dialogs, monkeypatch) -> list[str]:
 
     monkeypatch.setattr(widgets, "choose", choose)
     return asked
+
+
+@pytest.fixture
+def all_required():
+    """Ask for it to keep the owner's real list of required fields in the task dialog (task_dialog.REQUIRED)."""
+
+
+@pytest.fixture(autouse=True)
+def only_the_title_is_required(request, monkeypatch):
+    """The task dialog refuses to save without its required fields (type, responsible, priority and status besides the
+    name), and a refused save leaves the modal dialog open. Most tests save a task with a title only, so unless a test
+    asks for `all_required` the list is cut to the title (the repository itself requires nothing else)."""
+    if "all_required" not in request.fixturenames:
+        from manager_ist.ui import task_dialog  # not at the top: most UI tests never open the dialog
+
+        monkeypatch.setattr(task_dialog, "REQUIRED", ("title",))
 
 
 @pytest.fixture(autouse=True)

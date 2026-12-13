@@ -32,7 +32,10 @@ from manager_ist.ui.donut import GREY, DonutChart, Dot, ElidedLabel, count_text
 from manager_ist.ui.filters import FilterPanel
 from manager_ist.ui.task_table import EMPTY_TEXT, FIRST_USE_TEXT, TaskTable
 
-_BOTH = "סטטוס הביצוע ומצב מועד היעד נבדקים בנפרד: משימה בתהליך שעבר מועד היעד שלה נספרת גם ב״בתהליך״ וגם ב״באיחור״."
+_BOTH = (
+    f"סטטוס הביצוע ומצב {logic.DUE_LABEL} נבדקים בנפרד: משימה בתהליך שעבר {logic.DUE_LABEL} שלה נספרת גם "
+    "ב״בתהליך״ וגם ב״באיחור״."
+)
 # Summary field, Hebrew label, the colour of the dot (a function: it depends on the theme), tooltip.
 CARDS = [
     ("total", "סך המשימות", lambda: COLORS["blue"], "כל המשימות התואמות את המסננים, כולל משימות שהושלמו ושבוטלו."),
@@ -43,13 +46,13 @@ CARDS = [
         "soon",
         "מועד יעד קרוב",
         lambda: DEADLINE_COLORS[logic.DEADLINE_SOON][0],
-        "משימות פתוחות שמועד היעד שלהן קרוב, לפי מספר הימים שהוגדר בהגדרות (כולל היום).",
+        f"משימות פתוחות ש{logic.DUE_LABEL} שלהן קרוב, לפי מספר הימים שהוגדר בהגדרות (כולל היום).",
     ),
     (
         "overdue",
         "באיחור",
         lambda: DEADLINE_COLORS[logic.DEADLINE_OVERDUE][0],
-        "משימות פתוחות שמועד היעד שלהן עבר. " + _BOTH,
+        f"משימות פתוחות ש{logic.DUE_LABEL} שלהן עבר. " + _BOTH,
     ),
 ]
 URGENT_EMPTY = "אין משימות דחופות"

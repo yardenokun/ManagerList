@@ -22,17 +22,19 @@ Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
 - **Workspace folder:** `workspace.db` (SQLite, the source of truth), `מנהל-יסט.xlsx` (created empty with the workspace, refreshed on request),
   `workspace.json` (view settings), `backups\` (the newest 10, made when a workspace with changes is closed) and, after
   it is first needed, `פורמטים\` (the ready formats for the folders of a task; not part of the backups).
-- **Three pages:** dashboard (14 filters, 6 summary cards, interactive donut with 9 groupings (a click on a slice filters the page, a back button takes the last chart click back), urgent tasks with
+- **Three pages:** dashboard (14 filters, 6 summary cards, interactive donut with 8 groupings (a click on a slice filters the page, a back button takes the last chart click back), urgent tasks with
   configurable ordering, compact task table), tasks (sortable, searchable, filterable, configurable columns, mark done,
-  archive, delete archived tasks for good (one by one from their context menu, or "ריקון הארכיון..." for all of them; both ask first),
-  open the linked folder, export the filtered or the selected tasks) and settings (14 sections, the last one is the password: people, projects, task types, default steps, subjects and subtopics, statuses, priority orders, ranks of the task givers, urgency rules,
+  archive, delete any selected tasks for good ("מחיקה..." in the context menu: asks first, says it cannot be undone and
+  offers the archive instead; the Delete key still archives; "ריקון הארכיון..." beside "הצג ארכיון" deletes the whole archive,
+  after the same question), open the linked folder ("פתח תיקיית פרויקט" for a task whose type carries the engineering-project
+  guide), export the filtered or the selected tasks) and settings (13 sections, the last one is the password: people, task types, default steps, subjects and subtopics, statuses, priority orders, ranks of the task givers, urgency rules,
   alerts and deadlines, paths and folders (with "back up now"), display).
 - **Task dialog:** all listed fields, save / save and add another / cancel. The execution steps are always visible beside the form
   (not in a tab), kept plain on purpose (few buttons): "+ שלב" adds a step, a tick marks it done, and "· 3/5" after the
   heading shows how many are done (the tooltip spells it out). Renaming, moving up or down and removing are in the menu of
   the right mouse button (or the menu key); Delete removes too. **Every removal asks first** ("הסרה" / "ביטול"): a step, a
   folder of the guide, a linked document or folder, and unticking in "התאמת שלבים"; the question names what goes and says
-  that the files themselves are not deleted. A task itself is never deleted here: it is archived, and deleted for good only from the archive (tasks page). Under the list, the
+  that the files themselves are not deleted. A task itself is never deleted here (the tasks page has "מחיקה..."). Under the list, the
   selected step shows "מסמכים · <name of the step>" with "+ מסמך או תיקייה": several documents and folders per step (only
   their locations are kept, the files are never read or copied); a double click or Enter shows the folder in Explorer (for
   a document, the folder that holds it) and never runs a file, and the right mouse button offers "פתיחת התיקייה" and
@@ -41,9 +43,14 @@ Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
   which can be edited freely. The menu of the steps also offers "העתק שלבי ברירת מחדל של סוג המשימה", which adds the
   default steps that are missing. The button "התאמת שלבים" is always there: dark when the type has a guide, light grey and not
   clickable for any other type. The copying is the opposite: in the menu of a step row it stays and is greyed out for a type
-  with a guide, and the menu of the empty space below the rows offers it only when it works. A
-  new task also starts with today as the date it was received (it can be changed or cleared). The task's folder
-  ("תיקיית המשימה") sits at the top, under the status: one button "בחירה ▼" offers "בחירת תיקייה קיימת…" and "תיקייה חדשה
+  with a guide, and the menu of the empty space below the rows offers it only when it works. The
+  form is in this order (the owner's): שם המשימה, סוג משימה, נושא, תת־נושא, אחראי משימה, מועד יעד (תג"ב), עדיפות, סטטוס and
+  the task's folder, always visible; below them the tabs "תיאור" (תיאור המשימה), "אחריות" (נותן משימה, מזין משימה, משתתפים
+  נוספים, each with a "+" to add a person) and "תאריכים" (התחלה, יעד מקורי, השלמה). A field marked "*" (name, type, responsible,
+  priority, status) must be filled in: saving without it says which ones are missing and moves to the first. The old
+  columns notes, project and date received are no longer on the form or in the lists, the filters, the donut or Excel; what an
+  older workspace has stored in them is kept untouched in the database. The task's folder
+  ("תיקיית המשימה") sits under the status: one button "בחירה ▼" offers "בחירת תיקייה קיימת…" and "תיקייה חדשה
   בשם המשימה…", with "פתיחה" and the box "יצירת תיקיות לפרויקט ולכל שלב" beside it (see "Folders of a task"). Choosing a
   single document is no longer offered here: documents belong to the steps. Saving a task with no folder asks "למשימה אין
   תיקייה. האם יש תיקייה למשימה?" (choose an existing folder / make a folder / no folder): not every task needs one. The
@@ -119,13 +126,15 @@ Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
   permissions of the operating system on folders of the file server. The shared workbook holds every task, so only the branch head
   of the whole tree refreshes it. With no code, nothing changes.
 - **Excel:** export all, filtered or selected tasks (right mouse button on the task list), refresh the workspace workbook, import with preview, column mapping,
-  duplicate handling and an approval step, a documented project template. The "הוספת משימה" button opens a menu:
+  duplicate handling and an approval step (there is no project import any more). The "הוספת משימה" button opens a menu:
   "משימה חדשה", "העלאת רשימת משימות מקובץ Excel…" and "הורדת תבנית לרשימת משימות…" (Ctrl+N still opens the new-task dialog;
   the template is also in the "ייבוא" menu). The template has the sheet "הוראות" (how to fill it, the status and priority
   names of the workspace, what is created and skipped) and the sheet "משימות" with the header row only, one task per row.
-  Its columns, in order: שם המשימה (the only mandatory one), תיאור, סוג משימה, נושא, תת־נושא, פרויקט, נותן המשימה, מזין
-  המשימה, אחראי משימה, משתתפים נוספים (names separated by ;), תאריך קבלה, תאריך התחלה, מועד יעד מקורי, מועד יעד נוכחי,
-  תאריך השלמה, עדיפות, סטטוס, שלבי ביצוע (one step per line in the cell, a done step starts with "✓ "), הערות, תיקייה.
+  Its columns, in order: שם המשימה (the only mandatory one), תיאור, סוג משימה, נושא, תת־נושא, נותן המשימה, מזין
+  המשימה, אחראי משימה, משתתפים נוספים (names separated by ;), תאריך התחלה, מועד יעד מקורי, מועד יעד (תג"ב),
+  תאריך השלמה, עדיפות, סטטוס, שלבי ביצוע (one step per line in the cell, a done step starts with "✓ "), תיקייה. A file made
+  from an older template is still read: its header "מועד יעד נוכחי" is recognised as מועד יעד (תג"ב), and its columns פרויקט,
+  תאריך קבלה and הערות are ignored.
 - **Colours:** a button in the sidebar (and one on the launcher) switches the whole program between the light theme and a dark grey one; the choice is remembered in `%LOCALAPPDATA%\Manager-ist\app_settings.json`. The native Windows file and folder pickers are drawn by Windows; they were not looked at in the dark theme.
 - **Windows:** every window and dialog has minimize / maximize / close and can be resized freely. The close button of
   the main window ends the program; "close workspace" in the sidebar returns to the launcher.
@@ -139,6 +148,8 @@ Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
 Screenshots (fictional demo data) are in [docs/screenshots](docs/screenshots) (`task_dialog_project_new.png`,
 `task_dialog_project.png` and `stage_picker.png` show an engineering project; `task_dialog_folders_box.png` the box that
 makes the folders, `folders_preview.png` the preview shown before anything is made, `add_task_menu.png` the add menu).
+They were taken before the task form was reordered and the project, notes and date-received fields were removed, so the
+screenshots of the task dialog and of the lists are out of date until they are made again.
 
 ## Shared-folder probe (stage 1.0 of the next phase)
 

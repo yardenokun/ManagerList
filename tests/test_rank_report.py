@@ -207,7 +207,7 @@ def test_a_deleted_task_leaves_the_saved_orders(repo):
     repo.set_person_task_order(dana, [gone, keep])
     repo.set_task_archived(gone, True)
     assert repo.person_task_order(dana) == [gone, keep]  # an archived task is still a task
-    assert repo.delete_archived_tasks([gone]) == 1
+    assert repo.delete_tasks([gone]) == 1
     assert repo.person_task_order(dana) == [keep]
 
 

@@ -1,4 +1,4 @@
-"""SettingsPage: one organised page for every setting, in fourteen sections.
+"""SettingsPage: one organised page for every setting, in thirteen sections.
 
 The section list is on the right, the editor of the chosen section next to it. There is no Save button: every
 edit is written at once (to the database, or to workspace.json for view preferences) and the page redraws itself
@@ -54,14 +54,9 @@ from manager_ist.ui.task_table import COLUMNS
 URGENT_LIMITS = (3, 30)
 MAX_WARN_DAYS = 60
 
-# (title, icon, one-line explanation) of the fourteen sections, in the order of the section list
+# (title, icon, one-line explanation) of the thirteen sections, in the order of the section list
 SECTIONS = (
     ("אנשים", "users", "אנשים אינם צריכים חשבון באפליקציה."),
-    (
-        "פרויקטים",
-        "briefcase",
-        "אפשר לקשר לכל פרויקט תיקייה במחשב. התיקייה נפתחת רק בלחיצה על הכפתור ולעולם אינה נבדקת מעצמה.",
-    ),
     (
         "סוגי משימות",
         "tag",
@@ -649,12 +644,11 @@ class SettingsPage(QWidget):
         self._parts.append(self.ranks)  # the section "דרגות נותני משימה"
 
         people = self._list("person", "אנשים", "שם האדם החדש")
-        projects = self._list("project", "פרויקטים", "שם הפרויקט החדש", Column("folder", "תיקייה"))
         types = self._list("task_type", "סוגי משימות", "שם סוג המשימה החדש")
         statuses = self._list("status", "סטטוסים", "שם הסטטוס החדש", Column("kind", "סוג", _kinds))
         priorities = self._list("priority", "סדרי עדיפויות", "שם העדיפות החדשה")
         widgets_in_order = (  # the same order as SECTIONS
-            people, projects, types, self.steps, subjects, statuses, priorities, self.ranks,
+            people, types, self.steps, subjects, statuses, priorities, self.ranks,
             self.urgency, self.warnings, self.paths, self.display, self.org, self.password,
         )  # fmt: skip
 
@@ -725,7 +719,7 @@ class SettingsPage(QWidget):
         self.hint_label.setText(hint)
 
     def _data_changed(self) -> None:
-        """A page nobody sees only notes the change and is redrawn when shown (fourteen sections are a lot)."""
+        """A page nobody sees only notes the change and is redrawn when shown (thirteen sections are a lot)."""
         if self.isVisible():
             self.reload()
         else:

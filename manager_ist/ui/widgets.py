@@ -10,6 +10,7 @@ from __future__ import annotations
 import itertools
 import os
 import re
+import stat
 import threading
 
 import shiboken6
@@ -17,6 +18,7 @@ from PySide6.QtCore import QDate, QEvent, QEventLoop, QObject, Qt, QTimer, Signa
 from PySide6.QtWidgets import (
     QApplication,
     QCalendarWidget,
+    QComboBox,
     QDateEdit,
     QDateTimeEdit,
     QDialog,
@@ -314,6 +316,22 @@ def ask_text(parent, title: str, label: str) -> str | None:
     return box.textValue().strip() or None
 
 
+def pick_one(parent, title: str, label: str, items: list[str], ok: str = "אישור") -> int | None:
+    """Small box with a drop-down list of `items`: returns the index of the chosen one, or None when cancelled."""
+    box = QInputDialog(parent)
+    box.setWindowTitle(title)
+    box.setLabelText(label)
+    box.setComboBoxItems(items)
+    box.setOkButtonText(ok)
+    box.setCancelButtonText("ביטול")
+    box.setWindowFlags(box.windowFlags() | Qt.WindowType.WindowMinMaxButtonsHint)
+    box.setMinimumWidth(360)
+    box.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok).setObjectName("primary")
+    if box.exec() != QDialog.DialogCode.Accepted:
+        return None
+    return box.findChild(QComboBox).currentIndex()
+
+
 # ------------------------------------------------------------------------------------------------ file pickers
 
 
@@ -482,30 +500,56 @@ def fit_to_screen(window: QWidget) -> None:
 # ------------------------------------------------------------------------------------------------ Explorer
 
 FOLDER_TIMEOUT_MS = 8000
+PROJECT_FOLDER_TEXT = "פתח תיקיית פרויקט"  # what opening the folder of a task of the project type is called
+
+
+def _failure_kind(exc: OSError) -> str:
+    """'denied' (no permission, or the server wants other credentials), 'missing' (not there) or 'unavailable' (the
+    server or the drive does not answer) for a failed file call; `exc` itself is raised for anything else. The Win32
+    code decides when there is one: error 53 or 67 arrives as FileNotFoundError, exactly like a missing folder."""
+    code = getattr(exc, "winerror", None)
+    if code is not None:
+        from manager_ist import winfile  # when a failure needs it: the module loads the Win32 libraries
+
+        kind = winfile.classify(code)
+        if kind in (winfile.DENIED, winfile.CREDENTIALS):
+            return "denied"
+        if kind in (winfile.MISSING, winfile.UNAVAILABLE):
+            return kind
+    elif isinstance(exc, PermissionError):
+        return "denied"
+    elif isinstance(exc, (FileNotFoundError, NotADirectoryError)):
+        return "missing"
+    raise exc
 
 
 def _folder_status(path: str) -> str:
-    """'ok' (a folder), 'file' (a document), 'missing' or 'denied'.
-    May block for a long time on a dead network drive, so workers only."""
+    """'ok' (a folder), 'file' (a document), 'missing', 'denied' or 'unavailable' (see `_failure_kind`); an OSError
+    of another kind is raised. May block for a long time on a dead network drive, so workers only."""
     try:
-        if os.path.isfile(path):
+        if not stat.S_ISDIR(os.stat(path).st_mode):
             return "file"
-        if not os.path.isdir(path):
-            return "missing"
         with os.scandir(path) as entries:
             next(entries, None)
-    except PermissionError:
-        return "denied"
-    except OSError:
-        return "missing"
+    except OSError as exc:
+        return _failure_kind(exc)
     return "ok"
+
+
+_OPEN_FAILURES = {  # what the user is told for each kind (the path follows)
+    "missing": "התיקייה או המסמך לא נמצאו:\n{path}\n\nייתכן שנמחקו, הועברו או ששמם שונה.",
+    "denied": "אין הרשאה לפתוח את התיקייה:\n{path}\n\nהגישה נחסמה. אפשר לפנות למנהל המערכת, או לבדוק שהמחשב מחובר "
+              "לשרת עם המשתמש הנכון.",
+    "unavailable": "השרת או הכונן אינם זמינים:\n{path}\n\nיש לבדוק שהמחשב מחובר לרשת ושהכונן מחובר, ולנסות שוב.",
+}  # fmt: skip
 
 
 def open_folder_in_explorer(parent, path: str) -> None:
     """Opens a folder in Explorer after checking it in a worker thread, so a dead network drive can never freeze
     the window. For a document (a task may link one) it opens the folder that holds it, never the file itself.
-    A missing or forbidden path gets a Hebrew message; one that does not answer within 8 seconds gets a
-    "still working" message and is not opened later."""
+    A path that cannot be opened gets a Hebrew message that tells the three causes apart (no permission, not found,
+    the server or drive unavailable); any other failure is shown with its technical text; one that does not answer
+    within 8 seconds gets a "still working" message and is not opened later. Nothing here raises."""
     timer = QTimer(parent)
     timer.setSingleShot(True)
     gave_up = False
@@ -520,10 +564,8 @@ def open_folder_in_explorer(parent, path: str) -> None:
         timer.stop()
         if gave_up:
             return
-        if status == "missing":
-            error(parent, f"התיקייה או המסמך לא נמצאו:\n{ltr(path)}\n\nייתכן שנמחקו, הועברו או שהכונן אינו מחובר.")
-        elif status == "denied":
-            error(parent, f"אין הרשאה לפתוח את התיקייה:\n{ltr(path)}\n\nהגישה נחסמה על ידי מערכת ההפעלה.")
+        if status in _OPEN_FAILURES:
+            error(parent, _OPEN_FAILURES[status].format(path=ltr(path)))
         else:
             folder = os.path.dirname(os.path.normpath(path)) if status == "file" else os.path.normpath(path)
             try:

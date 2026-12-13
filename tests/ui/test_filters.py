@@ -18,9 +18,9 @@ from manager_ist.ui.widgets import SearchBox
 TODAY = date(2026, 12, 10)
 TITLE_LABEL = "שם משימה"
 LABELS = [
-    "אחראי משימה", "נותן המשימה", "מזין המשימה", "סוג משימה", "נושא", "תת־נושא", "פרויקט", TITLE_LABEL, "סטטוס",
-    "עדיפות", "חודש", "שנה", "מתאריך", "עד תאריך",
-]  # fmt: skip  (the captions of the cells in the order they are shown: the name box sits between project and status)
+    "אחראי משימה", "אחראי או משתתף", "נותן המשימה", "מזין המשימה", "סוג משימה", "נושא", "תת־נושא", TITLE_LABEL,
+    "סטטוס", "עדיפות", "חודש", "שנה", "מתאריך", "עד תאריך",
+]  # fmt: skip  (the captions of the cells in the order they are shown: the name box sits between subtopic and status)
 REMOVED_LABELS = ("ענף", "מחלקה", "קבוצה")
 
 
@@ -29,9 +29,6 @@ def data(ctx):
     """A small synthetic organisation with three tasks, and the clock set to TODAY."""
     r = ctx.repo
     d = SimpleNamespace()
-    d.alpha, d.beta = r.add_item("project", "פרויקט אלפא"), r.add_item("project", "פרויקט בטא")
-    d.old = r.add_item("project", "פרויקט ישן")
-    r.set_archived("project", d.old, True)
     d.dana, d.yossi = r.add_person("דנה כהן"), r.add_person("יוסי לוי")
     d.michal = r.add_person("מיכל אברהם")
     r.set_person_archived(d.michal, True)
@@ -40,11 +37,11 @@ def data(ctx):
     d.culture_expression = r.add_subtopic(d.cultures, "ביטוי")
     d.retired = r.add_subtopic(d.proteins, "ישן")
     r.set_subtopic_archived(d.retired, True)
-    common = {"responsible_id": d.dana, "project_id": d.alpha, "subject_id": d.proteins}
+    common = {"responsible_id": d.dana, "subject_id": d.proteins}
     d.t2025 = r.save_task({"title": "משימה ראשונה", "current_due": "2025-03-05", **common}, [], [])
     d.t2026 = r.save_task({"title": "בְּדִיקַת תַּאִים", "current_due": "2026-12-20", **common}, [], [])
     d.t2027 = r.save_task(
-        {"title": "משימה אחרונה", "current_due": "2027-01-10", "project_id": d.beta}, [], []
+        {"title": "משימה אחרונה", "current_due": "2027-01-10", "responsible_id": d.yossi}, [], []
     )
     ctx.set_today(TODAY)
     return d
@@ -99,7 +96,7 @@ def captions_of(cells) -> list[str]:
 
 def test_labels_and_fields_are_the_spec_ones_in_order(panel):
     assert [field for field, _label, _source in ID_FIELDS] == [
-        "responsible_id", "issuer_id", "enterer_id", "type_id", "subject_id", "subtopic_id", "project_id",
+        "responsible_id", "involved_id", "issuer_id", "enterer_id", "type_id", "subject_id", "subtopic_id",
         "status_id", "priority_id",
     ]  # fmt: skip
     assert [label for _field, label, _source in ID_FIELDS] == [*LABELS[:7], *LABELS[8:10]]
@@ -128,9 +125,8 @@ def test_every_combo_starts_with_all_and_shows_it(panel):
 
 
 def test_lookup_choices_mark_archived_items_and_list_active_ones_first(panel, data):
-    assert texts(panel.combos["project_id"]) == ["הכל", "פרויקט אלפא", "פרויקט בטא", "פרויקט ישן" + ARCHIVED]
     assert ARCHIVED == " (בארכיון)"
-    for field in ("responsible_id", "issuer_id", "enterer_id"):  # people: active and archived ones, archived marked
+    for field in ("responsible_id", "involved_id", "issuer_id", "enterer_id"):  # people: active and archived ones, archived marked
         assert texts(panel.combos[field]) == ["הכל", "דנה כהן", "יוסי לוי", "מיכל אברהם" + ARCHIVED]
     assert panel.combos["responsible_id"].findData(data.michal) > 0
     assert "בתהליך" in texts(panel.combos["status_id"]) and "מיידי" in texts(panel.combos["priority_id"])
@@ -149,13 +145,13 @@ def test_years_without_tasks_offer_only_the_current_year(qtbot, ctx):
     panel = FilterPanel(ctx)
     qtbot.addWidget(panel)
     assert texts(panel.combos["year"]) == [ALL, "2026"]
-    assert panel.combos["project_id"].count() == 1  # a fresh workspace has no projects: only "הכל"
+    assert panel.combos["involved_id"].count() == 1  # a fresh workspace has no people: only "הכל"
 
 
 def test_month_year_and_range_say_they_filter_by_the_current_due_date(panel):
     for widget in (panel.combos["month"], panel.combos["year"], panel.date_from, panel.date_to):
         tip = widget.toolTip() or widget.parentWidget().toolTip()
-        assert "מועד היעד הנוכחי" in tip
+        assert 'מועד יעד (תג"ב)' in tip
 
 
 def test_no_latin_letters_in_the_panel(panel):
@@ -178,8 +174,8 @@ def test_tab_visits_the_buttons_then_the_fields_in_order_with_the_name_box_befor
     c = panel.combos
     assert focusable == [
         panel.toggle_button, panel.reset_button,
-        c["responsible_id"], c["issuer_id"], c["enterer_id"], c["type_id"], c["subject_id"], c["subtopic_id"],
-        c["project_id"],
+        c["responsible_id"], c["involved_id"], c["issuer_id"], c["enterer_id"], c["type_id"], c["subject_id"],
+        c["subtopic_id"],
         panel.title_edit,
         c["status_id"], c["priority_id"], c["month"], c["year"],
     ]  # fmt: skip
@@ -195,7 +191,7 @@ def test_the_only_text_box_of_the_panel_is_the_task_name(panel):
 
 
 @pytest.mark.parametrize("width", [868, 1134, 1650])
-def test_the_name_box_sits_between_the_project_and_the_status_in_reading_order(panel, qtbot, width):
+def test_the_name_box_sits_between_the_subtopic_and_the_status_in_reading_order(panel, qtbot, width):
     panel.resize(width, 400)
     qtbot.wait(20)
     # reading order of an RTL grid: rows from the top, each row from the right
@@ -203,7 +199,7 @@ def test_the_name_box_sits_between_the_project_and_the_status_in_reading_order(p
     captions = captions_of(shown)
     assert captions == LABELS
     at = captions.index(TITLE_LABEL)
-    assert captions[at - 1 : at + 2] == ["פרויקט", TITLE_LABEL, "סטטוס"]
+    assert captions[at - 1 : at + 2] == ["תת־נושא", TITLE_LABEL, "סטטוס"]
     assert panel.title_edit.width() >= 90
 
 
@@ -212,8 +208,8 @@ def test_the_name_box_sits_between_the_project_and_the_status_in_reading_order(p
 
 def test_every_combo_writes_its_filter_and_nothing_else(panel, ctx, data):
     choices = {
-        "responsible_id": data.dana, "issuer_id": data.yossi, "enterer_id": data.michal, "subject_id": data.proteins,
-        "subtopic_id": data.expression, "project_id": data.alpha, "month": 12, "year": 2026,
+        "responsible_id": data.dana, "involved_id": data.yossi, "issuer_id": data.yossi, "enterer_id": data.michal,
+        "subject_id": data.proteins, "subtopic_id": data.expression, "month": 12, "year": 2026,
     }  # fmt: skip
     for field, value in choices.items():
         pick(panel, field, value)
@@ -230,27 +226,27 @@ def test_every_combo_writes_its_filter_and_nothing_else(panel, ctx, data):
 
 
 def test_choosing_all_again_removes_the_filter(panel, ctx, data):
-    pick(panel, "project_id", data.alpha)
-    pick(panel, "project_id", None)
+    pick(panel, "involved_id", data.dana)
+    pick(panel, "involved_id", None)
     assert ctx.filters.value == Filters()
 
 
 def test_keyboard_changes_a_combo(panel, ctx, qtbot, data):
-    combo = panel.combos["project_id"]
+    combo = panel.combos["involved_id"]
     combo.setFocus()
     qtbot.keyClick(combo, Qt.Key.Key_Down)
-    assert ctx.filters.value.project_id == data.alpha
+    assert ctx.filters.value.involved_id == data.dana
     qtbot.keyClick(combo, Qt.Key.Key_Down)
-    assert ctx.filters.value.project_id == data.beta
+    assert ctx.filters.value.involved_id == data.yossi
     qtbot.keyClick(combo, Qt.Key.Key_Home)
-    assert ctx.filters.value.project_id is None
+    assert ctx.filters.value.involved_id is None
 
 
 def test_one_user_change_is_one_state_change_and_a_state_change_writes_nothing_back(panel, ctx, qtbot, data):
     seen = count_changes(ctx)
-    pick(panel, "project_id", data.alpha)
+    pick(panel, "involved_id", data.dana)
     assert len(seen) == 1
-    ctx.filters.set(project_id=data.beta, year=2026)  # from elsewhere: the panel only shows it
+    ctx.filters.set(involved_id=data.yossi, year=2026)  # from elsewhere: the panel only shows it
     assert len(seen) == 2
     ctx.filters.reset()
     assert len(seen) == 3
@@ -314,9 +310,9 @@ def test_the_name_filter_looks_at_the_task_name_only(panel, ctx, data, qtbot):
 def test_the_name_filter_combines_with_the_lists(panel, ctx, data, qtbot):
     type_title(panel, qtbot, "משימה")
     assert ids_shown(ctx) == [data.t2025, data.t2027]
-    pick(panel, "project_id", data.beta)
+    pick(panel, "involved_id", data.yossi)
     assert ids_shown(ctx) == [data.t2027]
-    pick(panel, "project_id", data.alpha)
+    pick(panel, "involved_id", data.dana)
     assert ids_shown(ctx) == [data.t2025]
     assert panel.title_edit.text() == "משימה"  # choosing from a list leaves the typed text alone
 
@@ -355,14 +351,14 @@ def test_a_reset_right_after_typing_removes_the_name_that_was_still_waiting(pane
 def test_a_change_from_elsewhere_inside_the_pause_does_not_erase_what_is_being_typed(panel, ctx, data, qtbot, type_text):
     type_text(panel.title_edit, "בדיקת")
     ctx.refresh()  # the data changed (or midnight passed) while the user was typing
-    pick(panel, "project_id", data.alpha)
+    pick(panel, "involved_id", data.dana)
     assert panel.title_edit.text() == "בדיקת"
     qtbot.waitUntil(lambda: ctx.filters.value.title == "בדיקת", timeout=3000)
-    assert ctx.filters.value == Filters(title="בדיקת", project_id=data.alpha)
+    assert ctx.filters.value == Filters(title="בדיקת", involved_id=data.dana)
 
 
 def test_a_panel_built_while_filters_are_set_leaves_them_alone(panel, ctx, data, qtbot):
-    ctx.filters.set(month=5, year=2026, project_id=data.alpha, title="משימה", date_from="2026-01-01")
+    ctx.filters.set(month=5, year=2026, involved_id=data.dana, title="משימה", date_from="2026-01-01")
     state = ctx.filters.value
     seen = []
     ctx.filters.changed.connect(lambda: seen.append(1))
@@ -386,14 +382,14 @@ def test_the_name_counts_as_a_filter_in_the_header_texts(panel, ctx, data, qtbot
     type_title(panel, qtbot, "בדיקת")
     assert ctx.filters.value.active_count() == 1
     assert panel.reset_button.text() == "איפוס מסננים (1)"
-    pick(panel, "project_id", data.alpha)
+    pick(panel, "involved_id", data.dana)
     assert ctx.filters.value.active_count() == 2
     assert panel.reset_button.text() == "איפוס מסננים (2)"
     qtbot.mouseClick(panel.toggle_button, Qt.MouseButton.LeftButton)  # collapse: the count moves to the toggle
     assert panel.toggle_button.text() == "מסננים פעילים: 2"
     panel.title_edit.clear()
     assert panel.toggle_button.text() == "מסננים פעילים: 1" and panel.reset_button.text() == "איפוס מסננים (1)"
-    ctx.filters.set(project_id=None, title="   ")  # a name of blanks only is no filter
+    ctx.filters.set(involved_id=None, title="   ")  # a name of blanks only is no filter
     assert ctx.filters.value.active_count() == 0
     assert panel.reset_button.text() == "איפוס מסננים" and panel.toggle_button.text() == "מסננים"
     assert ids_shown(ctx) == [data.t2025, data.t2026, data.t2027]
@@ -404,7 +400,7 @@ def test_the_name_counts_as_a_filter_in_the_header_texts(panel, ctx, data, qtbot
 
 def test_a_change_from_elsewhere_updates_the_widgets(panel, ctx, data):
     ctx.filters.set(
-        project_id=data.beta,
+        involved_id=data.yossi,
         responsible_id=data.michal,
         month=3,
         year=2025,
@@ -412,7 +408,7 @@ def test_a_change_from_elsewhere_updates_the_widgets(panel, ctx, data):
         date_to="2025-06-30",
         title="משימה",
     )
-    assert panel.combos["project_id"].currentText() == "פרויקט בטא"
+    assert panel.combos["involved_id"].currentText() == "יוסי לוי"
     assert panel.combos["responsible_id"].currentText() == "מיכל אברהם" + ARCHIVED
     assert panel.combos["month"].currentText() == MONTHS[2] and panel.combos["year"].currentText() == "2025"
     assert panel.date_from.date_iso() == "2025-01-01" and panel.date_to.date_iso() == "2025-06-30"
@@ -421,7 +417,7 @@ def test_a_change_from_elsewhere_updates_the_widgets(panel, ctx, data):
 
 def test_reset_from_elsewhere_clears_every_widget(panel, ctx, data):
     ctx.filters.set(
-        project_id=data.alpha,
+        involved_id=data.dana,
         subject_id=data.proteins,
         subtopic_id=data.purification,
         month=5,
@@ -450,13 +446,68 @@ def test_the_enterer_filter_keeps_only_the_tasks_that_person_entered(panel, ctx,
     assert panel.combos["enterer_id"].currentData() is None and len(ids_shown(ctx)) == 3
 
 
+def involved_data(ctx, data) -> SimpleNamespace:
+    """Dana is responsible for two tasks and yossi for the third; yossi also takes part in the first two, michal in
+    the third only."""
+    r = ctx.repo
+    data.avi = r.add_person("אבי כהן")
+    for task_id, people in ((data.t2025, [data.yossi]), (data.t2026, [data.yossi]), (data.t2027, [data.avi])):
+        task = r.get_task(task_id)
+        r.save_task(task, people, task["steps"])
+    ctx.refresh()
+    return data
+
+
+def test_the_involved_filter_keeps_the_tasks_a_person_is_responsible_for_or_takes_part_in(panel, ctx, data):
+    involved_data(ctx, data)
+    pick(panel, "involved_id", data.dana)  # responsible for two, takes part in none
+    assert ids_shown(ctx) == sorted([data.t2025, data.t2026])
+    pick(panel, "involved_id", data.yossi)  # responsible for one, takes part in two (one of them his own)
+    assert ids_shown(ctx) == sorted([data.t2025, data.t2026, data.t2027])
+    pick(panel, "involved_id", data.avi)  # only takes part
+    assert ids_shown(ctx) == [data.t2027]
+    ctx.filters.set(involved_id=None)
+    assert ids_shown(ctx) == sorted([data.t2025, data.t2026, data.t2027])
+
+
+def test_the_involved_filter_is_not_the_responsible_filter(panel, ctx, data):
+    involved_data(ctx, data)
+    pick(panel, "responsible_id", data.yossi)
+    assert ids_shown(ctx) == [data.t2027]  # the responsible filter ignores the participants
+    pick(panel, "involved_id", data.dana)  # and both together are an "and"
+    assert ids_shown(ctx) == []
+    assert ctx.filters.value == Filters(responsible_id=data.yossi, involved_id=data.dana)
+
+
+def test_the_involved_filter_counts_and_the_reset_button_clears_it(panel, ctx, data, qtbot):
+    involved_data(ctx, data)
+    pick(panel, "involved_id", data.yossi)
+    assert ctx.filters.value.active_count() == 1 and panel.reset_button.text() == "איפוס מסננים (1)"
+    qtbot.mouseClick(panel.reset_button, Qt.MouseButton.LeftButton)
+    assert ctx.filters.value == Filters() and panel.combos["involved_id"].currentIndex() == 0
+    assert len(ids_shown(ctx)) == 3
+
+
+def test_the_involved_filter_follows_a_change_of_the_participants(panel, ctx, data):
+    pick(panel, "involved_id", data.yossi)
+    assert ids_shown(ctx) == [data.t2027]  # his own task only: nobody has him as a participant yet
+    involved_data(ctx, data)
+    assert ids_shown(ctx) == sorted([data.t2025, data.t2026, data.t2027])
+
+
+def test_the_involved_filter_is_explained(panel):
+    cell = panel.combos["involved_id"].parentWidget()
+    assert "משתתף" in cell.toolTip()
+    assert panel.combos["involved_id"].accessibleName() == "אחראי או משתתף"
+
+
 def test_the_search_text_counts_as_a_filter_but_changes_no_widget(panel, ctx, data):
-    pick(panel, "project_id", data.alpha)
+    pick(panel, "involved_id", data.dana)
     ctx.filters.set(text="תאימ")
     assert panel.reset_button.text() == "איפוס מסננים (2)"
-    assert panel.combos["project_id"].currentData() == data.alpha
+    assert panel.combos["involved_id"].currentData() == data.dana
     assert panel.title_edit.text() == ""  # the header search is another filter than the name box
-    assert [ctx.filters.value.text, ctx.filters.value.project_id] == ["תאימ", data.alpha]
+    assert [ctx.filters.value.text, ctx.filters.value.involved_id] == ["תאימ", data.dana]
     # the text finds the niqqud title through the final letter; the combos and the text combine
     assert [r.id for r in ctx.filtered()] == [data.t2026]
     ctx.filters.set(text="")
@@ -465,7 +516,7 @@ def test_the_search_text_counts_as_a_filter_but_changes_no_widget(panel, ctx, da
 
 def test_the_panel_never_touches_the_donut_grouping(panel, ctx, data, qtbot):
     before = dict(ctx.workspace.prefs)
-    pick(panel, "project_id", data.alpha)
+    pick(panel, "involved_id", data.dana)
     type_title(panel, qtbot, "משימה")
     ctx.filters.reset()
     assert ctx.workspace.prefs == before
@@ -556,7 +607,7 @@ def test_a_single_day_range_and_an_open_range_are_allowed(panel, ctx):
 
 def test_reset_button_shows_the_number_of_active_filters_and_resets(panel, ctx, data, qtbot):
     assert panel.reset_button.text() == "איפוס מסננים"
-    pick(panel, "project_id", data.alpha)
+    pick(panel, "involved_id", data.dana)
     assert panel.reset_button.text() == "איפוס מסננים (1)"
     pick(panel, "month", 12)
     pick(panel, "year", 2026)
@@ -574,7 +625,7 @@ def test_reset_button_shows_the_number_of_active_filters_and_resets(panel, ctx, 
 
 
 def test_enter_on_the_focused_reset_button_resets(panel, ctx, data, qtbot):
-    pick(panel, "project_id", data.alpha)
+    pick(panel, "involved_id", data.dana)
     panel.reset_button.setFocus()
     qtbot.keyClick(panel.reset_button, Qt.Key.Key_Return)
     assert ctx.filters.value == Filters()
@@ -582,7 +633,7 @@ def test_enter_on_the_focused_reset_button_resets(panel, ctx, data, qtbot):
 
 def test_collapse_hides_the_fields_and_shows_the_active_count_in_the_toggle(panel, ctx, data, qtbot):
     assert not panel.body.isHidden() and panel.toggle_button.text() == "מסננים"
-    pick(panel, "project_id", data.alpha)
+    pick(panel, "involved_id", data.dana)
     pick(panel, "month", 3)
     assert panel.toggle_button.text() == "מסננים"  # the count is shown while collapsed
     qtbot.mouseClick(panel.toggle_button, Qt.MouseButton.LeftButton)
@@ -598,13 +649,13 @@ def test_collapse_hides_the_fields_and_shows_the_active_count_in_the_toggle(pane
 
 
 def test_collapsed_panel_keeps_working_and_the_toggle_works_with_enter(panel, ctx, data, qtbot):
-    pick(panel, "project_id", data.alpha)
+    pick(panel, "involved_id", data.dana)
     panel.toggle_button.setFocus()
     qtbot.keyClick(panel.toggle_button, Qt.Key.Key_Return)
-    assert panel.body.isHidden() and ctx.filters.value.project_id == data.alpha
-    ctx.filters.set(project_id=data.beta, title="אחרונה")
+    assert panel.body.isHidden() and ctx.filters.value.involved_id == data.dana
+    ctx.filters.set(involved_id=data.yossi, title="אחרונה")
     qtbot.keyClick(panel.toggle_button, Qt.Key.Key_Return)
-    assert panel.combos["project_id"].currentText() == "פרויקט בטא"  # updated while it was collapsed
+    assert panel.combos["involved_id"].currentText() == "יוסי לוי"  # updated while it was collapsed
     assert panel.title_edit.text() == "אחרונה"
 
 
@@ -612,23 +663,23 @@ def test_collapsed_panel_keeps_working_and_the_toggle_works_with_enter(panel, ct
 
 
 def test_new_items_appear_and_the_selected_value_stays(panel, ctx, data):
-    pick(panel, "project_id", data.beta)
-    gamma = ctx.repo.add_item("project", "פרויקט גמא")
+    pick(panel, "involved_id", data.yossi)
+    gamma = ctx.repo.add_person("גמא כהן")
     ctx.refresh()
-    assert "פרויקט גמא" in texts(panel.combos["project_id"])
-    assert panel.combos["project_id"].currentData() == data.beta
-    assert ctx.filters.value.project_id == data.beta
+    assert "גמא כהן" in texts(panel.combos["involved_id"])
+    assert panel.combos["involved_id"].currentData() == data.yossi
+    assert ctx.filters.value.involved_id == data.yossi
     ctx.repo.add_person("אבי כהן")
     ctx.refresh()
     assert "אבי כהן" in texts(panel.combos["responsible_id"]) and gamma
 
 
 def test_a_selected_item_that_gets_archived_stays_selected_and_marked(panel, ctx, data):
-    pick(panel, "project_id", data.alpha)
-    ctx.repo.set_archived("project", data.alpha, True)
+    pick(panel, "involved_id", data.dana)
+    ctx.repo.set_person_archived(data.dana, True)
     ctx.refresh()
-    assert panel.combos["project_id"].currentText() == "פרויקט אלפא" + ARCHIVED
-    assert ctx.filters.value.project_id == data.alpha
+    assert panel.combos["involved_id"].currentText() == "דנה כהן" + ARCHIVED
+    assert ctx.filters.value.involved_id == data.dana
 
 
 def test_renamed_item_shows_its_new_name_with_the_selection_kept(panel, ctx, data):
@@ -662,28 +713,28 @@ def test_a_new_year_appears_after_a_task_is_added(panel, ctx, data):
 
 def test_a_hidden_panel_reads_the_choices_when_it_is_shown_not_at_every_change(panel, ctx, data):
     panel.hide()
-    ctx.repo.add_item("project", "פרויקט גמא")
+    ctx.repo.add_person("גמא כהן")
     ctx.refresh()
-    assert panel._stale and "פרויקט גמא" not in texts(panel.combos["project_id"])  # nobody sees it: nothing is read
+    assert panel._stale and "גמא כהן" not in texts(panel.combos["involved_id"])  # nobody sees it: nothing is read
     panel.show()
-    assert not panel._stale and "פרויקט גמא" in texts(panel.combos["project_id"])
-    ctx.repo.add_item("project", "פרויקט דלתא")
+    assert not panel._stale and "גמא כהן" in texts(panel.combos["involved_id"])
+    ctx.repo.add_person("דלתא כהן")
     ctx.refresh()
-    assert "פרויקט דלתא" in texts(panel.combos["project_id"])  # a panel in view reads at once again
+    assert "דלתא כהן" in texts(panel.combos["involved_id"])  # a panel in view reads at once again
 
 
 def test_a_panel_that_was_never_shown_is_up_to_date_when_it_is_shown_later(ctx, data, qtbot):
     hidden = FilterPanel(ctx)
     qtbot.addWidget(hidden)
-    ctx.repo.add_item("project", "פרויקט גמא")
+    ctx.repo.add_person("גמא כהן")
     ctx.refresh()
-    assert "פרויקט גמא" not in texts(hidden.combos["project_id"])
+    assert "גמא כהן" not in texts(hidden.combos["involved_id"])
     hidden.show()
-    assert "פרויקט גמא" in texts(hidden.combos["project_id"])
+    assert "גמא כהן" in texts(hidden.combos["involved_id"])
     hidden.hide()
-    ctx.repo.add_item("project", "פרויקט דלתא")
+    ctx.repo.add_person("דלתא כהן")
     hidden._reload()  # called directly (as the tests and the constructor do), it always reads
-    assert "פרויקט דלתא" in texts(hidden.combos["project_id"]) and not hidden._stale
+    assert "דלתא כהן" in texts(hidden.combos["involved_id"]) and not hidden._stale
 
 
 # ------------------------------------------------------------------------------------------------ layout

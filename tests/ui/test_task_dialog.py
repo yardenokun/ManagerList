@@ -99,7 +99,7 @@ def row_of(ctx, task_id: int):
 
 @pytest.fixture
 def org(ctx) -> SimpleNamespace:
-    """People (one archived), subjects with subtopics, a project."""
+    """People (one archived), subjects with subtopics."""
     r = ctx.repo
     o = SimpleNamespace(repo=r)
     o.dana = r.add_person("דנה כהן")
@@ -111,7 +111,6 @@ def org(ctx) -> SimpleNamespace:
     o.expression = r.add_subtopic(o.subject, "ביטוי")
     o.purify = r.add_subtopic(o.subject, "טיהור")
     o.media = r.add_subtopic(o.subject2, "מדיה")
-    o.project = r.add_item("project", "פרויקט אלפא")
     types = {t["name"]: t["id"] for t in r.list_items("task_type")}
     o.experiments, o.general = types["ניהול ניסויים"], types["משימה כללית"]
     statuses = {s["kind"]: s["id"] for s in r.list_items("status")}
@@ -123,11 +122,11 @@ def org(ctx) -> SimpleNamespace:
 def full_task(o) -> dict:
     """A task with every field set, as the repository stores it."""
     return {
-        "title": "בדיקת יציבות", "description": "תיאור\nבשתי שורות", "notes": "הערה חשובה",
+        "title": "בדיקת יציבות", "description": "תיאור\nבשתי שורות",
         "folder": "D:\\Projects\\אלפא", "type_id": o.experiments, "subject_id": o.subject,
-        "subtopic_id": o.purify, "project_id": o.project, "issuer_id": o.yossi, "enterer_id": o.alon,
+        "subtopic_id": o.purify, "issuer_id": o.yossi, "enterer_id": o.alon,
         "responsible_id": o.dana,
-        "priority_id": o.high, "status_id": o.in_progress, "received_date": "2026-11-01",
+        "priority_id": o.high, "status_id": o.in_progress,
         "start_date": "2026-11-05", "original_due": "2026-12-01", "current_due": "2026-12-20",
     }  # fmt: skip
 
@@ -147,44 +146,45 @@ def test_new_task_dialog_starts_with_the_defaults(ctx, org, qtbot):
     assert dlg.isModal()
 
 
-def test_a_new_task_starts_with_today_as_the_received_date(ctx, org, qtbot, dialogs):
-    dlg = new_dialog(ctx, qtbot)  # the test clock says 10.12.2026
-    assert dlg.dates["received_date"].date_iso() == "2026-12-10"
-    dlg.reject()  # the date is part of the starting form: closing it asks nothing
-    assert dialogs.calls == []
-    kept = new_dialog(ctx, qtbot)
-    kept.title.setText("התקבלה היום")
-    kept.save_button.click()
-    assert ctx.repo.get_task(kept.saved_ids[0])["received_date"] == "2026-12-10"
+def stored_hidden(ctx, task_id: int) -> tuple:
+    row = ctx.repo.conn.execute("SELECT notes, project_id, received_date FROM task WHERE id = ?", (task_id,)).fetchone()
+    return tuple(row)
 
 
-def test_the_received_date_can_be_changed_or_cleared(ctx, org, qtbot):
-    changed = new_dialog(ctx, qtbot)
-    changed.title.setText("התקבלה קודם")
-    changed.dates["received_date"].set_date_iso("2026-12-01")
-    changed.save_button.click()
-    assert ctx.repo.get_task(changed.saved_ids[0])["received_date"] == "2026-12-01"
-    cleared = new_dialog(ctx, qtbot)
-    cleared.title.setText("בלי תאריך קבלה")
-    cleared.dates["received_date"].set_date_iso(None)
-    cleared.save_button.click()
-    assert ctx.repo.get_task(cleared.saved_ids[0])["received_date"] is None
+def test_a_new_task_has_no_notes_no_project_and_no_received_date(ctx, org, qtbot):
+    dlg = new_dialog(ctx, qtbot)  # the test clock says 10.12.2026: a received date is not filled in with it any more
+    for gone in ("notes", "received_date", "project"):
+        assert not hasattr(dlg, gone), gone
+    assert "project_id" not in dlg.combos and "received_date" not in dlg.dates
+    dlg.title.setText("משימה חדשה")
+    dlg.save_button.click()
+    assert stored_hidden(ctx, dlg.saved_ids[0]) == ("", None, None)
 
 
-def test_editing_never_fills_in_a_received_date(ctx, org, qtbot):
-    old = ctx.repo.save_task({"title": "ישנה", "folder": "C:\\x"}, [], [])
-    edit = new_dialog(ctx, qtbot, old)
-    assert edit.dates["received_date"].date_iso() is None
-    edit.save_button.click()
-    assert ctx.repo.get_task(old)["received_date"] is None
-
-
-def test_the_next_task_of_a_series_starts_with_today_again(ctx, org, qtbot):
-    dlg = new_dialog(ctx, qtbot)
-    dlg.title.setText("הראשונה")
-    dlg.dates["received_date"].set_date_iso("2026-11-02")
-    dlg.save_more_button.click()
-    assert dlg.dates["received_date"].date_iso() == "2026-12-10"  # not the date typed for the previous one
+def test_an_edit_keeps_what_is_stored_in_the_columns_the_form_does_not_have(ctx, org, qtbot):
+    """Notes, project and received date are not on the form any more (P1) and no workspace loses them by an edit."""
+    task_id = ctx.repo.save_task(full_task(org), [org.alon], [])
+    with ctx.repo.conn:
+        ctx.repo.conn.execute(
+            "UPDATE task SET notes = ?, received_date = ? WHERE id = ?", ("הערה ישנה\nבשתי שורות", "2026-11-01", task_id)
+        )
+        project = ctx.repo.conn.execute("INSERT INTO project(name, sort) VALUES ('פרויקט ישן', 1)").lastrowid
+        ctx.repo.conn.execute("UPDATE task SET project_id = ? WHERE id = ?", (project, task_id))
+    before = stored_hidden(ctx, task_id)
+    assert before == ("הערה ישנה\nבשתי שורות", project, "2026-11-01")
+    dlg = new_dialog(ctx, qtbot, task_id)
+    dlg.title.setText("שם חדש")
+    pick(dlg.combos["status_id"], "הושלם")
+    dlg.folder.setText("")
+    dlg.save_button.click()
+    assert ctx.repo.get_task(task_id)["title"] == "שם חדש"
+    assert stored_hidden(ctx, task_id) == before
+    second = new_dialog(ctx, qtbot, task_id)  # and again, with the steps replaced
+    second.steps.add_button.click()
+    second.steps.list.indexWidget(second.steps.list.currentIndex()).setText("שלב")
+    second.steps.commit_edit()
+    second.save_button.click()
+    assert stored_hidden(ctx, task_id) == before
 
 
 def test_default_status_skips_archived_and_follows_the_order(ctx, org, qtbot):
@@ -207,9 +207,7 @@ def test_create_with_only_a_title(ctx, org, qtbot):
     assert task["status_id"] == org.not_started
     assert task["current_due"] is None and task["original_due"] is None and task["completed_date"] is None
     assert task["participants"] == [] and task["steps"] == []
-    assert all(
-        task[k] is None for k in ("type_id", "responsible_id", "issuer_id", "enterer_id", "priority_id", "project_id")
-    )
+    assert all(task[k] is None for k in ("type_id", "responsible_id", "issuer_id", "enterer_id", "priority_id"))
     assert len(ctx.repo.all_tasks(TODAY)) == 1
 
 
@@ -220,31 +218,27 @@ def test_create_with_everything(ctx, org, qtbot):
     pick(dlg.combos["type_id"], "ניהול ניסויים")
     pick(dlg.combos["subject_id"], "חלבונים")
     pick(dlg.combos["subtopic_id"], "טיהור")
-    pick(dlg.combos["project_id"], "פרויקט אלפא")
     pick(dlg.combos["issuer_id"], "יוסי לוי")
     pick(dlg.combos["enterer_id"], "אלון נחום")
     pick(dlg.combos["responsible_id"], "דנה כהן")
     tick(dlg, "אלון נחום")
     pick(dlg.combos["priority_id"], "גבוה")
     pick(dlg.combos["status_id"], "בתהליך")
-    for field, value in (("received_date", "2026-11-01"), ("start_date", "2026-11-05"),
-                         ("current_due", "2026-12-20")):  # fmt: skip
+    for field, value in (("start_date", "2026-11-05"), ("current_due", "2026-12-20")):
         dlg.dates[field].set_date_iso(value)
     tick_step(dlg, 0)
     tick_step(dlg, 1)
-    dlg.notes.setPlainText("הערה חשובה")
     dlg.folder.setText("D:\\Projects\\אלפא")
     dlg.save_button.click()
 
     [task_id] = dlg.saved_ids
     task = ctx.repo.get_task(task_id)
-    assert (task["title"], task["description"], task["notes"]) == ("בדיקת יציבות", "תיאור\nבשתי שורות", "הערה חשובה")
-    assert (task["type_id"], task["subject_id"], task["subtopic_id"], task["project_id"]) == (
-        org.experiments, org.subject, org.purify, org.project)  # fmt: skip
+    assert (task["title"], task["description"]) == ("בדיקת יציבות", "תיאור\nבשתי שורות")
+    assert (task["type_id"], task["subject_id"], task["subtopic_id"]) == (org.experiments, org.subject, org.purify)
     assert (task["issuer_id"], task["responsible_id"], task["participants"]) == (org.yossi, org.dana, [org.alon])
     assert task["enterer_id"] == org.alon
     assert (task["priority_id"], task["status_id"]) == (org.high, org.in_progress)
-    assert (task["received_date"], task["start_date"], task["current_due"]) == ("2026-11-01", "2026-11-05", "2026-12-20")
+    assert (task["start_date"], task["current_due"]) == ("2026-11-05", "2026-12-20")
     assert task["original_due"] == "2026-12-20" and task["completed_date"] is None
     assert task["folder"] == "D:\\Projects\\אלפא"
     assert [(s["title"], s["done"]) for s in task["steps"]][:3] == [
@@ -263,13 +257,13 @@ def test_edit_shows_and_saves_every_field(ctx, org, qtbot):
 
     # the form shows what is stored
     assert dlg.title.text() == "בדיקת יציבות"
-    assert dlg.description.toPlainText() == "תיאור\nבשתי שורות" and dlg.notes.toPlainText() == "הערה חשובה"
+    assert dlg.description.toPlainText() == "תיאור\nבשתי שורות"
     assert dlg.folder.text() == "D:\\Projects\\אלפא"
     shown = {field: combo.currentData() for field, combo in dlg.combos.items()}
     stored = ctx.repo.get_task(task_id)
     assert shown == {field: stored[field] for field in shown}
     assert {field: edit.date_iso() for field, edit in dlg.dates.items()} == {
-        "received_date": "2026-11-01", "start_date": "2026-11-05", "original_due": "2026-12-01",
+        "start_date": "2026-11-05", "original_due": "2026-12-01",
         "current_due": "2026-12-20", "completed_date": None}  # fmt: skip
     assert people_items(dlg)["אלון נחום"].checkState() == Qt.CheckState.Checked
     assert step_texts(dlg) == ["שלב א", "שלב ב"]
@@ -293,7 +287,6 @@ def test_edit_changes_persist(ctx, org, qtbot):
     pick(dlg.combos["type_id"], "משימה כללית")
     pick(dlg.combos["subject_id"], "תרביות")  # the subtopic of the other subject disappears
     pick(dlg.combos["subtopic_id"], "מדיה")
-    pick(dlg.combos["project_id"], "ללא")
     pick(dlg.combos["issuer_id"], "ללא")
     pick(dlg.combos["enterer_id"], "דנה כהן")  # was אלון נחום
     pick(dlg.combos["responsible_id"], "אלון נחום")  # was a participant: leaves the participant list
@@ -301,14 +294,13 @@ def test_edit_changes_persist(ctx, org, qtbot):
     pick(dlg.combos["status_id"], "הושלם")
     dlg.dates["current_due"].set_date_iso("2026-12-31")
     dlg.dates["start_date"].set_date_iso(None)
-    dlg.notes.setPlainText("")
     dlg.folder.setText("")
     dlg.save_button.click()
 
     task = ctx.repo.get_task(task_id)
-    assert task["title"] == "כותרת חדשה" and task["description"] == "תיאור חדש" and task["notes"] == ""
+    assert task["title"] == "כותרת חדשה" and task["description"] == "תיאור חדש"
     assert (task["type_id"], task["subject_id"], task["subtopic_id"]) == (org.general, org.subject2, org.media)
-    assert (task["project_id"], task["issuer_id"], task["priority_id"]) == (None, None, None)
+    assert (task["issuer_id"], task["priority_id"]) == (None, None)
     assert task["enterer_id"] == org.dana
     assert task["responsible_id"] == org.alon and task["participants"] == []
     assert task["status_id"] == org.done and task["completed_date"] == TODAY.isoformat()
@@ -557,28 +549,28 @@ def test_archived_people_and_items_are_offered_only_when_already_selected(ctx, o
     r = ctx.repo
     r.set_person_archived(org.michal, False)  # a task can only choose active items: archive them afterwards
     task = {"title": "t", "issuer_id": org.michal, "enterer_id": org.michal, "type_id": org.general,
-            "project_id": org.project}  # fmt: skip
+            "subject_id": org.subject}  # fmt: skip
     task_id = r.save_task(task, [org.michal], [])
     r.set_person_archived(org.michal, True)
-    r.set_archived("project", org.project, True)
+    r.set_archived("subject", org.subject, True)
     r.set_archived("task_type", org.general, True)
     edit = new_dialog(ctx, qtbot, task_id)
     assert edit.combos["issuer_id"].currentText() == "מיכל אברהם" + ARCHIVED
     assert edit.combos["enterer_id"].currentText() == "מיכל אברהם" + ARCHIVED
-    assert edit.combos["project_id"].currentText() == "פרויקט אלפא" + ARCHIVED
+    assert edit.combos["subject_id"].currentText() == "חלבונים" + ARCHIVED
     assert edit.combos["type_id"].currentText() == "משימה כללית" + ARCHIVED
     assert people_items(edit)["מיכל אברהם" + ARCHIVED].checkState() == Qt.CheckState.Checked
-    assert "פרויקט אלפא" + ARCHIVED not in offered(new_dialog(ctx, qtbot).combos["project_id"])
-    assert "פרויקט אלפא" not in offered(new_dialog(ctx, qtbot).combos["project_id"])
+    assert "חלבונים" + ARCHIVED not in offered(new_dialog(ctx, qtbot).combos["subject_id"])
+    assert "חלבונים" not in offered(new_dialog(ctx, qtbot).combos["subject_id"])
     edit.save_button.click()  # the archived items stay on the task
     task = r.get_task(task_id)
-    assert (task["issuer_id"], task["project_id"], task["type_id"]) == (org.michal, org.project, org.general)
+    assert (task["issuer_id"], task["subject_id"], task["type_id"]) == (org.michal, org.subject, org.general)
     assert task["enterer_id"] == org.michal and task["participants"] == [org.michal]
 
 
 def test_choosing_the_responsible_person_fills_in_nothing_else(ctx, org, qtbot):
     dlg = new_dialog(ctx, qtbot)
-    pick(dlg.combos["project_id"], "פרויקט אלפא")
+    pick(dlg.combos["type_id"], "ניהול ניסויים")
     pick(dlg.combos["priority_id"], "גבוה")
     before = {field: combo.currentData() for field, combo in dlg.combos.items() if field != "responsible_id"}
     for name in ("דנה כהן", "אלון נחום", "ללא"):
@@ -589,7 +581,7 @@ def test_choosing_the_responsible_person_fills_in_nothing_else(ctx, org, qtbot):
 def test_the_task_form_has_no_branch_department_or_group(ctx, org, qtbot):
     dlg = new_dialog(ctx, qtbot)
     assert set(dlg.combos) == {
-        "type_id", "subject_id", "subtopic_id", "project_id", "issuer_id", "enterer_id", "responsible_id",
+        "type_id", "subject_id", "subtopic_id", "issuer_id", "enterer_id", "responsible_id",
         "priority_id", "status_id"}  # fmt: skip
     assert {"branch_id", "department_id", "group_id"}.isdisjoint(task_dialog.LABELS)
     texts = [label.text() for label in dlg.findChildren(QLabel)]
@@ -607,8 +599,7 @@ def test_the_people_tab_holds_the_issuer_the_enterer_the_search_and_the_list(ctx
     dlg.resize(dlg.minimumSize())
     dlg.show()
     qtbot.waitExposed(dlg)
-    assert [dlg.tabs.tabText(i) for i in range(dlg.tabs.count())] == [
-        "פרטים", "אחריות", "תאריכים", "הערות"]  # fmt: skip
+    assert [dlg.tabs.tabText(i) for i in range(dlg.tabs.count())] == ["תיאור", "אחריות", "תאריכים"]
     dlg.tabs.setCurrentIndex(1)
     qtbot.wait(10)
     page = dlg.tabs.currentWidget()
@@ -618,7 +609,7 @@ def test_the_people_tab_holds_the_issuer_the_enterer_the_search_and_the_list(ctx
     assert tops[0] < tops[1] < tops[2]
     labels = [label.text() for label in page.findChildren(QLabel)]
     assert labels == ["נותן המשימה", "מזין המשימה", "משתתפים נוספים"]
-    for plus in (dlg.add_issuer_button, dlg.add_enterer_button):
+    for plus in (dlg.add_issuer_button, dlg.add_enterer_button, dlg.add_participant_button):
         assert page.isAncestorOf(plus) and plus.isVisible()
     dlg.hide()
 
@@ -631,7 +622,7 @@ def test_tab_visits_the_people_tab_in_reading_order(ctx, org, qtbot):
     dlg.tabs.setCurrentIndex(1)
     qtbot.wait(10)
     wanted = [dlg.combos["issuer_id"], dlg.add_issuer_button, dlg.combos["enterer_id"], dlg.add_enterer_button,
-              dlg.participant_search, dlg.participants]  # fmt: skip
+              dlg.participant_search, dlg.add_participant_button, dlg.participants]  # fmt: skip
     chain, widget = [], dlg.combos["issuer_id"]
     while widget not in chain:
         chain.append(widget)
@@ -788,12 +779,12 @@ def test_empty_title_is_an_inline_error(ctx, org, qtbot, dialogs):
 def test_repository_errors_are_shown_inline_and_the_dialog_stays(ctx, org, qtbot, dialogs):
     dlg = new_dialog(ctx, qtbot)
     dlg.title.setText("t")
-    pick(dlg.combos["project_id"], "פרויקט אלפא")
-    ctx.repo.set_archived("project", org.project, True)  # archived while the dialog is open
+    pick(dlg.combos["subject_id"], "חלבונים")
+    ctx.repo.set_archived("subject", org.subject, True)  # archived while the dialog is open
     dlg.save_button.click()
     assert dlg.message.text() == "לא ניתן לבחור פריט שהועבר לארכיון"
     assert dlg.saved_ids == [] and ctx.repo.all_tasks(TODAY) == []
-    pick(dlg.combos["project_id"], "ללא")
+    pick(dlg.combos["subject_id"], "ללא")
     dlg.save_button.click()
     assert dlg.saved_ids
     assert dialogs.calls == []
@@ -1524,7 +1515,6 @@ def test_save_and_add_another_keeps_the_context_and_clears_the_rest(ctx, org, qt
     pick(dlg.combos["type_id"], "ניהול ניסויים")
     pick(dlg.combos["subject_id"], "חלבונים")
     pick(dlg.combos["subtopic_id"], "ביטוי")
-    pick(dlg.combos["project_id"], "פרויקט אלפא")
     pick(dlg.combos["issuer_id"], "יוסי לוי")
     pick(dlg.combos["enterer_id"], "אלון נחום")
     pick(dlg.combos["responsible_id"], "דנה כהן")
@@ -1533,7 +1523,6 @@ def test_save_and_add_another_keeps_the_context_and_clears_the_rest(ctx, org, qt
     tick(dlg, "אלון נחום")
     dlg.dates["current_due"].set_date_iso("2026-12-20")
     dlg.dates["start_date"].set_date_iso("2026-12-01")
-    dlg.notes.setPlainText("הערה")
     dlg.folder.setText("D:\\x")
     tick_step(dlg, 0)
     dlg.save_more_button.click()
@@ -1543,17 +1532,16 @@ def test_save_and_add_another_keeps_the_context_and_clears_the_rest(ctx, org, qt
     assert first["title"] == "משימה ראשונה" and first["steps"][0]["done"]
     assert dlg.message.text() == "המשימה נשמרה"
     # cleared
-    assert dlg.title.text() == "" and dlg.description.toPlainText() == "" and dlg.notes.toPlainText() == ""
+    assert dlg.title.text() == "" and dlg.description.toPlainText() == ""
     assert dlg.folder.text() == ""
-    assert all(edit.date_iso() is None for field, edit in dlg.dates.items() if field != "received_date")
-    assert dlg.dates["received_date"].date_iso() == "2026-12-10"  # today, as for every new task
+    assert all(edit.date_iso() is None for edit in dlg.dates.values())
     assert dlg.combos["status_id"].currentText() == "טרם החל"
     assert people_items(dlg)["אלון נחום"].checkState() == Qt.CheckState.Checked  # people of the series stay
     # kept
-    kept = {f: dlg.combos[f].currentText() for f in ("type_id", "subject_id", "subtopic_id", "project_id",
+    kept = {f: dlg.combos[f].currentText() for f in ("type_id", "subject_id", "subtopic_id",
             "issuer_id", "enterer_id", "responsible_id", "priority_id")}  # fmt: skip
     assert kept == {"type_id": "ניהול ניסויים", "subject_id": "חלבונים", "subtopic_id": "ביטוי",
-                    "project_id": "פרויקט אלפא", "issuer_id": "יוסי לוי", "enterer_id": "אלון נחום",
+                    "issuer_id": "יוסי לוי", "enterer_id": "אלון נחום",
                     "responsible_id": "דנה כהן", "priority_id": "גבוה"}  # fmt: skip
     assert len(step_texts(dlg)) == 6 and not any(s["done"] for s in dlg.steps.steps())  # fresh default steps
     assert dlg.cancel_button.text() == "סגירה"
@@ -1567,12 +1555,11 @@ def test_save_and_add_another_keeps_the_context_and_clears_the_rest(ctx, org, qt
     assert dlg.result() == dlg.DialogCode.Accepted and len(dlg.saved_ids) == 2
     second = ctx.repo.get_task(dlg.saved_ids[1])
     assert second["title"] == "משימה שנייה" and second["type_id"] == org.experiments
-    assert (second["subject_id"], second["subtopic_id"], second["project_id"]) == (
-        org.subject, org.expression, org.project)  # fmt: skip
+    assert (second["subject_id"], second["subtopic_id"]) == (org.subject, org.expression)
     assert second["priority_id"] == org.high and second["status_id"] == org.not_started
     assert second["issuer_id"] == org.yossi and second["responsible_id"] == org.yossi
     assert second["enterer_id"] == org.alon  # the person who enters the series stays
-    assert second["participants"] == [org.alon] and second["notes"] == ""
+    assert second["participants"] == [org.alon] and stored_hidden(ctx, second["id"]) == ("", None, None)
     assert second["description"] == "" and second["folder"] == "" and second["current_due"] is None
     assert {t.id for t in ctx.repo.all_tasks(TODAY)} == set(dlg.saved_ids)
 
@@ -1643,7 +1630,6 @@ def test_a_form_changed_back_is_not_dirty(ctx, org, qtbot, dialogs):
 def test_every_kind_of_change_counts_as_dirty(ctx, org, qtbot, dialogs):
     changes = [
         lambda d: d.description.setPlainText("x"),
-        lambda d: d.notes.setPlainText("x"),
         lambda d: d.folder.setText("x"),
         lambda d: pick(d.combos["responsible_id"], "דנה כהן"),
         lambda d: d.dates["start_date"].set_date_iso("2026-12-01"),
@@ -1706,7 +1692,7 @@ def test_enter_in_single_line_fields_never_saves(ctx, org, qtbot):
 
 def test_ctrl_enter_saves_from_any_field(ctx, org, qtbot):
     for field, key in (("title", Qt.Key.Key_Return), ("title", Qt.Key.Key_Enter), ("description", Qt.Key.Key_Return),
-                       ("notes", Qt.Key.Key_Enter)):  # fmt: skip
+                       ("description", Qt.Key.Key_Enter)):  # fmt: skip
         dlg = new_dialog(ctx, qtbot)
         dlg.title.setText(f"נשמר {field} {int(key)}")
         QTest.keyClick(getattr(dlg, field), key, Qt.KeyboardModifier.ControlModifier)
@@ -1724,7 +1710,7 @@ def test_enter_inside_the_description_types_a_newline_and_does_not_save(ctx, org
 
 def test_tab_in_a_text_box_moves_the_focus(ctx, org, qtbot):
     dlg = new_dialog(ctx, qtbot)
-    assert dlg.description.tabChangesFocus() and dlg.notes.tabChangesFocus()
+    assert dlg.description.tabChangesFocus()
 
 
 def test_tab_order_follows_the_reading_order_of_the_right_to_left_form(ctx, org, qtbot):
@@ -1732,7 +1718,7 @@ def test_tab_order_follows_the_reading_order_of_the_right_to_left_form(ctx, org,
     dlg.show()
     qtbot.waitExposed(dlg)
     due = dlg.dates["current_due"].focusProxy()
-    essentials = [dlg.title, dlg.combos["type_id"], dlg.combos["responsible_id"], due,
+    essentials = [dlg.title, dlg.combos["type_id"], dlg.combos["subject_id"], dlg.combos["responsible_id"], due,
                   dlg.combos["priority_id"], dlg.combos["status_id"]]  # fmt: skip
     chain, widget = [dlg.title], dlg.title
     while True:  # follow the real focus chain, skipping widgets that cannot take the Tab key now
@@ -1751,10 +1737,11 @@ def test_tab_order_follows_the_reading_order_of_the_right_to_left_form(ctx, org,
     centers = [w.mapTo(dlg, w.rect().center()) for w in essentials]
     for a, b in zip(centers, centers[1:], strict=False):
         assert b.y() > a.y() + 10 or (abs(b.y() - a.y()) <= 10 and b.x() < a.x())
-    # inside the open tab: description, subject, project (the subtopic box is disabled without a subject)
-    tab_order = [dlg.description, dlg.combos["subject_id"], dlg.combos["project_id"]]
-    seen = [w for w in chain if w in tab_order]
-    assert seen == tab_order
+    # the subtopic box is disabled without a subject; the folder, then the open tab, come after the status
+    assert dlg.combos["subtopic_id"] not in chain
+    after_status = chain[chain.index(dlg.combos["status_id"]) + 1 :]
+    assert after_status[:3] == [dlg.folder, dlg.choose_button, dlg.make_folders]  # the open button needs a folder
+    assert dlg.description in after_status
     dlg.hide()
 
 
@@ -1843,8 +1830,8 @@ def test_the_folder_sits_at_the_top_under_the_status(ctx, org, qtbot):
     assert dlg.folder.width() > 150  # the path field takes the free width
     choices = [action.text() for action in dlg.choose_button.menu().actions()]  # one button, two ways to choose
     assert choices == ["בחירת תיקייה קיימת…", "תיקייה חדשה בשם המשימה…"]  # no document: only folders
-    notes_tab = dlg.tabs.widget(dlg.tabs.count() - 1)
-    assert notes_tab.isAncestorOf(dlg.notes) and not notes_tab.isAncestorOf(dlg.folder)
+    description_tab = dlg.tabs.widget(0)
+    assert description_tab.isAncestorOf(dlg.description) and not description_tab.isAncestorOf(dlg.folder)
     dlg.hide()
 
 
@@ -2043,3 +2030,225 @@ def test_dialog_works_on_the_demo_workspace(demo_ctx, qtbot):
     qtbot.addWidget(edit)
     assert edit.title.text() == some.title and edit.folder.text() == some.folder
     assert len(step_texts(edit)) == some.steps_total
+
+
+# ------------------------------------------------------------------------------------------------ the owner's form (P1)
+
+
+def plain(text: str) -> str:
+    return re.sub(r"<[^>]+>", "", text).replace("*", "").strip()
+
+
+def caption_of(dlg, widget) -> str:
+    """The text of the label whose buddy is `widget`, without the markup of the red star."""
+    return plain(next(label.text() for label in dlg.findChildren(QLabel) if label.buddy() is widget))
+
+
+def starred(dlg, widget) -> bool:
+    return any("*" in label.text() for label in dlg.findChildren(QLabel) if label.buddy() is widget)
+
+
+def test_the_top_of_the_form_is_in_the_owners_order_with_its_labels(ctx, org, qtbot):
+    dlg = new_dialog(ctx, qtbot)
+    dlg.show()
+    qtbot.waitExposed(dlg)
+    fields = [
+        (dlg.title, "שם המשימה"), (dlg.combos["type_id"], "סוג משימה"), (dlg.combos["subject_id"], "נושא"),
+        (dlg.combos["subtopic_id"], "תת־נושא"), (dlg.combos["responsible_id"], "אחראי משימה"),
+        (dlg.dates["current_due"], 'מועד יעד (תג"ב)'), (dlg.combos["priority_id"], "עדיפות"),
+        (dlg.combos["status_id"], "סטטוס"), (dlg.folder, "תיקיית המשימה"),
+    ]  # fmt: skip
+    assert [caption_of(dlg, widget) for widget, _label in fields] == [label for _widget, label in fields]
+    places = [widget.mapTo(dlg, QPoint(0, 0)) for widget, _label in fields]
+    for (_, before), (_, after), a, b in zip(fields, fields[1:], places, places[1:], strict=False):
+        lower = b.y() > a.y() + 10
+        left_in_the_same_row = abs(b.y() - a.y()) <= 10 and b.x() < a.x()  # the form is read from the right
+        assert lower or left_in_the_same_row, f"{after!r} does not follow {before!r}"
+    assert not any(dlg.tabs.isAncestorOf(widget) for widget, _label in fields)  # all of them are always visible
+    dlg.hide()
+
+
+def test_the_lower_part_of_the_form_is_the_description_the_people_and_the_dates(ctx, org, qtbot):
+    dlg = new_dialog(ctx, qtbot)
+    assert [dlg.tabs.tabText(i) for i in range(dlg.tabs.count())] == ["תיאור", "אחריות", "תאריכים"]
+    page = [dlg.tabs.widget(i) for i in range(3)]
+    assert caption_of(dlg, dlg.description) == "תיאור המשימה" and page[0].isAncestorOf(dlg.description)
+    people = [(dlg.combos["issuer_id"], "נותן המשימה"), (dlg.combos["enterer_id"], "מזין המשימה"),
+              (dlg.participant_search, "משתתפים נוספים")]  # fmt: skip
+    for widget, label in people:
+        assert page[1].isAncestorOf(widget) and caption_of(dlg, widget) == label
+    dates = [("start_date", "תאריך התחלה"), ("original_due", "מועד יעד מקורי"), ("completed_date", "תאריך השלמה")]
+    for field, label in dates:
+        assert page[2].isAncestorOf(dlg.dates[field]) and caption_of(dlg, dlg.dates[field]) == label
+    assert not page[2].isAncestorOf(dlg.dates["current_due"])  # the due date is in the top part
+    assert {"notes", "project_id", "received_date"}.isdisjoint({*dlg.combos, *dlg.dates, *vars(dlg)})
+
+
+def test_the_due_date_has_one_name_everywhere_in_the_dialog(ctx, org, qtbot):
+    task_id = ctx.repo.save_task(full_task(org), [], [])
+    texts = []
+    for dlg in (new_dialog(ctx, qtbot), new_dialog(ctx, qtbot, task_id)):
+        dlg.dates["current_due"].set_date_iso("2026-12-12")  # a due date in the past: the warning names it
+        texts += [plain(label.text()) for label in dlg.findChildren(QLabel)] + [dlg.message.text()]
+        texts += [widget.toolTip() for widget in dlg.findChildren(QWidget)]
+        texts += [widget.accessibleName() for widget in dlg.findChildren(QWidget)]
+    assert any('מועד יעד (תג"ב)' in text for text in texts)
+    assert [text for text in texts if "מועד יעד נוכחי" in text or "מועד היעד הנוכחי" in text] == []
+
+
+def test_the_required_fields_have_a_star_and_the_others_do_not(ctx, org, qtbot, all_required):
+    dlg = new_dialog(ctx, qtbot)
+    assert task_dialog.REQUIRED == ("title", "type_id", "responsible_id", "priority_id", "status_id")
+    required = [dlg.title, *(dlg.combos[f] for f in ("type_id", "responsible_id", "priority_id", "status_id"))]
+    optional = [dlg.combos[f] for f in ("subject_id", "subtopic_id", "issuer_id", "enterer_id")]
+    optional += [dlg.dates["current_due"], dlg.folder, dlg.description]
+    assert all(starred(dlg, widget) and widget.accessibleDescription() == "שדה חובה" for widget in required)
+    assert not any(starred(dlg, widget) or widget.accessibleDescription() for widget in optional)
+
+
+def test_saving_without_the_required_fields_is_refused_and_says_which(ctx, org, qtbot, dialogs, all_required):
+    dlg = new_dialog(ctx, qtbot)
+    dlg.show()
+    qtbot.waitExposed(dlg)
+    dlg.save_button.click()  # nothing filled in
+    assert dlg.message.text() == "יש למלא את שדות החובה: שם המשימה, סוג משימה, אחראי משימה, עדיפות"
+    assert COLORS["danger"] in dlg.message.styleSheet()
+    assert dlg.focusWidget() is dlg.title  # the first one that is missing
+    dlg.title.setText("משימה עם חובה")
+    dlg.save_button.click()
+    assert dlg.message.text() == "יש למלא את שדות החובה: סוג משימה, אחראי משימה, עדיפות"
+    assert dlg.focusWidget() is dlg.combos["type_id"]
+    pick(dlg.combos["type_id"], "משימה כללית")
+    dlg.save_more_button.click()  # "save and add another" asks the same of the form
+    assert dlg.message.text() == "יש למלא את שדות החובה: אחראי משימה, עדיפות"
+    assert dlg.focusWidget() is dlg.combos["responsible_id"]
+    pick(dlg.combos["responsible_id"], "דנה כהן")
+    dlg.save_button.click()
+    assert dlg.message.text() == "יש למלא את שדות החובה: עדיפות" and dlg.focusWidget() is dlg.combos["priority_id"]
+    assert dlg.saved_ids == [] and ctx.repo.all_tasks(TODAY) == [] and dialogs.calls == []
+    pick(dlg.combos["priority_id"], "גבוה")
+    dlg.save_button.click()
+    assert dlg.result() == dlg.DialogCode.Accepted and len(dlg.saved_ids) == 1
+    task = ctx.repo.get_task(dlg.saved_ids[0])
+    assert (task["type_id"], task["responsible_id"], task["priority_id"]) == (org.general, org.dana, org.high)
+    dlg.hide()
+
+
+def test_a_missing_name_alone_is_reported_in_the_repositorys_words(ctx, org, qtbot, all_required):
+    dlg = new_dialog(ctx, qtbot)
+    pick(dlg.combos["type_id"], "משימה כללית")
+    pick(dlg.combos["responsible_id"], "דנה כהן")
+    pick(dlg.combos["priority_id"], "גבוה")
+    dlg.save_button.click()
+    assert dlg.message.text() == "שם המשימה הוא שדה חובה" and dlg.saved_ids == []
+
+
+def test_the_rule_binds_the_form_only_not_the_repository(ctx, org, qtbot):
+    ctx.repo.save_task({"title": "בלי סוג, אחראי ועדיפות"}, [], [])  # an import does the same
+    assert len(ctx.repo.all_tasks(TODAY)) == 1
+
+
+def test_an_old_task_without_the_required_fields_must_get_them_before_it_is_saved_again(ctx, org, qtbot, all_required):
+    task_id = ctx.repo.save_task({"title": "ישנה", "folder": "C:\\x"}, [], [])
+    dlg = new_dialog(ctx, qtbot, task_id)
+    dlg.save_button.click()
+    assert dlg.message.text() == "יש למלא את שדות החובה: סוג משימה, אחראי משימה, עדיפות"
+    assert dlg.result() != dlg.DialogCode.Accepted
+    for field, name in (("type_id", "משימה כללית"), ("responsible_id", "דנה כהן"), ("priority_id", "גבוה")):
+        pick(dlg.combos[field], name)
+    dlg.save_button.click()
+    assert dlg.result() == dlg.DialogCode.Accepted and ctx.repo.get_task(task_id)["priority_id"] == org.high
+
+
+def test_a_complete_task_is_saved_as_it_is_with_the_rule_on(ctx, org, qtbot, all_required):
+    task_id = ctx.repo.save_task(full_task(org), [org.alon], [])
+    dlg = new_dialog(ctx, qtbot, task_id)
+    dlg.save_button.click()
+    assert dlg.result() == dlg.DialogCode.Accepted
+
+
+def test_the_plus_next_to_the_additional_participants_adds_and_ticks_a_person(ctx, org, qtbot, dialogs):
+    dlg = new_dialog(ctx, qtbot)
+    button = dlg.add_participant_button
+    assert button.toolTip() == button.accessibleName() == "הוספת משתתף נוסף חדש"
+    pick(dlg.combos["responsible_id"], "דנה כהן")
+    tick(dlg, "אלון נחום")
+    dialogs.expect("ask_text", "נועה בר")
+    button.click()
+    assert people_items(dlg)["נועה בר"].checkState() == Qt.CheckState.Checked  # the new person takes part
+    assert people_items(dlg)["אלון נחום"].checkState() == Qt.CheckState.Checked  # and nobody was un-ticked
+    assert dlg.combos["responsible_id"].currentText() == "דנה כהן"
+    assert all("נועה בר" in offered(dlg.combos[f]) for f in ("issuer_id", "enterer_id", "responsible_id"))
+    assert dlg.combos["issuer_id"].currentText() == "ללא" and dlg.combos["enterer_id"].currentText() == "ללא"
+    dialogs.expect("ask_text", None)  # cancelled: nothing changes
+    button.click()
+    assert [n for n, item in people_items(dlg).items() if item.checkState() == Qt.CheckState.Checked] == [
+        "אלון נחום", "נועה בר"]  # fmt: skip
+    dialogs.expect("ask_text", "יוסי לוי")  # a known name ticks that person
+    button.click()
+    assert people_items(dlg)["יוסי לוי"].checkState() == Qt.CheckState.Checked
+    assert len(ctx.repo.list_people()) == 4  # three before and "נועה בר"
+    dlg.title.setText("עם משתתפים")
+    dlg.save_button.click()
+    task = ctx.repo.get_task(dlg.saved_ids[0])
+    assert sorted(task["participants"]) == sorted([org.alon, org.yossi, next(
+        p["id"] for p in ctx.repo.list_people() if p["name"] == "נועה בר")])  # fmt: skip
+
+
+def test_the_plus_of_the_participants_warns_when_the_person_is_the_responsible_one(ctx, org, qtbot, dialogs):
+    dlg = new_dialog(ctx, qtbot)
+    pick(dlg.combos["responsible_id"], "דנה כהן")
+    dialogs.expect("ask_text", "דנה כהן")
+    dlg.add_participant_button.click()
+    assert "האחראי על המשימה" in dlg.message.text()
+    dlg.title.setText("x")
+    dlg.save_button.click()
+    assert ctx.repo.get_task(dlg.saved_ids[0])["participants"] == []
+
+
+def test_the_plus_of_the_participants_refuses_an_archived_person(ctx, org, qtbot, dialogs):
+    dlg = new_dialog(ctx, qtbot)
+    dialogs.expect("ask_text", "מיכל אברהם")
+    dlg.add_participant_button.click()
+    assert "בארכיון" in dlg.message.text() and "מיכל אברהם" not in people_items(dlg)
+
+
+PROJECT_TYPE = "ניהול פרויקט"
+
+
+def test_the_folder_button_of_a_project_task_says_open_the_project_folder(ctx, org, qtbot, monkeypatch):
+    project_type = next(t["id"] for t in ctx.repo.list_items("task_type") if t["catalog"] == "engineering_project")
+    dlg = new_dialog(ctx, qtbot)
+    assert dlg.open_button.text() == "פתיחה"  # no type yet
+    pick(dlg.combos["type_id"], PROJECT_TYPE)
+    assert dlg.open_button.text() == widgets.PROJECT_FOLDER_TEXT == "פתח תיקיית פרויקט"
+    pick(dlg.combos["type_id"], "ניהול ניסויים")
+    assert dlg.open_button.text() == "פתיחה"
+    pick(dlg.combos["type_id"], PROJECT_TYPE)
+    dlg.folder.setText("D:\\Data\\פרויקט")
+    assert dlg.open_button.isEnabled()
+    opened = []
+    monkeypatch.setattr(widgets, "open_folder_in_explorer", lambda parent, path: opened.append(path))
+    dlg.open_button.click()
+    assert opened == ["D:\\Data\\פרויקט"]
+    stored = ctx.repo.save_task({"title": "פרויקט", "type_id": project_type, "folder": "D:\\Data\\פרויקט"}, [], [])
+    assert new_dialog(ctx, qtbot, stored).open_button.text() == widgets.PROJECT_FOLDER_TEXT  # also when editing
+    plain_task = ctx.repo.save_task({"title": "רגילה", "type_id": org.general, "folder": "D:\\Data\\x"}, [], [])
+    assert new_dialog(ctx, qtbot, plain_task).open_button.text() == "פתיחה"
+
+
+def test_a_renamed_project_type_still_makes_the_button_a_project_button(ctx, org, qtbot):
+    project_type = next(t["id"] for t in ctx.repo.list_items("task_type") if t["catalog"] == "engineering_project")
+    ctx.repo.update_item("task_type", project_type, name="פרויקט הנדסי חדש")
+    dlg = new_dialog(ctx, qtbot)
+    pick(dlg.combos["type_id"], "פרויקט הנדסי חדש")
+    assert dlg.open_button.text() == widgets.PROJECT_FOLDER_TEXT
+
+
+def test_the_dialog_saves_a_task_of_the_demo_workspace_with_the_rule_on(demo_ctx, qtbot, all_required):
+    demo_ctx.set_today(TODAY)
+    row = next(r for r in demo_ctx.tasks() if r.type_id and r.responsible_id and r.priority_id and not r.archived)
+    dlg = TaskDialog(demo_ctx, row.id)
+    qtbot.addWidget(dlg)
+    dlg.save_button.click()
+    assert dlg.result() == dlg.DialogCode.Accepted and dlg.saved_ids == [row.id]

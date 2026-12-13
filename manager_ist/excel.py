@@ -1,8 +1,8 @@
-"""Excel files: exporting tasks, refreshing the workspace workbook, the two import templates, and importing.
+"""Excel files: exporting tasks, refreshing the workspace workbook, the import template, and importing.
 
-No Qt in this module. `write_tasks_workbook`, `tasks_workbook_bytes`, `refresh_workbook`, `write_project_template`,
-`write_tasks_template` and `read_workbook` only touch files and may run in a worker thread; `export_rows`,
-`validate_rows` and `commit_import` use the repository and belong on the GUI thread.
+No Qt in this module. `write_tasks_workbook`, `tasks_workbook_bytes`, `refresh_workbook`, `write_tasks_template` and
+`read_workbook` only touch files and may run in a worker thread; `export_rows`, `validate_rows` and `commit_import` use
+the repository and belong on the GUI thread.
 
 Import flow: read_workbook -> auto_map (the user may change the mapping) -> validate_rows (nothing is written) ->
 the user approves the preview -> commit_import (one transaction; existing tasks are never changed).
@@ -35,8 +35,7 @@ if TYPE_CHECKING:
 # a workspace pays for it.
 
 TASKS_SHEET, SUMMARY_SHEET = "משימות", "סיכום"
-PROJECT_SHEET, INSTRUCTIONS_SHEET = "פרויקט", "הוראות"
-PROJECT_NAME_HEADER, PROJECT_FOLDER_HEADER = "שם הפרויקט", "תיקייה"
+INSTRUCTIONS_SHEET = "הוראות"
 DONE_MARK = "✓"  # a step line that starts with it is a completed step
 MAX_FILE_BYTES = 50 * 1024 * 1024
 MAX_UNPACKED_BYTES = 500 * 1024 * 1024  # what the xlsx may expand to (a zip bomb stays small on disk)
@@ -46,25 +45,26 @@ MAX_CELL_CHARS = 32_767  # Excel's limit for one cell
 # (key, Hebrew header) in column order. The keys also name the fields of an import.
 TASK_COLUMNS = [
     ("id", "מספר משימה"), ("title", "שם המשימה"), ("description", "תיאור"), ("type", "סוג משימה"),
-    ("subject", "נושא"), ("subtopic", "תת־נושא"), ("project", "פרויקט"), ("issuer", "נותן המשימה"),
+    ("subject", "נושא"), ("subtopic", "תת־נושא"), ("issuer", "נותן המשימה"),
     ("enterer", "מזין המשימה"), ("responsible", "אחראי משימה"), ("participants", "משתתפים נוספים"),
-    ("received", "תאריך קבלה"), ("start", "תאריך התחלה"),
-    ("original_due", "מועד יעד מקורי"), ("current_due", "מועד יעד נוכחי"), ("completed", "תאריך השלמה"),
-    ("priority", "עדיפות"), ("status", "סטטוס"), ("progress", "התקדמות"), ("steps", "שלבי ביצוע"),
-    ("deadline", "מצב מועד יעד"), ("notes", "הערות"), ("folder", "תיקייה"), ("archived", "בארכיון"),
+    ("start", "תאריך התחלה"), ("original_due", "מועד יעד מקורי"), ("current_due", logic.DUE_LABEL),
+    ("completed", "תאריך השלמה"), ("priority", "עדיפות"), ("status", "סטטוס"), ("progress", "התקדמות"),
+    ("steps", "שלבי ביצוע"), ("deadline", "מצב מועד יעד"), ("folder", "תיקייה"), ("archived", "בארכיון"),
 ]  # fmt: skip
 LABEL = dict(TASK_COLUMNS)
 _NOT_IMPORTED = ("id", "progress", "deadline", "archived")  # numbers and values the application computes
 IMPORT_FIELDS = [(key, header) for key, header in TASK_COLUMNS if key not in _NOT_IMPORTED]
+# What files exported by earlier versions say: the old name of the current due date still finds its column. The
+# columns that left the program (project, received date, notes) match no field, so their cells are ignored.
+_OLD_HEADERS = {"מועד יעד נוכחי": "current_due"}
 
 # import key -> task column of the dates
 _DATE_COLUMNS = {
-    "received": "received_date", "start": "start_date", "original_due": "original_due",
-    "current_due": "current_due", "completed": "completed_date",
+    "start": "start_date", "original_due": "original_due", "current_due": "current_due", "completed": "completed_date",
 }  # fmt: skip
 # import key -> (lookup table, task column). Status and priority must exist; the others are created.
 _NAME_FIELDS = {
-    "type": ("task_type", "type_id"), "subject": ("subject", "subject_id"), "project": ("project", "project_id"),
+    "type": ("task_type", "type_id"), "subject": ("subject", "subject_id"),
     "issuer": ("person", "issuer_id"), "enterer": ("person", "enterer_id"),
     "responsible": ("person", "responsible_id"),
     "priority": ("priority", "priority_id"), "status": ("status", "status_id"),
@@ -74,8 +74,8 @@ _MUST_EXIST = ("priority", "status")
 DEADLINE_STATE_LABELS = {**logic.DEADLINE_LABELS, logic.DEADLINE_CLOSED: "הושלמה או בוטלה"}
 _DEADLINE_ORDER = (logic.DEADLINE_OVERDUE, logic.DEADLINE_SOON, logic.DEADLINE_OK, logic.DEADLINE_NONE,
                    logic.DEADLINE_CLOSED)  # fmt: skip
-_WIDTHS = {"id": 10, "title": 36, "description": 40, "steps": 40, "notes": 40, "folder": 30, "subtopic": 20}
-_WRAPPED = ("title", "description", "steps", "notes")
+_WIDTHS = {"id": 10, "title": 36, "description": 40, "steps": 40, "folder": 30, "subtopic": 20, "current_due": 20}
+_WRAPPED = ("title", "description", "steps")
 _DATE_FORMAT = "dd/mm/yyyy"
 
 
@@ -108,20 +108,20 @@ def _set_text(cell, value: str) -> None:
 def export_rows(repo: Repo, rows: list[logic.TaskRow]) -> list[dict]:
     """The rows as plain dicts keyed by TASK_COLUMNS, ready for write_tasks_workbook (GUI thread)."""
     people = {p["id"]: p["name"] for p in repo.list_people(include_archived=True)}
-    participants, work = repo.task_participants(), repo.task_work_steps()  # two queries, not four per task
+    work = repo.task_work_steps()  # one query, not one per task (the participants came with the rows)
     out = []
     for r in rows:
         steps = [(f"{DONE_MARK} " if done else "") + title for title, done in work.get(r.id, [])]
         out.append({
             "id": r.id, "title": r.title, "description": r.description, "type": r.type_name,
-            "subject": r.subject_name, "subtopic": r.subtopic_name, "project": r.project_name,
-            "issuer": r.issuer_name, "enterer": r.enterer_name, "responsible": r.responsible_name,
-            "participants": "; ".join(people[i] for i in participants.get(r.id, [])),
-            "received": logic.parse_date(r.received_date), "start": logic.parse_date(r.start_date),
+            "subject": r.subject_name, "subtopic": r.subtopic_name, "issuer": r.issuer_name,
+            "enterer": r.enterer_name, "responsible": r.responsible_name,
+            "participants": "; ".join(people[i] for i in r.participant_ids),
+            "start": logic.parse_date(r.start_date),
             "original_due": logic.parse_date(r.original_due), "current_due": logic.parse_date(r.current_due),
             "completed": logic.parse_date(r.completed_date), "priority": r.priority_name,
             "status": r.status_name, "progress": r.progress / 100, "steps": "\n".join(steps),
-            "deadline": DEADLINE_STATE_LABELS[r.deadline], "notes": r.notes, "folder": r.folder,
+            "deadline": DEADLINE_STATE_LABELS[r.deadline], "folder": r.folder,
             "archived": "כן" if r.archived else "",
         })  # fmt: skip
     return out
@@ -266,26 +266,24 @@ def refresh_workbook(ws: Workspace, rows: list[dict], overwrite: bool = False) -
 # ----- The templates -----
 
 
-def _column_help(with_project: bool) -> list[str]:
-    """What the columns of the 'משימות' sheet take, one line per kind of field (not one per column). The project template has no
-    project column: its 'פרויקט' sheet names the project."""
+def _column_help() -> list[str]:
+    """What the columns of the 'משימות' sheet take, one line per kind of field (not one per column)."""
     return [
         "שם המשימה: חובה. כל שאר העמודות אופציונליות.",
-        ("פרויקט, " if with_project else "") + "סוג משימה, נושא: שמות.",
+        "סוג משימה, נושא: שמות.",
         "תת־נושא: חייב להופיע יחד עם נושא (אלא אם יש בסביבת העבודה נושא אחד שכבר מכיל אותו).",
         "נותן המשימה, מזין המשימה, אחראי משימה: שם של אדם.",
         "משתתפים נוספים: שמות מופרדים בנקודה־פסיק (;).",
-        "תאריך קבלה, תאריך התחלה, מועד יעד מקורי, מועד יעד נוכחי, תאריך השלמה: תאריך של Excel או 31/12/2026. "
-        "אם מועד היעד המקורי ריק יילקח המועד הנוכחי; אם תאריך ההשלמה ריק בסטטוס הושלם יירשם תאריך הייבוא.",
+        f"תאריך התחלה, מועד יעד מקורי, {logic.DUE_LABEL}, תאריך השלמה: תאריך של Excel או 31/12/2026. "
+        f"אם מועד היעד המקורי ריק יילקח {logic.DUE_LABEL}; אם תאריך ההשלמה ריק בסטטוס הושלם יירשם תאריך הייבוא.",
         "עדיפות, סטטוס: רק שמות מהרשימות שלמעלה.",
         "שלבי ביצוע: שלב בכל שורה בתוך התא (Alt+Enter). שלב שהושלם מתחיל ב־✓ ורווח.",
-        "תיאור, הערות: טקסט חופשי. תיקייה: נתיב מלא של תיקייה המשויכת למשימה.",
+        "תיאור: טקסט חופשי. תיקייה: נתיב מלא של תיקייה המשויכת למשימה.",
     ]
 
 
-def _list_rules(statuses: list[str] | None, priorities: list[str] | None, created: str) -> list[str]:
-    """The rules about the lists of the workspace, the same in both templates. `statuses` and `priorities` default
-    to those of a new workspace; `created` names the kinds of item that a new name creates."""
+def _list_rules(statuses: list[str] | None, priorities: list[str] | None) -> list[str]:
+    """The rules about the lists of the workspace. `statuses` and `priorities` default to those of a new workspace."""
     statuses = list(logic.KIND_LABELS.values()) if statuses is None else statuses
     priorities = list(db.DEFAULT_PRIORITIES) if priorities is None else priorities
     priority_rule = (
@@ -296,13 +294,13 @@ def _list_rules(statuses: list[str] | None, priorities: list[str] | None, create
         f"• סטטוס: {', '.join(statuses)}. תא ריק משמעותו הסטטוס הראשוני. שם אחר יסמן את השורה כשגויה.",
         priority_rule,
         "• הרשימות לפי סביבת העבודה שבה נוצרה התבנית; בסביבה אחרת יש להשתמש בשמות שהוגדרו בה.",
-        f"• {created} שעוד לא קיימים ייווצרו לפי השמות שכתבתם.",
+        "• אנשים, סוגי משימות, נושאים ותתי־נושאים שעוד לא קיימים ייווצרו לפי השמות שכתבתם.",
     ]
 
 
-def _write_template(path: Path | str, lines: list[str], tables: dict[str, list[tuple[str, str]]]) -> None:
-    """Write a workbook: the sheet 'הוראות' (one line per row; a line that ends with ':' is a heading), then one
-    empty table (headers only) for each sheet name -> columns of `tables`."""
+def _write_template(path: Path | str, lines: list[str]) -> None:
+    """Write a workbook: the sheet 'הוראות' (one line per row; a line that ends with ':' is a heading), then the
+    sheet 'משימות' with the headers of IMPORT_FIELDS only."""
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font
 
@@ -317,49 +315,15 @@ def _write_template(path: Path | str, lines: list[str], tables: dict[str, list[t
         _set_text(cell, text)
         cell.font = Font(bold=text.endswith(":"), size=14 if number == 1 else 11)
         cell.alignment = Alignment(wrap_text=True, vertical="top")
-    for name, columns in tables.items():
-        _fill_table(wb.create_sheet(name), columns, [])
+    _fill_table(wb.create_sheet(TASKS_SHEET), IMPORT_FIELDS, [])
     _save(wb, path)
-
-
-def write_project_template(
-    path: Path | str, statuses: list[str] | None = None, priorities: list[str] | None = None
-) -> None:
-    """Write the documented project-import template: sheets 'הוראות', 'פרויקט' and 'משימות' (headers only).
-
-    `statuses` and `priorities` are the names to list as valid; they default to those of a new workspace.
-    """
-    lines = [
-        f"תבנית לייבוא פרויקט ל{APP_NAME}",
-        "",
-        "איך ממלאים:",
-        f'1. בגיליון "{PROJECT_SHEET}" כתבו את שם הפרויקט (חובה) ואת התיקייה המשויכת לו (למשל D:\\Projects\\Alpha).',
-        f'2. בגיליון "{TASKS_SHEET}" כתבו משימה אחת בכל שורה. אין לשנות את שורת הכותרות.',
-        '3. שמרו את הקובץ. בתוכנה, בתוך סביבת עבודה פתוחה, בחרו בתפריט "ייבוא" את "ייבוא פרויקט ומשימותיו מתבנית". '
-        "לפני שמשהו נשמר תוצג תצוגה מקדימה עם בדיקת תקינות, ויידרש אישור שלכם.",
-        "",
-        "כללים:",
-        *_list_rules(statuses, priorities, "אנשים, סוגי משימות, נושאים ותתי־נושאים"),
-        "• משימה שכבר קיימת (אותו שם, אחראי ומועד יעד נוכחי) תסומן ככפילות ותדולג, אלא אם תבחרו לייבא גם "
-        "כפילויות. הייבוא לעולם אינו משנה או מוחק משימות קיימות, ופרויקט קיים באותו שם משמש כמות שהוא.",
-        "",
-        f'עמודות הגיליון "{TASKS_SHEET}":',
-        *_column_help(with_project=False),
-    ]
-    project_columns = [("title", PROJECT_NAME_HEADER), ("folder", PROJECT_FOLDER_HEADER)]  # keys only pick widths
-    _write_template(path, lines, {PROJECT_SHEET: project_columns, TASKS_SHEET: _template_columns()})
-
-
-def _template_columns() -> list[tuple[str, str]]:
-    """The task columns of the project template: no project (the 'פרויקט' sheet gives it) and nothing computed."""
-    return [(key, header) for key, header in IMPORT_FIELDS if key != "project"]
 
 
 def write_tasks_template(
     path: Path | str, statuses: list[str] | None = None, priorities: list[str] | None = None
 ) -> None:
     """Write the documented template of a task list: sheets 'הוראות' and 'משימות' (headers only, one column per
-    imported field in the order of IMPORT_FIELDS, 'פרויקט' included).
+    imported field in the order of IMPORT_FIELDS).
 
     `statuses` and `priorities` are the names to list as valid; they default to those of a new workspace.
     """
@@ -372,17 +336,19 @@ def write_tasks_template(
         '"העלאת רשימת משימות מקובץ Excel". לפני שמשהו נשמר תוצג תצוגה מקדימה עם בדיקת תקינות, ויידרש אישור שלכם.',
         "",
         "כללים:",
-        *_list_rules(statuses, priorities, "אנשים, פרויקטים, סוגי משימות, נושאים ותתי־נושאים"),
+        *_list_rules(statuses, priorities),
         "• שורה שיש בה שגיאה (למשל שם משימה חסר, תאריך שגוי, שם סטטוס או עדיפות שאינו ברשימה, או שם של פריט "
         "שנמצא בארכיון) תסומן בתצוגה המקדימה ולא תיובא. אפשר לתקן את הקובץ ולייבא שוב.",
-        "• משימה שכבר קיימת (אותו שם, אחראי ומועד יעד נוכחי; גם משימה בארכיון) או שורה שחוזרת בקובץ עצמו תסומן "
-        "ככפילות ותדולג, אלא אם תבחרו בתצוגה המקדימה לייבא גם כפילויות. הייבוא לעולם אינו משנה או מוחק "
+        f"• משימה שכבר קיימת (אותו שם, אחראי ו{logic.DUE_LABEL}; גם משימה בארכיון) או שורה שחוזרת בקובץ עצמו "
+        "תסומן ככפילות ותדולג, אלא אם תבחרו בתצוגה המקדימה לייבא גם כפילויות. הייבוא לעולם אינו משנה או מוחק "
         "משימות קיימות.",
+        f'• קובץ שיוצא מגרסה קודמת של התוכנה נקלט גם הוא: הכותרת ״מועד יעד נוכחי״ מזוהה כ{logic.DUE_LABEL}, '
+        "ועמודות שאינן בשימוש עוד (פרויקט, תאריך קבלה והערות) מתעלמים מהן.",
         "",
         f'עמודות הגיליון "{TASKS_SHEET}":',
-        *_column_help(with_project=True),
+        *_column_help(),
     ]
-    _write_template(path, lines, {TASKS_SHEET: IMPORT_FIELDS})
+    _write_template(path, lines)
 
 
 # ----- Reading -----
@@ -449,8 +415,9 @@ def read_workbook(path: Path | str) -> dict[str, tuple[list[str], list[list]]]:
 
 
 def _header_key(header: str) -> str:
-    """Header text for matching: logic.norm, without dashes (תת־נושא = תת-נושא) and invisible direction marks."""
-    return re.sub("[-–־\u200e\u200f\u202a-\u202e\u2066-\u2069]", "", logic.norm(header))
+    """Header text for matching: logic.norm, without dashes (תת־נושא = תת-נושא), quotation marks (תג"ב = תג״ב) and
+    invisible direction marks."""
+    return re.sub("[-–־\"״\u200e\u200f\u202a-\u202e\u2066-\u2069]", "", logic.norm(header))
 
 
 def auto_map(headers: list[str]) -> dict[str, int | None]:
@@ -458,31 +425,14 @@ def auto_map(headers: list[str]) -> dict[str, int | None]:
 
     Matching is exact after logic.norm; when a header appears twice, the first column wins.
     """
-    by_header = {_header_key(header): key for key, header in IMPORT_FIELDS}
+    by_header = {_header_key(header): key for header, key in _OLD_HEADERS.items()}
+    by_header |= {_header_key(header): key for key, header in IMPORT_FIELDS}
     mapping: dict[str, int | None] = dict.fromkeys((key for key, _ in IMPORT_FIELDS))
     for index, header in enumerate(headers):
         key = by_header.get(_header_key(header))
         if key and mapping[key] is None:
             mapping[key] = index
     return mapping
-
-
-def project_info(sheets: dict[str, tuple[list[str], list[list]]]) -> tuple[str, str]:
-    """(name, folder) of the project in a read project workbook; UserError when it is not a project template."""
-    if PROJECT_SHEET not in sheets or TASKS_SHEET not in sheets:
-        raise UserError(f'הקובץ אינו תבנית לייבוא פרויקט: חסרים הגיליונות "{PROJECT_SHEET}" ו"{TASKS_SHEET}"')
-    headers, rows = sheets[PROJECT_SHEET]
-    columns = {_header_key(header): i for i, header in enumerate(headers)}
-    first = next((row for row in rows if row), [])
-
-    def value(header: str) -> str:
-        i = columns.get(_header_key(header))
-        return _text(first[i]) if i is not None and i < len(first) else ""
-
-    name = " ".join(value(PROJECT_NAME_HEADER).split())
-    if not name:
-        raise UserError(f'בגיליון "{PROJECT_SHEET}" לא נכתב שם הפרויקט')
-    return name, value(PROJECT_FOLDER_HEADER)
 
 
 # ----- Checking rows before anything is written -----
@@ -517,9 +467,8 @@ def _by_name(items: list[dict]) -> dict[str, dict]:
 class _Lookups:
     """The existing lookup items by normalised name (archived ones too), and what an import creates in them."""
 
-    def __init__(self, repo: Repo, project_folder: str = ""):
+    def __init__(self, repo: Repo):
         self.repo = repo
-        self.project_folder = project_folder
         self.created: dict[str, list[str]] = {}
         self.items = {table: _by_name(repo.list_items(table, include_archived=True)) for table in LOOKUPS}
         self.items["person"] = _by_name(repo.list_people(include_archived=True))
@@ -549,8 +498,7 @@ class _Lookups:
             if table == "person":
                 item_id = self.repo.add_person(name)
             else:
-                extras = {"folder": self.project_folder} if table == "project" else {}
-                item_id = self.repo.add_item(table, name, **extras)
+                item_id = self.repo.add_item(table, name)
             item = self.items[table][logic.norm(name)] = {"id": item_id, "name": name}
             self.created.setdefault(table, []).append(name)
         return item["id"]
@@ -585,7 +533,7 @@ def _parse_steps(text: str) -> list[dict]:
     return steps
 
 
-def _check_row(known: _Lookups, mapping: dict, cells: list, number: int, project_name: str | None) -> RowResult:
+def _check_row(known: _Lookups, mapping: dict, cells: list, number: int) -> RowResult:
     """Clean one row and list every problem in it (and the lookup items it would create)."""
 
     def cell(key: str):
@@ -607,14 +555,14 @@ def _check_row(known: _Lookups, mapping: dict, cells: list, number: int, project
     values["title"] = _text(cell("title"))
     if not values["title"]:
         problems.append("שם המשימה חסר")
-    for key in ("description", "notes", "folder"):
+    for key in ("description", "folder"):
         values[key] = _text(cell(key))
     for key in _DATE_COLUMNS:
         values[key] = logic.iso(cell(key))
         if _text(cell(key)) and values[key] is None:
             problems.append(f'{LABEL[key]}: "{_text(cell(key))}" אינו תאריך תקין (למשל 31/12/2026)')
     for key, (table, _column) in _NAME_FIELDS.items():
-        name = project_name if key == "project" and project_name else " ".join(_text(cell(key)).split())
+        name = " ".join(_text(cell(key)).split())
         values[key] = name
         if name:
             use(key, table, name)
@@ -655,9 +603,7 @@ def _duplicate_key(title: str, responsible: str, due: str | None) -> tuple:
     return logic.norm(title), logic.norm(responsible), due or ""
 
 
-def validate_rows(
-    repo: Repo, mapping: dict[str, int | None], rows: list[list], project_name: str | None = None
-) -> list[RowResult]:
+def validate_rows(repo: Repo, mapping: dict[str, int | None], rows: list[list]) -> list[RowResult]:
     """Check every row of a read sheet (`rows[i]` is file row i + 2) without writing anything.
 
     Rules: a title is required; dates must be real dates (Excel dates, 2026-12-31 or 31/12/2026); status and
@@ -665,7 +611,7 @@ def validate_rows(
     other names that do not exist are created at commit; archived items cannot be used. A row is a duplicate when
     a task of the workspace (archived ones too, so re-importing the workbook cannot bring them back), or an
     earlier valid row of the file, has the same title, responsible and current due date.
-    Rows that are completely empty are skipped. `project_name` replaces the project of every row.
+    Rows that are completely empty are skipped.
     """
     known = _Lookups(repo)
     # key -> 0 for a task of the workspace, -1 when that task is archived, else the number of the earlier row
@@ -678,7 +624,7 @@ def validate_rows(
     for index, cells in enumerate(rows):
         if not any(_text(cells[i]) for i in used_columns if i < len(cells)):
             continue
-        result = _check_row(known, mapping, cells, index + 2, project_name)
+        result = _check_row(known, mapping, cells, index + 2)
         if result.status == "ok":
             v = result.values
             key = _duplicate_key(v["title"], v["responsible"], v["current_due"])
@@ -687,7 +633,7 @@ def validate_rows(
                 where = {0: "כבר קיימת בסביבת העבודה", -1: "כבר קיימת בסביבת העבודה (בארכיון)"}.get(
                     seen[key], f"מופיעה כבר בשורה {seen[key]} של הקובץ"
                 )
-                result.messages.append(f"כפילות: משימה עם אותו שם, אחראי ומועד יעד {where}")
+                result.messages.append(f"כפילות: משימה עם אותו שם, אחראי ו{logic.DUE_LABEL} {where}")
             else:
                 seen[key] = result.row
         results.append(result)
@@ -712,7 +658,7 @@ def planned_lookups(results: list[RowResult], duplicates: str = "skip") -> dict[
 
 def _task_record(known: _Lookups, v: dict) -> tuple[dict, list[int], list[dict]]:
     """The arguments of Repo.save_task for one checked row (missing lookup items are created)."""
-    data = {key: v[key] for key in ("title", "description", "notes", "folder")}
+    data = {key: v[key] for key in ("title", "description", "folder")}
     for key, column in _DATE_COLUMNS.items():
         data[column] = v[key]
     for key, (table, column) in _NAME_FIELDS.items():
@@ -731,14 +677,11 @@ def _task_record(known: _Lookups, v: dict) -> tuple[dict, list[int], list[dict]]
     return data, [known.ensure("person", name) for name in v["participants"]], v["steps"]
 
 
-def commit_import(
-    repo: Repo, results: list[RowResult], duplicates: str = "skip", project_folder: str = ""
-) -> ImportSummary:
+def commit_import(repo: Repo, results: list[RowResult], duplicates: str = "skip") -> ImportSummary:
     """Create the tasks of the valid rows (and the duplicates when `duplicates` is 'import') in ONE transaction.
 
-    Missing people, units, types, subjects, subtopics and projects are created from their names; a project that
-    gets created receives `project_folder`. If anything fails nothing is written. Existing tasks are never
-    updated or deleted; error rows are never imported.
+    Missing people, types, subjects and subtopics are created from their names. If anything fails nothing is
+    written. Existing tasks are never updated or deleted; error rows are never imported.
     """
     if duplicates not in ("skip", "import"):
         raise ValueError(f"duplicates must be 'skip' or 'import', not {duplicates!r}")
@@ -746,7 +689,7 @@ def commit_import(
     if duplicates == "skip":
         summary.skipped_duplicates = sum(r.status == "duplicate" for r in results)
     with repo.transaction():
-        known = _Lookups(repo, project_folder)
+        known = _Lookups(repo)
         for r in _to_import(results, duplicates):
             repo.save_task(*_task_record(known, r.values))
             summary.created_tasks += 1
