@@ -171,7 +171,7 @@ Why Avast gives it is not documented; the likely cause (not verified) is an unsi
 seen and, for the one-file exe, a program that unpacks files and starts a copy of itself. **This says nothing about the corporate antivirus or firewall, which was never available here:** it may allow
 both files, only the zip, or neither. Before the real upload:
 
-- Give IT the SHA-256 of the file (below) and ask for a scan or an allow-list entry. A code-signing certificate and a company name
+- Give IT the SHA-256 of the file (below) and ask for a scan or an allow-list entry (`docs/NOTE_FOR_IT.md` is a one-page Hebrew note for them). A code-signing certificate and a company name
   in the file properties are the usual fix for a reputation heuristic, and the program has neither.
 - Test the copy that the upload really delivers (written by a browser, Explorer or a share), not the build output: a file that has
   already been allowed on the build PC passed there while a byte-identical fresh copy was stopped.
