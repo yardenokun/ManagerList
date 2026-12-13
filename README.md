@@ -25,7 +25,7 @@ Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
 - **Three pages:** dashboard (14 filters, 6 summary cards, interactive donut with 9 groupings (a click on a slice filters the page, a back button takes the last chart click back), urgent tasks with
   configurable ordering, compact task table), tasks (sortable, searchable, filterable, configurable columns, mark done,
   archive, delete archived tasks for good (one by one from their context menu, or "ריקון הארכיון..." for all of them; both ask first),
-  open the linked folder, export the filtered or the selected tasks) and settings (12 sections, the last one is the password: people, projects, task types, default steps, subjects and subtopics, statuses, priority orders, urgency rules,
+  open the linked folder, export the filtered or the selected tasks) and settings (13 sections, the last one is the password: people, projects, task types, default steps, subjects and subtopics, statuses, priority orders, urgency rules,
   alerts and deadlines, paths and folders (with "back up now"), display).
 - **Task dialog:** all listed fields, save / save and add another / cancel. The execution steps are always visible beside the form
   (not in a tab), kept plain on purpose (few buttons): "+ שלב" adds a step, a tick marks it done, and "· 3/5" after the
@@ -102,6 +102,16 @@ Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
   not encrypted, so anyone with the workspace folder can bypass it. A lost password cannot be recovered in the program
   (delete the row `settings_lock` from the table `setting` of `workspace.db` with any SQLite tool). Adding a person from
   the task dialog does not need it.
+- **Organisation and login (settings section "מבנה ארגוני ומשתמשים"):** a tree of units (branch, section, team, any depth, each with
+  a shared root folder that opens in Explorer) and people with a unit, a role (branch head, section head, team head, member) and a
+  personal code. Once a code exists, a workspace asks for a code when it is opened ("החלפת משתמש" in the menu of the user at the
+  right edge of the header changes the user), and every page, search and export shows only the tasks of the user's unit (a branch
+  head: the whole branch; a member: his own unit) and the tasks where he is responsible, a participant, the task giver or the
+  enterer. After 5 wrong codes the login waits 30 seconds, doubling each time. The first code makes a recovery key that is shown once
+  ("שכחתי את הקוד" asks for it); without the key and a code the structure stays locked. **This is a view filter, not security:** the
+  database file is not encrypted, so anyone who can open the workspace folder can read every task; real separation is the
+  permissions of the operating system on folders of the file server. The shared workbook holds every task, so only the branch head
+  of the whole tree refreshes it. With no code, nothing changes.
 - **Excel:** export all, filtered or selected tasks (right mouse button on the task list), refresh the workspace workbook, import with preview, column mapping,
   duplicate handling and an approval step, a documented project template. The "הוספת משימה" button opens a menu:
   "משימה חדשה", "העלאת רשימת משימות מקובץ Excel…" and "הורדת תבנית לרשימת משימות…" (Ctrl+N still opens the new-task dialog;

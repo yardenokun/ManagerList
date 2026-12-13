@@ -30,7 +30,7 @@ from manager_ist.ui.settings_page import SECTIONS, SettingsPage
 
 PAGE_AT_MIN_WINDOW = (890, 615)  # a 1100x680 window minus the 210 px sidebar and the 65 px header
 SECTION = {title: row for row, (title, _icon, _hint) in enumerate(SECTIONS)}
-PEOPLE, PROJECTS, TYPES, STEPS, SUBJECTS, STATUSES, PRIORITIES, URGENCY, WARNINGS, PATHS, DISPLAY, PASSWORD = (
+PEOPLE, PROJECTS, TYPES, STEPS, SUBJECTS, STATUSES, PRIORITIES, URGENCY, WARNINGS, PATHS, DISPLAY, ORG, PASSWORD = (
     SECTION[title]
     for title in (
         "אנשים",
@@ -44,6 +44,7 @@ PEOPLE, PROJECTS, TYPES, STEPS, SUBJECTS, STATUSES, PRIORITIES, URGENCY, WARNING
         "התראות ומועדי יעד",
         "נתיבים ותיקיות",
         "תצוגה",
+        "מבנה ארגוני ומשתמשים",
         "סיסמה",
     )
 )
@@ -131,10 +132,10 @@ def test_usage_text_is_not_cut_in_any_list(demo_ctx, qtbot, width, height):
 
 
 def test_every_section_row_is_covered_by_the_audits(demo_page):
-    """Guard: the audits below walk every section; the page has the twelve sections and none is skipped."""
-    assert len(SECTIONS) == 12 and demo_page.sections.count() == 12 and demo_page.stack.count() == 12
+    """Guard: the audits below walk every section; the page has the thirteen sections and none is skipped."""
+    assert len(SECTIONS) == 13 and demo_page.sections.count() == 13 and demo_page.stack.count() == 13
     named = [PEOPLE, PROJECTS, TYPES, STEPS, SUBJECTS, STATUSES, PRIORITIES, URGENCY, WARNINGS, PATHS]
-    named += [DISPLAY, PASSWORD]
+    named += [DISPLAY, ORG, PASSWORD]
     assert sorted(named) == [*ALL_SECTIONS]
 
 

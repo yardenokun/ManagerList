@@ -99,6 +99,7 @@ class Workspace:
         self.conn = conn
         self.repo = Repo(conn)
         self.upgrade_copy: Path | None = None  # set when opening upgraded an older database: the copy made first
+        self.user_id: int | None = None  # the person who logged in with his code (org.py); None: no login
         loaded = _read_json_object(self.folder / PREFS_NAME)
         self.prefs = _clean_prefs(loaded)
         if loaded is None:  # missing or corrupt: write the defaults (a failure is harmless)

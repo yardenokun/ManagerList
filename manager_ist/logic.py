@@ -223,11 +223,11 @@ PASSWORD_ROUNDS = 200_000
 MIN_PASSWORD_LENGTH = 4
 
 
-def hash_password(password: str) -> str:
+def hash_password(password: str, rounds: int = PASSWORD_ROUNDS) -> str:
     """'rounds$salt$hash' (PBKDF2-HMAC-SHA256, a random salt each time): what is stored instead of the password."""
     salt = secrets.token_hex(16)
-    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt), PASSWORD_ROUNDS)
-    return f"{PASSWORD_ROUNDS}${salt}${digest.hex()}"
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt), rounds)
+    return f"{rounds}${salt}${digest.hex()}"
 
 
 def check_password(password: str, stored: str) -> bool:

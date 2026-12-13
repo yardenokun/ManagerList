@@ -47,6 +47,8 @@ manager_ist/
   repo.py                     class Repo: all SQL
   workspace.py                workspace folder, backups, recents, path warnings
   excel.py                    xlsx export / workbook refresh / import parsing; the two templates (project, task list)
+  org.py                      the organisational tree, the users with their personal codes, the recovery key, the login lockout and
+                              which tasks a user is shown (no Qt; section 11)
   ui/app.py                   QApplication setup (RTL, Hebrew Qt strings), light theme, icons
   ui/widgets.py               message boxes, file pickers, date field, LTR label, worker thread
   ui/context.py               AppContext (workspace, repo, shared filters, cached rows)
@@ -60,7 +62,9 @@ manager_ist/
   ui/folders_dialog.py        FoldersDialog: the preview shown before the folders of a task are made (section 10)
   ui/steps_editor.py          StepsEditor: the steps of the dialog (folders group, menu of the right button, documents)
   ui/stage_picker.py          StagePicker ("התאמת שלבים": ticked = in the task); the delegate that draws "?" on a row
-  ui/settings_page.py         SettingsPage (12 sections, behind an optional password lock screen)
+  ui/settings_page.py         SettingsPage (13 sections, behind an optional password lock screen)
+  ui/settings_org.py          the section "מבנה ארגוני ומשתמשים": the tree of units, the people with unit, role and code (section 11)
+  ui/login_dialog.py          the login window, "שכחתי את הקוד", the window of the recovery key, `log_in(workspace, parent)` (section 11)
   ui/settings_lists.py        the list editors the settings sections are made of
   ui/excel_ui.py              import wizard, export/refresh dialogs, the "הוספת משימה" menu (new task / upload a list / template)
   ui/probe_dialog.py          the "בדיקת תיקייה משותפת" dialog: runs probe.run in a worker thread (section 9)
@@ -596,3 +600,53 @@ worker waiting for the SMB timeout (never the window).
 
 **Not verified.** A real file server or SMB share, a OneDrive folder, a path near 260 characters on Windows 10, and Word opening
 every starter file (one was opened in Word 16 on the development PC). The explanations are drafts written from the guide.
+
+## 11. Organisation, users and login (`org.py`, `ui/login_dialog.py`, `ui/settings_org.py`)
+
+**What it is, and what it is not.** A tree of units (any depth; the owner's words: branch, section, team) and people placed in it
+with a role. A person with a role and a personal code is a *user*; while at least one code exists the program asks for a code
+before a workspace shows anything, and the tasks shown are filtered by the user's place. **This is a view filter, not security.**
+`workspace.db` is not encrypted: anyone who can open the file can read every task. Real separation between units is the
+permissions of the operating system on the folders of the file server. The settings section, the key window and the README say
+so in Hebrew, and nothing may claim more.
+
+**Data (schema v6, no change).** Table `org_unit(id, parent_id, name, root_folder, sort)`; columns of `person`:
+`unit_id`, `role` (`branch_head`, `section_head`, `team_head`, `member`), `code_hash`, `issuer_rank` (P2's; read for the header).
+The tree is rejected when it would have a cycle or two units of one parent with one name (any letter case). A unit with units or
+people (directly in it) is not removed: the message counts them. `root_folder` is only text here (opened in Explorer from the
+section through the worker-thread helper of the folder field; never looked up at start-up).
+
+**Codes.** One code per user, at least 4 characters, stored as PBKDF2-SHA256 with its own salt (10 000 rounds, because the login
+compares the typed code with the hash of every user: 200 000 rounds, which `logic.hash_password` uses for the settings password,
+took 68 ms each on the development PC, too slow for old machines). The code identifies the user, so two users cannot have
+the same code (the refusal does not say whose it is). The first code of a workspace must be a branch head's, and while any code exists
+a branch head with a code stays (removing or demoting the last one is refused). **Lockout:** after 5 wrong codes in a row the login
+waits 30 s, doubling with each further wrong code up to one hour; it is kept in memory only (`org.LOGIN_LOCKOUT`, one for the
+whole program), so a restart forgets it, and it applies to the wrong recovery keys too.
+
+**Recovery key.** The first code makes a 16-character key (alphabet without `I O 0 1`, four groups joined by dashes). It is shown
+once (`KeyDialog`, closed only by "שמרתי את המפתח") and only its hash is stored (setting `org_recovery`). "שכחתי את הקוד" asks for
+the key and a branch head, and sets a new code for him. Without the key and without a code the organisation stays locked, like the
+settings after a lost settings password; removing the last user with a code turns the login (and the stored key) off.
+
+**Who is shown what (`visible_tasks`).** A task belongs to the unit of its responsible person, else of the person who entered it,
+else to nobody's unit. A branch head sees the whole subtree of his unit (and the tasks of nobody's unit); a section head or
+a team head sees his unit and everything below it; a member sees his own unit only. Whatever the unit, a user always sees the
+tasks where he is responsible, a participant, the task giver or the enterer. A user who disappeared sees nothing.
+The filter is applied once, in `AppContext.tasks()` (so `filtered()`, the search, the pages, the exports and the summaries follow it),
+when `Workspace.user_id` is set. There is no login with no code, and then the program opens exactly as it did before: the
+test `test_a_workspace_without_codes_opens_with_no_login_window_at_all` pins it.
+*What is not filtered:* the shared workbook holds every task, so it is refreshed only by `sees_everything` users (the branch head
+of the only top unit); the others get an explanation and the "stale" button is hidden for them. The duplicate check of the Excel
+import and the usage counts in the settings lists still count tasks the user is not shown.
+
+**Where the login happens.** `LauncherWindow._opened` calls `login_dialog.log_in(workspace, parent)` before `workspace_opened` is
+emitted (cancel closes the workspace and stays at the launcher), `MainWindow.switch_user()` ("החלפת משתמש" in the menu of the user
+chip at the right edge of the header) calls it again with the pages hidden (cancel closes the workspace). The identity is
+`Workspace.user_id`; `AppContext.me_person_id()` returns it, `ctx.user` re-reads the person, `ctx.log_in(user_id)` changes it and
+redraws. **Code that creates a task for a logged-in user must set `enterer_id = ctx.me_person_id()`**, otherwise a member may not see
+the task he has just made.
+
+**Who edits.** While nobody has a code anybody may (the first set-up: one person, the name of his branch and his code, all or
+nothing); afterwards only a logged-in branch head. Others see the same tables, read-only. Nobody changes his own place or removes
+himself while others have codes.

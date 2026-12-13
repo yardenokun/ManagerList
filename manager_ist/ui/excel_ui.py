@@ -138,8 +138,18 @@ def _export_rows(ctx: AppContext, parent, rows: list[logic.TaskRow], name: str) 
         widgets.say(parent, f"הקובץ נשמר:\n{ltr(path)}\n\nמספר המשימות: {len(rows)}")
 
 
+WORKBOOK_FOR_ALL_TEXT = (
+    "חוברת העבודה כוללת את כל המשימות של סביבת העבודה, ולכן היא מתרעננת רק על ידי ראש הענף של העץ כולו. "
+    "רענון שלה מתצוגה חלקית היה מחליף אותה בנתונים חלקיים, ולכן הוא אינו זמין לכם."
+)
+
+
 def refresh_workbook_dialog(ctx: AppContext, parent) -> None:
-    """Rewrite the workspace workbook from the database. Never overwrites a workbook changed outside silently."""
+    """Rewrite the workspace workbook from the database. Never overwrites a workbook changed outside silently.
+    A user who is not shown every task (org.py) cannot: the workbook holds all tasks, and would be made from a part."""
+    if not ctx.sees_everything():
+        widgets.say(parent, WORKBOOK_FOR_ALL_TEXT)
+        return
     _refresh(ctx, parent, excel.export_rows(ctx.repo, ctx.tasks()), overwrite=False)
 
 
