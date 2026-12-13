@@ -623,7 +623,7 @@ def test_every_page_of_the_wizard_is_hebrew(sample_ctx, sample_file, latin_lefto
     wizard = open_wizard(sample_ctx, sample_file)
     leftovers = []
     for page in range(3):
-        leftovers += [t for t in latin_leftovers(wizard) if re.search("[A-Za-z]", t.replace("Excel", ""))]
+        leftovers += [t for t in latin_leftovers(wizard) if re.search("[A-Za-z]", t.replace("Excel", "").replace("Outlook", ""))]
         if page < 2:
             wizard.next_button.click()
     assert leftovers == []  # "Excel" is the one product name allowed
@@ -737,7 +737,8 @@ def test_the_add_menu_fills_the_menu_of_the_caller_with_a_new_task_a_list_from_e
 
 def test_the_add_menu_texts_are_hebrew_but_for_the_word_excel(ctx, qtbot):
     menu = excel_ui.add_task_menu(ctx, None, QMenu())
-    assert [t for t in (a.text().replace("Excel", "") for a in menu.actions()) if re.search("[A-Za-z]", t)] == []
+    allowed = [a.text().replace("Excel", "").replace("Outlook", "") for a in menu.actions()]  # the product names
+    assert [t for t in allowed if re.search("[A-Za-z]", t)] == []
 
 
 def test_new_task_opens_the_dialog_once_with_the_parent(ctx, edits, dialogs, qtbot):

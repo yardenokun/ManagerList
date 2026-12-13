@@ -531,7 +531,9 @@ def test_a_failed_delete_is_reported_and_nothing_is_lost(ctx, three, qtbot, dial
 def test_context_menu_of_one_task(ctx, three, qtbot, edits):
     page = make_page(ctx, qtbot)
     menu = page._build_menu([three.plain])
-    assert menu_texts(menu) == ["עריכה", "סימון כהושלמה", "העברה לארכיון", "פתיחת התיקייה המשויכת", "ייצוא ל־Excel..."]
+    assert menu_texts(menu) == [
+        "עריכה", "סימון כהושלמה", "העברה לארכיון", "פתיחת התיקייה המשויכת", "ייצוא ל־Excel...", "שליחת משימה ב־Outlook...",
+    ]  # fmt: skip
     assert all(a.isEnabled() for a in menu.actions())  # it has a folder and is open
     action(menu, "עריכה").trigger()
     assert edits == [(three.plain, page)]
@@ -826,11 +828,11 @@ def test_no_stray_latin_letters_on_the_page(ctx, three, qtbot):
     texts += [button.text() for button in page.findChildren(QAbstractButton)]
     texts += [a.text() for a in page.columns_menu.actions()]
     pop_up(page.add_button)
-    texts += [a.text().replace("Excel", "") for a in page.add_menu.actions()]  # the product name is allowed
+    texts += [a.text().replace("Excel", "") for a in page.add_menu.actions()]  # the product names are allowed
     texts += [page.search.placeholderText(), page.count_label.text()]
     texts += [page.table.model().headerData(i, Qt.Orientation.Horizontal) for i in range(page.table.model().columnCount())]
     for menu in (page._build_menu([three.steps]), page._build_menu([three.steps, three.plain])):
-        texts += [t.replace("Excel", "") for t in menu_texts(menu)]  # the product name is allowed
+        texts += [t.replace("Excel", "").replace("Outlook", "") for t in menu_texts(menu)]  # the product names are allowed
     assert [t for t in texts if t and re.search("[A-Za-z]", t)] == []
 
 

@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import ast
 import builtins
+import hashlib
 import os
+import shutil
 import sqlite3
 import threading
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -15,8 +18,10 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QPushButton, QToolButton
 
 from manager_ist import db, excel, workspace
+from manager_ist.repo import UserError
 from manager_ist.ui import widgets
-from manager_ist.ui.launcher import CreateDialog, LauncherWindow
+from manager_ist.ui.app import COLORS, icon
+from manager_ist.ui.launcher import CreateDialog, LauncherWindow, RestoreDialog
 from manager_ist.ui.widgets import LtrLabel, ltr
 
 LAUNCHER_SOURCE = Path(__file__).resolve().parents[2] / "manager_ist" / "ui" / "launcher.py"
@@ -172,7 +177,7 @@ def test_launcher_shows_the_actions_the_owner_asked_for_in_hebrew(launcher, lati
     texts = {b.text() for b in launcher.findChildren(QPushButton)}
     # the two actions in the owner's words, the folder probe, and clearing the recents; no import button (the owner:
     # not needed here)
-    assert {"יצירת מנהל משימות חדש", "פתיחת מנהל משימות קיים", "בדיקת תיקייה משותפת", "ניקוי הרשימה"} <= texts
+    assert {"יצירת מנהל משימות חדש", "פתיחת מנהל משימות קיים", "שחזור מגיבוי...", "בדיקת תיקייה משותפת", "ניקוי הרשימה"} <= texts
     assert not any("ייבוא" in text for text in texts) and not hasattr(launcher, "import_button")
     labels = {w.text() for w in launcher.findChildren(QLabel)}
     assert {"מנהל-יסט", "סביבות עבודה אחרונות"} <= labels
@@ -215,7 +220,7 @@ def test_nothing_is_clipped_or_outside_the_window(qtbot, size):
     window.show()
     qtbot.wait(30)
     inside = window.rect()
-    for button_ in (window.create_button, window.open_button, window.probe_button, window.clear_button):
+    for button_ in (window.create_button, window.open_button, window.restore_button, window.probe_button, window.clear_button):
         top_left = button_.mapTo(window, QPoint(0, 0))
         assert inside.contains(top_left) and inside.contains(top_left + QPoint(button_.width(), button_.height()))
         need = button_.fontMetrics().horizontalAdvance(button_.text()) + button_.iconSize().width()
@@ -606,6 +611,419 @@ def test_cancelled_create_dialog_opens_nothing(qtbot, launcher, tmp_path, modal)
     assert workspace.load_recents() == [] and list(tmp_path.iterdir()) == []
 
 
+# ------------------------------------------------------------------------------------------ restore from a backup
+
+
+def snapshot_of(folder: Path) -> dict[str, tuple[str, int]]:
+    """Every file below `folder` with its hash and modification time: what a restore must not change."""
+    return {
+        str(path.relative_to(folder)): (hashlib.sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns)
+        for path in sorted(folder.rglob("*"))
+        if path.is_file()
+    }
+
+
+@pytest.fixture
+def backup(tmp_path):
+    """A backup file of a workspace of three tasks (one archived); the source workspace is closed."""
+    (tmp_path / "מקור").mkdir()
+    source = workspace.create_workspace(str(tmp_path / "מקור"), "מעבדה")
+    for title in ("ראשונה", "שנייה", "שלישית"):
+        source.repo.save_task({"title": title}, [], [])
+    source.repo.set_task_archived(source.repo.all_tasks(date.today())[-1].id, True)
+    path = workspace.backup_now(source)
+    source.close()
+    return path
+
+
+@pytest.fixture
+def target(tmp_path):
+    """The parent folder where the restored workspace is to be made."""
+    folder = tmp_path / "יעד"
+    folder.mkdir()
+    return folder
+
+
+def old_backup_file(version_1_folder: Path) -> Path:
+    """A backup file of schema version 1 (a copy of the database of the frozen version-1 workspace)."""
+    path = version_1_folder / "backups" / "ישן.db"
+    shutil.copyfile(version_1_folder / "workspace.db", path)
+    return path
+
+
+def restore_flow(qtbot, launcher, dialogs, modal, path, fn=None) -> None:
+    """The user clicks the tile and chooses `path`; `fn(dialog)` drives the dialog (None: the user cancels)."""
+    dialogs.expect("pick_open_file", str(path))
+    modal(fn or (lambda dialog: dialog.reject()))
+    qtbot.mouseClick(launcher.restore_button, Qt.MouseButton.LeftButton)
+
+
+def fill(parent: Path, name: str | None = None):
+    def fn(dialog):
+        dialog.folder.setText(str(parent))
+        if name is not None:
+            dialog.name.setText(name)
+        dialog.accept()
+
+    return fn
+
+
+def test_the_restore_tile_is_in_the_actions_card_between_open_and_probe(launcher):
+    tile = launcher.restore_button
+    assert tile.text() == "שחזור מגיבוי..." and tile.objectName() == "tile" and not tile.icon().isNull()
+    assert tile.parentWidget() is launcher.create_button.parentWidget()
+    assert launcher.open_button.y() < tile.y() < launcher.probe_button.y()
+
+
+def test_the_restore_tile_icon_follows_the_theme(launcher, light_theme):
+    launcher._switch_theme()
+    drawn = launcher.restore_button.icon().pixmap(24, 24).toImage()
+    assert drawn == icon("restore", COLORS["accent"]).pixmap(24, 24).toImage()
+
+
+def test_the_file_picker_starts_in_the_backups_folder_of_the_last_workspace_and_only_after_the_click(
+    qtbot, launcher, dialogs, monkeypatch, tmp_path
+):
+    marker = "REMEMBERED-X7"
+    path = rf"C:\{marker}\ws # %"  # remembered text: it is never looked at, not even by the picker's start
+    workspace.add_recent("אחרונה", path)
+    touched = []
+    for name in ("stat", "lstat", "scandir", "listdir", "access", "walk"):
+        original = getattr(os, name)
+
+        def guard(*args, _original=original, _name=name, **kwargs):
+            if any(marker in str(a) for a in (*args, *kwargs.values())):
+                touched.append(_name)
+            return _original(*args, **kwargs)
+
+        monkeypatch.setattr(os, name, guard)
+    launcher.reload_recents()
+    assert dialogs.calls == []  # nothing is asked before the click
+    dialogs.expect("pick_open_file", None)
+    qtbot.mouseClick(launcher.restore_button, Qt.MouseButton.LeftButton)
+    assert dialogs.calls == [
+        ("pick_open_file", ("בחירת קובץ גיבוי", "קובצי גיבוי (*.db)", os.path.join(path, "backups")), {})
+    ]
+    assert touched == []
+
+
+def test_the_file_picker_has_no_start_folder_without_a_remembered_workspace(qtbot, launcher, dialogs):
+    dialogs.expect("pick_open_file", None)
+    qtbot.mouseClick(launcher.restore_button, Qt.MouseButton.LeftButton)
+    assert dialogs.calls == [("pick_open_file", ("בחירת קובץ גיבוי", "קובצי גיבוי (*.db)", None), {})]
+
+
+def test_a_cancelled_file_picker_does_nothing(qtbot, launcher, dialogs, monkeypatch, backup, tmp_path):
+    monkeypatch.setattr(workspace, "read_backup", lambda path: pytest.fail("a backup was read"))
+    before = snapshot_of(tmp_path)
+    dialogs.expect("pick_open_file", None)
+    with qtbot.assertNotEmitted(launcher.workspace_opened):
+        qtbot.mouseClick(launcher.restore_button, Qt.MouseButton.LeftButton)
+    assert QApplication.activeModalWidget() is None and launcher.busy.isHidden() and launcher.content.isEnabled()
+    assert workspace.load_recents() == [] and snapshot_of(tmp_path) == before and not launcher.findChildren(QDialog)
+
+
+def damaged(path: Path) -> None:
+    path.write_bytes(path.read_bytes()[:4096] + b"\0" * 8192)
+
+
+def foreign(path: Path) -> None:
+    path.unlink()
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE t (x)")
+    conn.commit()
+    conn.close()
+
+
+def newer(path: Path) -> None:
+    conn = sqlite3.connect(path)
+    conn.execute(f"PRAGMA user_version = {db.USER_VERSION + 1}")
+    conn.commit()
+    conn.close()
+
+
+def not_sqlite(path: Path) -> None:
+    path.write_text("זה לא מסד נתונים", encoding="utf-8")
+
+
+def empty(path: Path) -> None:
+    path.write_bytes(b"")
+
+
+@pytest.mark.parametrize(
+    ("spoil", "message"),
+    [
+        (damaged, "פגום"),
+        (foreign, "שייך לתוכנה אחרת"),
+        (newer, "גרסה חדשה יותר"),
+        (not_sqlite, "אינו גיבוי תקין"),
+        (empty, "אינו גיבוי תקין"),
+    ],
+)
+def test_a_file_that_is_not_a_usable_backup_is_refused_in_hebrew_and_nothing_is_changed(
+    qtbot, launcher, dialogs, backup, tmp_path, spoil, message
+):
+    spoil(backup)
+    before = snapshot_of(tmp_path)
+    dialogs.expect("pick_open_file", str(backup))
+    dialogs.expect("error")
+    with qtbot.assertNotEmitted(launcher.workspace_opened):
+        qtbot.mouseClick(launcher.restore_button, Qt.MouseButton.LeftButton)
+    (text,) = dialogs.texts("error")
+    assert message in text and ltr(str(backup)) in text  # it says what is wrong and which file
+    assert QApplication.activeModalWidget() is None and not launcher.findChildren(QDialog)
+    assert launcher.busy.isHidden() and launcher.content.isEnabled() and workspace.load_recents() == []
+    assert snapshot_of(tmp_path) == before  # not even a journal file appeared
+
+
+def test_a_missing_file_is_refused_in_hebrew(qtbot, launcher, dialogs, tmp_path):
+    dialogs.expect("pick_open_file", str(tmp_path / "אין.db"))
+    dialogs.expect("error")
+    qtbot.mouseClick(launcher.restore_button, Qt.MouseButton.LeftButton)
+    assert "הקובץ לא נמצא" in dialogs.texts("error")[0] and list(tmp_path.iterdir()) == []
+
+
+def test_the_backup_is_read_in_a_worker_thread(qtbot, launcher, dialogs, monkeypatch, backup, modal):
+    seen = []
+    real = workspace.read_backup
+
+    def spy(path):
+        seen.append(threading.current_thread() is threading.main_thread())
+        return real(path)
+
+    monkeypatch.setattr(workspace, "read_backup", spy)
+    restore_flow(qtbot, launcher, dialogs, modal, backup)  # (cancelled in the dialog)
+    assert seen == [False]
+
+
+def test_restore_dialog_defaults(qtbot, backup):
+    dialog = RestoreDialog(workspace.read_backup(backup))
+    qtbot.addWidget(dialog)
+    dialog.show()
+    assert dialog.windowTitle() == "שחזור מגיבוי" and dialog.name.text() == "מעבדה משוחזר"
+    assert dialog.folder.text() == str(Path.home()) and dialog.problem.isHidden()
+    assert button(dialog, "שחזור").isDefault() and button(dialog, "שחזור").objectName() == "primary"
+    assert not [b for b in dialog.findChildren(QPushButton) if b.text() == "יצירה"]
+    flags = dialog.windowFlags()
+    assert flags & Qt.WindowType.WindowMinMaxButtonsHint and flags & Qt.WindowType.WindowCloseButtonHint
+    assert dialog.folder.layoutDirection() == Qt.LayoutDirection.LeftToRight
+
+
+def labels_of(dialog) -> list[str]:
+    return [w.text() for w in dialog.findChildren(QLabel)]
+
+
+def test_the_dialog_says_what_the_backup_holds(qtbot, backup):
+    info = workspace.read_backup(backup)
+    dialog = RestoreDialog(info)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    shown = labels_of(dialog)
+    assert str(backup) in shown and "מעבדה" in shown and "3 משימות, מהן 1 בארכיון" in shown
+    assert f"‏{info.modified:%d/%m/%Y %H:%M}" in shown
+    assert "גרסת מבנה:" not in shown  # the version is only mentioned when it is older
+    note = next(t for t in shown if t.startswith("תיווצר סביבת עבודה חדשה"))
+    assert "לא ישתנו" in note and "תעודכן" not in note
+    assert dialog.windowTitle() == "שחזור מגיבוי"
+
+
+def test_the_dialog_says_when_the_backup_is_of_an_older_version(qtbot, version_1_folder):
+    dialog = RestoreDialog(workspace.read_backup(old_backup_file(version_1_folder)))
+    qtbot.addWidget(dialog)
+    dialog.show()
+    shown = labels_of(dialog)
+    assert "גרסת מבנה:" in shown and f"1 (הנוכחית: {db.USER_VERSION})" in shown
+    assert "משימה אחת" in shown
+    note = next(t for t in shown if t.startswith("תיווצר סביבת עבודה חדשה"))
+    assert "תעודכן" in note and "backups" in note
+
+
+@pytest.mark.parametrize("name", ["<b>מודגש</b> & #1", "", "שורה\nשנייה"])
+def test_the_name_in_the_backup_is_shown_as_typed(qtbot, backup, name):
+    conn = sqlite3.connect(backup)
+    conn.execute("UPDATE setting SET value = ? WHERE key = 'workspace_name'", (name,))
+    conn.commit()
+    conn.close()
+    dialog = RestoreDialog(workspace.read_backup(backup))
+    qtbot.addWidget(dialog)
+    dialog.show()
+    shown = labels_of(dialog)
+    assert (" ".join(name.split()) or "ללא שם") in shown  # as plain text, on one line
+    assert dialog.name.text()  # the proposed name is never empty
+
+
+def test_restore_dialog_has_no_english_and_fits_a_small_window(qtbot, backup, latin_leftovers):
+    dialog = RestoreDialog(workspace.read_backup(backup))
+    qtbot.addWidget(dialog)
+    dialog.show()
+    dialog._show_problem("הודעה")
+    assert latin_leftovers(dialog) == []
+    assert dialog.sizeHint().width() <= 800 and dialog.sizeHint().height() <= 560
+    dialog.resize(1400, 900)
+    assert dialog.folder.width() > 800  # the fields stretch with the window
+
+
+def test_restoring_makes_a_new_workspace_and_opens_it(qtbot, launcher, dialogs, backup, target, tmp_path, modal):
+    before = snapshot_of(tmp_path)
+    seen = {}
+
+    def look_then_fill(dialog):
+        seen.update(type=type(dialog), parent=dialog.parent(), modal=dialog.isModal(), name=dialog.name.text())
+        fill(target)(dialog)
+
+    with open_signal(qtbot, launcher) as opened:
+        restore_flow(qtbot, launcher, dialogs, modal, backup, look_then_fill)
+    (restored,) = opened.args
+    try:
+        assert seen == {"type": RestoreDialog, "parent": launcher, "modal": True, "name": "מעבדה משוחזר"}
+        assert restored.folder == target / "מעבדה משוחזר" and restored.name == "מעבדה משוחזר"
+        assert len(restored.repo.all_tasks(date.today())) == 3
+        assert (restored.folder / "workspace.db").is_file() and (restored.folder / "backups").is_dir()
+        assert not list(restored.folder.glob("*.xlsx")) and not list(restored.folder.glob("*.creating"))
+        assert restored.upgrade_copy is None and QApplication.overrideCursor() is None
+        assert workspace.load_recents()[0]["path"] == str(restored.folder)
+        assert workspace.load_recents()[0]["name"] == "מעבדה משוחזר"
+        assert [name for name, _, _ in dialogs.calls] == ["pick_open_file"]  # nothing else was asked or said
+        assert {k: v for k, v in snapshot_of(tmp_path).items() if not k.startswith("יעד")} == before  # the original
+    finally:
+        restored.close()
+    assert target.iterdir() and [p.name for p in target.iterdir()] == ["מעבדה משוחזר"]
+
+
+def test_the_restored_workspace_can_have_the_name_the_user_typed(qtbot, launcher, dialogs, backup, target, modal):
+    with open_signal(qtbot, launcher) as opened:
+        restore_flow(qtbot, launcher, dialogs, modal, backup, fill(target, "עותק # 2 של המעבדה"))
+    (restored,) = opened.args
+    try:
+        assert restored.folder == target / "עותק # 2 של המעבדה" and restored.name == "עותק # 2 של המעבדה"
+    finally:
+        restored.close()
+
+
+def test_the_dialog_is_not_kept_by_the_launcher_after_it_closes(qtbot, launcher, dialogs, backup, target, modal):
+    restore_flow(qtbot, launcher, dialogs, modal, backup)  # cancelled
+    qtbot.waitUntil(lambda: not launcher.findChildren(QDialog), timeout=3000)
+    with open_signal(qtbot, launcher) as opened:
+        restore_flow(qtbot, launcher, dialogs, modal, backup, fill(target))
+    qtbot.waitUntil(lambda: not launcher.findChildren(QDialog), timeout=3000)
+    opened.args[0].close()
+
+
+def test_a_cancelled_restore_dialog_creates_and_opens_nothing(qtbot, launcher, dialogs, backup, target, tmp_path, modal):
+    before = snapshot_of(tmp_path)
+    with qtbot.assertNotEmitted(launcher.workspace_opened):
+        restore_flow(qtbot, launcher, dialogs, modal, backup)
+    assert workspace.load_recents() == [] and list(target.iterdir()) == [] and snapshot_of(tmp_path) == before
+
+
+def test_an_older_backup_is_upgraded_in_the_new_workspace_and_the_user_is_told(
+    qtbot, launcher, dialogs, version_1_folder, target, modal
+):
+    backup_file = old_backup_file(version_1_folder)
+    before = snapshot_of(version_1_folder)
+    dialogs.expect("say")
+    with open_signal(qtbot, launcher) as opened:
+        restore_flow(qtbot, launcher, dialogs, modal, backup_file, fill(target, "משוחזרת"))
+    (restored,) = opened.args
+    try:
+        (text,) = dialogs.texts("say")
+        assert "עודכנה" in text and restored.upgrade_copy.name in text and restored.upgrade_copy.is_file()
+        assert restored.upgrade_copy.parent == restored.folder / "backups"  # the copy is in the NEW workspace
+        assert restored.conn.execute("PRAGMA user_version").fetchone()[0] == db.USER_VERSION
+        assert snapshot_of(version_1_folder) == before  # the old workspace and its backup are untouched
+    finally:
+        restored.close()
+
+
+def test_problems_are_shown_in_the_dialog_which_stays_open(qtbot, launcher, dialogs, backup, target, modal):
+    (target / "תפוסה").mkdir()
+    (target / "תפוסה" / "קובץ.txt").write_text("x", encoding="utf-8")
+    states = []
+
+    def drive_dialog(dialog):
+        for folder, name in ((str(target), ""), (str(target / "אין"), "א"), (str(target), "א:ב"), (str(target), "תפוסה")):
+            dialog.folder.setText(folder)
+            dialog.name.setText(name)
+            dialog.accept()
+            states.append((dialog.isVisible(), dialog.problem.isHidden(), dialog.problem.text()))
+        dialog.name.setText("תקין")
+        dialog.accept()
+
+    with open_signal(qtbot, launcher) as opened:
+        restore_flow(qtbot, launcher, dialogs, modal, backup, drive_dialog)
+    try:
+        assert all(visible and not hidden and text for visible, hidden, text in states) and len(states) == 4
+        assert len({text for *_, text in states}) == 4  # each problem has its own explanation
+        assert opened.args[0].folder == target / "תקין" and [p.name for p in target.iterdir()] == ["תפוסה", "תקין"]
+    finally:
+        opened.args[0].close()
+
+
+def test_a_restore_that_fails_is_shown_in_the_dialog_and_nothing_is_opened(
+    qtbot, launcher, dialogs, backup, target, modal, monkeypatch
+):
+    def fail(path, checked):
+        raise UserError("העותק שנוצר אינו זהה לגיבוי")
+
+    monkeypatch.setattr(workspace, "restore_backup", fail)
+    shown = []
+    opened_calls = []
+    monkeypatch.setattr(workspace, "open_restored", lambda checked: opened_calls.append(checked))
+
+    def drive_dialog(dialog):
+        fill(target)(dialog)
+        shown.append((dialog.isVisible(), dialog.problem.text()))
+        dialog.reject()
+
+    with qtbot.assertNotEmitted(launcher.workspace_opened):
+        restore_flow(qtbot, launcher, dialogs, modal, backup, drive_dialog)
+    assert shown == [(True, "העותק שנוצר אינו זהה לגיבוי")] and opened_calls == []
+    assert workspace.load_recents() == [] and launcher.content.isEnabled() and QApplication.overrideCursor() is None
+
+
+def test_the_copy_runs_in_a_worker_thread_and_the_database_is_opened_on_the_gui_thread(
+    qtbot, launcher, dialogs, backup, target, modal, monkeypatch
+):
+    seen = {}
+    for name in ("check_new_workspace", "restore_backup", "open_restored"):
+        real = getattr(workspace, name)
+
+        def spy(*args, _real=real, _name=name):
+            seen[_name] = threading.current_thread() is threading.main_thread()
+            return _real(*args)
+
+        monkeypatch.setattr(workspace, name, spy)
+    with open_signal(qtbot, launcher) as opened:
+        restore_flow(qtbot, launcher, dialogs, modal, backup, fill(target))
+    opened.args[0].close()
+    # the file work is off the GUI thread; the sqlite connection is made (and used) on it
+    assert seen == {"check_new_workspace": False, "restore_backup": False, "open_restored": True}
+
+
+def test_a_cloud_folder_warning_defaults_to_cancel_when_restoring(
+    qtbot, launcher, dialogs, backup, tmp_path, modal
+):
+    synced = tmp_path / "OneDrive - מעבדה"
+    synced.mkdir()
+    dialogs.expect("ask", False, True)
+
+    def twice(dialog):
+        dialog.folder.setText(str(synced))
+        dialog.accept()  # asked, answered "cancel"
+        assert dialog.isVisible() and list(synced.iterdir()) == [] and dialog.result() != QDialog.DialogCode.Accepted
+        dialog.accept()  # asked again, the user insists
+
+    with open_signal(qtbot, launcher) as opened:
+        restore_flow(qtbot, launcher, dialogs, modal, backup, twice)
+    try:
+        text, kwargs = dialogs.calls[1][1][0], dialogs.calls[1][2]
+        assert "סנכרון" in text and ltr(str(synced / "מעבדה משוחזר")) in text
+        assert kwargs.get("default_yes", False) is False and kwargs["no"] == "ביטול"
+        assert opened.args[0].folder == synced / "מעבדה משוחזר"
+    finally:
+        opened.args[0].close()
+
+
 # ------------------------------------------------------------------------------------------ probe
 
 
@@ -890,8 +1308,6 @@ def test_a_database_that_fails_after_the_check_is_reported_in_hebrew(qtbot, laun
 
 
 def test_a_folder_that_changes_after_the_check_is_reported_not_crashed(qtbot, launcher, dialogs, monkeypatch, tmp_path):
-    from manager_ist.repo import UserError
-
     folder = make_workspace(tmp_path, "משתנה")
     monkeypatch.setattr(workspace, "open_workspace", lambda f: (_ for _ in ()).throw(UserError("מסד הנתונים נעול")))
     dialogs.expect("error")

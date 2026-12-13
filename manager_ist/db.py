@@ -244,6 +244,15 @@ def connect(path: Path | str) -> sqlite3.Connection:
     return _open(path, "rw")
 
 
+def connect_readonly(path: Path | str) -> sqlite3.Connection:
+    """Open an EXISTING database for reading only (`mode=ro`): nothing in the file can change, no journal file is
+    made and no pragma is run that could write. For looking into a backup and copying from it."""
+    conn = sqlite3.connect(_uri(path, "ro"), uri=True)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 5000")
+    return conn
+
+
 def create_database(path: Path | str, name: str) -> None:
     """Create a new workspace database at `path`, which must not exist yet.
 
@@ -404,16 +413,16 @@ def read_header(path: Path | str) -> tuple[int, int] | None:
     return application_id, user_version
 
 
-def is_intact(path: Path | str) -> bool:
+def is_intact(path: Path | str, readonly: bool = False) -> bool:
     """True when SQLite's quick_check passes, False when SQLite finds the file damaged.
 
-    Uses its own short-lived connection (safe in a worker thread). Anything that is not evidence of damage (the
-    file is locked by another program, no permission, the drive went away) raises sqlite3.Error instead, so a
-    healthy database is never reported as corrupt.
+    Uses its own short-lived connection (safe in a worker thread; `readonly` opens it with connect_readonly).
+    Anything that is not evidence of damage (the file is locked by another program, no permission, the drive went
+    away) raises sqlite3.Error instead, so a healthy database is never reported as corrupt.
     """
     conn = None
     try:
-        conn = _open(path, "rw")
+        conn = connect_readonly(path) if readonly else _open(path, "rw")
         return conn.execute("PRAGMA quick_check").fetchone()[0] == "ok"
     except sqlite3.DatabaseError as e:
         if e.sqlite_errorname.startswith(("SQLITE_CORRUPT", "SQLITE_NOTADB")):
