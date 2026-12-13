@@ -1376,6 +1376,24 @@ def test_ticking_a_step_keeps_its_documents_and_both_are_saved(ctx, org, qtbot, 
     assert (step["done"], step["documents"]) == (True, [A, B])
 
 
+def test_opening_and_saving_a_task_keeps_the_default_step_each_step_was_made_from(ctx, org, qtbot):
+    type_id = ctx.repo.add_item("task_type", "מחקר")
+    first, second = ctx.repo.set_type_step_rows(type_id, [{"title": "הגדרת השאלה"}, {"title": "איסוף חומר"}])
+    task_id = ctx.repo.save_task({"title": "t", "type_id": type_id}, [], [
+        {"title": "הגדרת השאלה", "done": True, "type_step_id": first},
+        {"title": "שלב שהוקלד", "done": False},
+        {"title": "איסוף חומר", "done": False, "type_step_id": second},
+    ])  # fmt: skip
+    dlg = new_dialog(ctx, qtbot, task_id)
+    steps = dlg.steps.steps()
+    assert [step.get("type_step_id") for step in steps] == [first, None, second]
+    assert "type_step_id" not in steps[1]  # a step typed by hand has the same keys as ever
+    dlg.save_button.click()
+    saved = ctx.repo.get_task(dlg.saved_ids[0])["steps"]
+    assert [(s["title"], s["done"], s["type_step_id"]) for s in saved] == [
+        ("הגדרת השאלה", True, first), ("שלב שהוקלד", False, None), ("איסוף חומר", False, second)]  # fmt: skip
+
+
 def test_the_picker_of_a_step_without_documents_does_not_start_in_another_steps_folder(ctx, org, qtbot, dialogs):
     dlg = new_dialog(ctx, qtbot)
     add_steps(dlg, "א", "ב")

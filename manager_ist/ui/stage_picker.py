@@ -1,6 +1,7 @@
 """Stages and folders from a catalog in the UI: how a row of one looks (its title and a "?" that explains it), the
 explanation itself (the only place that shows the English name), and StagePicker, the dialog that decides which of them
-a task has.
+a task has. TypeStepPicker does the same for the default steps of a task type that has no guide: the automatic ones
+are ticked, the suggested ones are offered.
 
 A row carries the catalog reference of its entry (REF); a row without one (a step typed by hand) is drawn as usual.
 The explanations come from manager_ist.catalog at the moment they are shown, never from the workspace.
@@ -37,6 +38,7 @@ REF = Qt.ItemDataRole.UserRole + 1  # the catalog reference of a row ("" = a ste
 KIND = Qt.ItemDataRole.UserRole + 2  # "step", "folder", or HEADER: the title row of a group
 NOTE = Qt.ItemDataRole.UserRole + 3  # a group title row: the quiet text after its title
 CHEVRON = Qt.ItemDataRole.UserRole + 4  # a group title row that folds: the name of its arrow icon
+TYPE_ROW = Qt.ItemDataRole.UserRole + 5  # a row of a default step of a task type: its `Repo.type_step_rows` row
 HEADER = "header"
 BADGE = 16  # the "?" circle
 GAP = 8
@@ -296,4 +298,103 @@ class StagePicker(QDialog):
 def choose(parent: QWidget, catalog_key: str, present: set[str]) -> list[catalog.Entry] | None:
     """Opens the picker for `catalog_key`; the entries the task is to have, or None when it was cancelled."""
     dialog = StagePicker(catalog_key, present, parent)
+    return dialog.chosen() if dialog.exec() == QDialog.DialogCode.Accepted else None
+
+
+# ------------------------------------------------------------------------------------------------ default steps
+
+
+class TypeStepPicker(QDialog):
+    """Ticks the default steps of a task type (rows of `Repo.type_step_rows`) that a task should have. What the task
+    has (`present`: ids of default steps) is ticked, and unticking it takes it out of the task; a task with none of
+    them yet starts as the type says: the automatic steps ticked, the suggested ones not."""
+
+    def __init__(self, offered: list[dict], present: set[int], parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setWindowFlags(  # minimize, maximize and close buttons, freely resizable (DESIGN section 7)
+            Qt.WindowType.Window
+            | Qt.WindowType.WindowTitleHint
+            | Qt.WindowType.WindowSystemMenuHint
+            | Qt.WindowType.WindowMinMaxButtonsHint
+            | Qt.WindowType.WindowCloseButtonHint
+        )
+        self.setWindowTitle("התאמת שלבים")
+        self.setMinimumSize(560, 420)
+        self.resize(640, 560)
+        heading = QLabel("שלבי ברירת המחדל של סוג המשימה")
+        heading.setObjectName("subheading")
+        intro = QLabel("מה שמסומן נמצא במשימה. שלב אוטומטי נוסף לכל משימה חדשה מהסוג, ושלב מוצע נוסף רק אם מסמנים אותו.")
+        intro.setObjectName("muted")
+        intro.setWordWrap(True)
+        self.list = QListWidget()
+        self.list.setAccessibleName("שלבי ברירת המחדל של סוג המשימה")
+        self.list.setItemDelegate(EntryDelegate(self.list))
+        self._order = {row["id"]: number for number, row in enumerate(offered)}
+        fresh = not any(row["id"] in present for row in offered)
+        groups = (("auto", "שלבים אוטומטיים", "נוספים לכל משימה חדשה"), ("suggested", "שלבים מוצעים", "לפי הצורך"))
+        for mode, title, note in groups:
+            rows = [row for row in offered if row["mode"] == mode]
+            if rows:
+                header = header_item(title)
+                header.setData(NOTE, note)
+                self.list.addItem(header)
+            for row in rows:
+                self.list.addItem(self._row(row, ticked=row["id"] in present or (fresh and mode == "auto")))
+        self.list.itemChanged.connect(self._count)
+        self.count_label = QLabel()
+        self.count_label.setObjectName("muted")
+        ok_button = QPushButton("אישור")
+        ok_button.setObjectName("primary")
+        ok_button.clicked.connect(self.accept)
+        cancel = QPushButton("ביטול")
+        cancel.clicked.connect(self.reject)
+        bottom = QHBoxLayout()
+        bottom.addWidget(self.count_label)
+        bottom.addStretch(1)
+        bottom.addWidget(ok_button)
+        bottom.addWidget(cancel)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(12)
+        for part in (heading, intro):
+            layout.addWidget(part)
+        layout.addWidget(self.list, 1)
+        layout.addLayout(bottom)
+        self._count()
+        self.list.setCurrentRow(1)
+        self.list.setFocus()
+        widgets.fit_to_screen(self)
+
+    @staticmethod
+    def _row(row: dict, ticked: bool) -> QListWidgetItem:
+        item = QListWidgetItem(row["title"])
+        item.setData(TYPE_ROW, row)
+        item.setSizeHint(QSize(0, ROW_HEIGHT))
+        item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsUserCheckable)
+        item.setCheckState(Qt.CheckState.Checked if ticked else Qt.CheckState.Unchecked)
+        extras = ([f'תיקייה: {widgets.ltr(row["folder_name"])}'] if row["folder_name"] else []) + (
+            [f"פורמטים: {len(row['formats'])}"] if row["formats"] else []
+        )
+        item.setToolTip(" · ".join(extras))
+        return item
+
+    def chosen(self) -> list[dict]:
+        """The ticked default steps, in the order of the type."""
+        ticked = [item.data(TYPE_ROW) for item in self._rows() if item.checkState() == Qt.CheckState.Checked]
+        return sorted(ticked, key=lambda row: self._order[row["id"]])
+
+    def _rows(self) -> list[QListWidgetItem]:
+        items = (self.list.item(number) for number in range(self.list.count()))
+        return [item for item in items if item.data(KIND) != HEADER]
+
+    def _count(self, *_) -> None:
+        count = len(self.chosen())
+        self.count_label.setText(
+            "אין שלבים במשימה" if count == 0 else "שלב אחד במשימה" if count == 1 else f"במשימה: {count} שלבים"
+        )
+
+
+def choose_type_steps(parent: QWidget, offered: list[dict], present: set[int]) -> list[dict] | None:
+    """Opens the picker for the default steps `offered`; the ones the task is to have, or None when it was cancelled."""
+    dialog = TypeStepPicker(offered, present, parent)
     return dialog.chosen() if dialog.exec() == QDialog.DialogCode.Accepted else None

@@ -41,8 +41,8 @@ Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
   "הסרה מהשלב". Nothing is selected when a task is opened, so this part shows only after a click on a step. A new task
   starts with the steps of its type (the guide's stages for an engineering project, otherwise the type's default steps),
   which can be edited freely. The menu of the steps also offers "העתק שלבי ברירת מחדל של סוג המשימה", which adds the
-  default steps that are missing. The button "התאמת שלבים" is always there: dark when the type has a guide, light grey and not
-  clickable for any other type. The copying is the opposite: in the menu of a step row it stays and is greyed out for a type
+  default steps that are missing. The button "התאמת שלבים" is always there: dark when the type has a guide or suggested default
+  steps (see "Steps of a task type"), light grey and not clickable for any other type. The copying is the opposite: in the menu of a step row it stays and is greyed out for a type
   with a guide, and the menu of the empty space below the rows offers it only when it works. The
   form is in this order (the owner's): שם המשימה, סוג משימה, נושא, תת־נושא, אחראי משימה, מועד יעד (תג"ב), עדיפות, סטטוס and
   the task's folder, always visible; below them the tabs "תיאור" (תיאור המשימה), "אחריות" (נותן משימה, מזין משימה, משתתפים
@@ -96,6 +96,22 @@ Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
   program (a double click on a linked folder opens Explorer). When the parent folders of a typed project path do not exist
   they are created too, and the preview says so and counts them; a drive or share that is not there is refused. If the project
   folder cannot be made, nothing else is attempted and one message says why. Not verified: a real file server, OneDrive folders, paths near 260 characters on Windows 10.
+- **Steps of a task type, with folders and formats (requested 2026-12-13):** the settings section "שלבי ברירת מחדל" has a
+  chooser of the type (with "סוג חדש..." at the end) and a table of its steps: the name of the step, "הוספה למשימה"
+  (אוטומטי: every new task of the type gets the step, as before; מוצע: it is only offered), "שם תיקייה" and the number of
+  formats. Under the table the formats of the selected step: "הוספת פורמט..." copies a file or a folder you choose into the
+  formats library (`פורמטים\<type>\<step>`, so it travels with the workspace; the copy runs in the background and nothing is
+  overwritten), a double click or the right mouse button opens the file or its folder, and "הסרת פורמט" asks first and removes
+  only the link: the copy in the formats library is never deleted. Removing or changing a step never changes a task that
+  already exists. In the task dialog the button "התאמת שלבים" now also works for a type with suggested steps (the automatic
+  ones are ticked, the suggested ones are not) and the guide of an engineering project works as before. When a NEW task has a
+  folder and a step with a folder name or formats, saving asks "ליצור תיקייה בנושא זה עם הפורמטים והדוגמאות המוכנים?"
+  (the name can be changed, a preview is shown, and "לא עכשיו" saves the task without it); the menu of a step offers the same
+  for an existing task ("יצירת תיקייה עם הפורמטים...") and says what is missing when the task has no folder. The menu of a
+  step also offers "פתיחת התיקייה" (the folder made for it) and "פתיחת הקובץ" (a ready format). The program never starts an
+  executable or a script (a program or script file is shown in Explorer instead). Not verified: real file servers, OneDrive
+  folders and the native file dialogs (tests replace them), and the opening of files by the default program of Windows (the
+  call is replaced in the tests).
 - **Upgrading a workspace:** a workspace made by an earlier version is brought up to date when it is opened (version 2
   added "מזין המשימה", version 3 the documents and folders of the steps, version 4 the engineering guide, version 5 the
   owner's list of 12 task types: the types a workspace lacks are added at the end, none is renamed or removed, and the
@@ -335,7 +351,9 @@ manager_ist/winfile.py         Win32 file calls for the probe (ctypes, worker th
 manager_ist/probe.py           the four probe suites and the Hebrew report (no Qt)
 manager_ist/selftest.py        what the exe checks about itself
 manager_ist/ui/                Qt screens (one module per screen or toolkit part; probe_dialog.py is the probe dialog,
-                               steps_editor.py the steps of the task dialog, stage_picker.py "התאמת שלבים",
+                               steps_editor.py the steps of the task dialog, stage_picker.py "התאמת שלבים" (the guide and the
+                               suggested steps of a type), settings_steps.py the settings section of the default steps and their
+                               formats, type_folders.py the question "ליצור תיקייה בנושא זה עם הפורמטים והדוגמאות המוכנים?",
                                folders_dialog.py the preview before the folders of a task are made, person_report.py the personal report,
                                settings_ranks.py the ranks of the task givers)
 tests/                         pytest; tests/ui needs no display

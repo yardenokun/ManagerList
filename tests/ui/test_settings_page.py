@@ -428,7 +428,7 @@ def test_default_steps_are_shown_in_order_per_type(page):
     assert "אינו משנה משימות שכבר נוצרו" in " ".join(label.text() for label in steps.findChildren(QLabel))
 
 
-def test_default_steps_add_edit_remove_reorder_are_saved_in_order(page, ctx, qtbot):
+def test_default_steps_add_edit_remove_reorder_are_saved_in_order(page, ctx, qtbot, dialogs):
     repo = ctx.repo
     steps = open_section(page, "שלבי ברירת מחדל")
     choose_type(steps, "מנהלה")
@@ -456,8 +456,13 @@ def test_default_steps_add_edit_remove_reorder_are_saved_in_order(page, ctx, qtb
     assert steps_shown(steps) == repo.type_steps(tid)
 
     steps.table.setCurrentCell(1, 0)
+    dialogs.expect("ask", False, True)
+    steps.remove_button.click()  # asks first: "ביטול" keeps the step
+    settle(qtbot)
+    assert repo.type_steps(tid) == ["שלישי", "ראשון", "שני - ערוך"]
     steps.remove_button.click()
     settle(qtbot)
+    assert 'להסיר את השלב "ראשון"' in dialogs.texts("ask")[0]
     assert repo.type_steps(tid) == ["שלישי", "שני - ערוך"]
     assert steps.table.currentRow() == 1  # the next step is selected
 
@@ -477,7 +482,7 @@ def test_default_steps_refuse_an_empty_title(page, ctx, qtbot):
     assert steps_shown(steps) == list(db.EXPERIMENT_STEPS)  # the cell shows the stored title again
 
 
-def test_changing_default_steps_never_changes_existing_tasks(page, ctx, qtbot):
+def test_changing_default_steps_never_changes_existing_tasks(page, ctx, qtbot, dialogs):
     repo = ctx.repo
     tid = type_id(repo, db.EXPERIMENT_TYPE)
     task = repo.save_task(
@@ -486,6 +491,7 @@ def test_changing_default_steps_never_changes_existing_tasks(page, ctx, qtbot):
     steps = open_section(page, "שלבי ברירת מחדל")
     choose_type(steps, db.EXPERIMENT_TYPE)
     steps.table.setCurrentCell(0, 0)
+    dialogs.expect("ask", True)
     steps.remove_button.click()
     steps.step_edit.setText("שלב חדש")
     steps.add_button.click()

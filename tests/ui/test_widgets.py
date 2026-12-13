@@ -520,6 +520,18 @@ def test_ask_text_cancel_and_escape_give_none(modal):
     assert real_ask_text(None, "אדם חדש", "שם האדם:") is None
 
 
+def test_ask_text_starts_with_the_text_it_was_given(modal):
+    seen = {}
+
+    def answer(box):
+        seen.update(text=box.textValue(), enabled=ok_button(box).isEnabled())
+        ok_button(box).click()
+
+    modal(answer)
+    assert real_ask_text(None, "שם התיקייה", "שם:", "דוגמאות") == "דוגמאות"
+    assert seen == {"text": "דוגמאות", "enabled": True}  # a name offered to change can be accepted as it is
+
+
 def combo_of(box):
     return box.findChild(QComboBox)
 
@@ -1015,3 +1027,37 @@ def test_open_folder_with_a_closed_parent_shows_nothing(qtbot, monkeypatch, tmp_
     release.set()
     qtbot.waitUntil(lambda: widgets._mailbox.jobs == {}, timeout=5000)
     assert opened == [] and dialogs.calls == []
+
+
+def test_open_file_opens_the_file_itself(qtbot, monkeypatch, tmp_path, dialogs):
+    opened = fake_startfile(monkeypatch)
+    document = tmp_path / "תבנית דוח.docx"
+    document.write_text("x", encoding="utf-8")
+    widgets.open_file(None, str(document))
+    qtbot.waitUntil(lambda: bool(opened), timeout=5000)
+    assert opened == [str(document)] and dialogs.calls == []
+
+
+def test_open_file_shows_a_folder_in_explorer(qtbot, monkeypatch, tmp_path, dialogs):
+    opened = fake_startfile(monkeypatch)
+    widgets.open_file(None, str(tmp_path))
+    qtbot.waitUntil(lambda: bool(opened), timeout=5000)
+    assert opened == [str(tmp_path)]
+
+
+@pytest.mark.parametrize("name", ["setup.exe", "RUN.BAT", "x.cmd", "x.ps1", "x.vbs", "x.js", "x.lnk", "x.msi"])
+def test_open_file_never_starts_a_program_or_a_script(qtbot, monkeypatch, tmp_path, dialogs, name):
+    opened = fake_startfile(monkeypatch)
+    program = tmp_path / name
+    program.write_text("x", encoding="utf-8")
+    widgets.open_file(None, str(program))
+    qtbot.waitUntil(lambda: bool(opened), timeout=5000)
+    assert opened == [str(tmp_path)]  # its folder is shown, it is not started
+
+
+def test_open_file_that_is_gone_says_so(qtbot, monkeypatch, tmp_path, dialogs):
+    opened = fake_startfile(monkeypatch)
+    dialogs.expect("error")
+    widgets.open_file(None, str(tmp_path / "נמחק.docx"))
+    qtbot.waitUntil(lambda: bool(dialogs.calls), timeout=5000)
+    assert "לא נמצאו" in dialogs.texts("error")[0] and opened == []
