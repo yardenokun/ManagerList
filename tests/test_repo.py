@@ -452,6 +452,55 @@ def test_usage_count_includes_archived_tasks_and_refuses_unknown_tables(repo):
         repo.usage_count("setting", 1)
 
 
+def count(repo, table):
+    return repo.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+
+
+def test_deleting_archived_tasks_removes_them_with_their_steps_and_documents(repo):
+    person = repo.add_person("דנה")
+    steps = [{"title": "שלב", "documents": [r"C:\docs\a.docx"]}, {"title": "עוד שלב"}]
+    gone = new_task(repo, "ישנה", participants=[person], steps=steps)
+    kept = new_task(repo, "פעילה", participants=[person], steps=steps)
+    other = new_task(repo, "בארכיון אחר")
+    for task_id in (gone, other):
+        repo.set_task_archived(task_id, True)
+    assert repo.delete_archived_tasks([gone]) == 1
+    assert {t.id for t in repo.all_tasks(TODAY)} == {kept, other}
+    assert (count(repo, "task"), count(repo, "task_person"), count(repo, "task_step")) == (2, 1, 2)
+    assert count(repo, "step_document") == 1  # the documents of the deleted task went with its steps
+    assert [p["name"] for p in repo.list_people()] == ["דנה"]  # people and lookups stay
+
+
+def test_deleting_archived_tasks_never_touches_a_task_that_is_not_archived(repo):
+    active = new_task(repo, "פעילה", steps=[{"title": "שלב"}])
+    archived = new_task(repo, "ישנה")
+    repo.set_task_archived(archived, True)
+    assert repo.delete_archived_tasks([active, archived, 999]) == 1  # 999 does not exist: ignored
+    assert repo.delete_archived_tasks([active]) == 0
+    assert repo.delete_archived_tasks([]) == 0
+    assert repo.get_task(active)["steps"][0]["title"] == "שלב"
+    assert count(repo, "task") == 1
+
+
+def test_a_task_restored_from_the_archive_can_no_longer_be_deleted_for_good(repo):
+    task_id = new_task(repo)
+    repo.set_task_archived(task_id, True)
+    repo.set_task_archived(task_id, False)
+    assert repo.delete_archived_tasks([task_id]) == 0
+    assert count(repo, "task") == 1
+
+
+def test_deleting_archived_tasks_marks_the_workspace_changed_only_when_something_went(repo):
+    task_id = new_task(repo)
+    repo.dirty = False
+    assert repo.delete_archived_tasks([task_id]) == 0
+    assert not repo.dirty
+    repo.set_task_archived(task_id, True)
+    repo.dirty = False
+    assert repo.delete_archived_tasks([task_id]) == 1
+    assert repo.dirty
+
+
 def test_usage_counts_of_a_whole_list_equal_the_usage_count_of_each_item(repo):
     subject = repo.add_item("subject", "נושא")
     spare = repo.add_item("subject", "נושא שאין בו משימות")
@@ -1254,8 +1303,8 @@ def test_archiving_tasks(repo, monkeypatch):
     assert errors(repo.set_task_archived, 999, True) == "המשימה לא נמצאה"
 
 
-def test_tasks_are_never_deleted(repo):
-    assert not any(name.startswith(("delete", "remove")) for name in dir(repo))
+def test_the_only_way_to_delete_a_task_is_to_delete_it_from_the_archive(repo):
+    assert [n for n in dir(repo) if n.startswith(("delete", "remove"))] == ["delete_archived_tasks"]
 
 
 # ------------------------------------------------------------------------------------------ all_tasks

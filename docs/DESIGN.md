@@ -248,6 +248,7 @@ save_task(data: dict, participants: list[int], steps: list[dict]) -> int   # ins
 set_task_done(task_id)                    # status := first non-archived status of kind 'done'; completed_date := today if empty
 set_step_done(step_id, done: bool)        # a folder row is left as it is
 set_task_archived(task_id, flag: bool)
+delete_archived_tasks(task_ids: list[int]) -> int   # deletes for good the ARCHIVED ones among them (steps and document locations go too); returns how many
 find_task_ids(title, responsible_id, current_due) -> list[int]   # duplicate detection for the import
 ```
 `save_task` rules (all enforced here, in one place): title required (trimmed); ids that are not None must exist;
@@ -255,7 +256,9 @@ dates are normalised with `logic.iso` and must be valid; `original_due := curren
 current is set (editing the current deadline later never touches the original); `completed_date` is auto-filled with
 today when the status kind is `done` and the date is empty, and cleared when the status kind is not `done`;
 `created_at/updated_at` maintained; a participant equal to the responsible person is dropped; archived lookup items
-may be kept on an existing task but cannot be newly chosen (`UserError`). No hard delete of tasks (archive only).
+may be kept on an existing task but cannot be newly chosen (`UserError`). A task is never deleted at once: it is archived first, and only an archived task can
+be deleted for good (`delete_archived_tasks`, from the tasks page: the context menu of archived tasks, or "ריקון הארכיון..."
+beside "הצג ארכיון"; both ask first and say that it cannot be undone). No file or folder on the disk is ever deleted.
 Lookup rules: names are trimmed, non-empty, unique (duplicate -> `UserError("שם זה כבר קיים")`); an item in use can be
 archived (it stays on existing tasks) but never deleted; changing a status `kind` is allowed.
 

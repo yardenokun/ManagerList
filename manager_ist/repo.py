@@ -684,3 +684,13 @@ class Repo:
                 "UPDATE task SET archived_at = ?, updated_at = ? WHERE id = ?",
                 (now if flag else None, now, task_id),
             )
+
+    def delete_archived_tasks(self, task_ids: list[int]) -> int:
+        """Deletes for good the tasks among `task_ids` that are in the archive, with their steps and the
+        locations of their documents. A task that is not archived is never touched, and no file or folder on
+        the disk is. Returns how many tasks were deleted."""
+        with self._write():
+            deleted = self.conn.executemany(
+                "DELETE FROM task WHERE id = ? AND archived_at IS NOT NULL", [(i,) for i in task_ids]
+            ).rowcount
+        return max(deleted, 0)

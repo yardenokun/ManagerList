@@ -24,14 +24,15 @@ Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
   it is first needed, `פורמטים\` (the ready formats for the folders of a task; not part of the backups).
 - **Three pages:** dashboard (14 filters, 6 summary cards, interactive donut with 9 groupings (a click on a slice filters the page, a back button takes the last chart click back), urgent tasks with
   configurable ordering, compact task table), tasks (sortable, searchable, filterable, configurable columns, mark done,
-  archive, open the linked folder, export the filtered or the selected tasks) and settings (12 sections, the last one is the password: people, projects, task types, default steps, subjects and subtopics, statuses, priority orders, urgency rules,
+  archive, delete archived tasks for good (one by one from their context menu, or "ריקון הארכיון..." for all of them; both ask first),
+  open the linked folder, export the filtered or the selected tasks) and settings (12 sections, the last one is the password: people, projects, task types, default steps, subjects and subtopics, statuses, priority orders, urgency rules,
   alerts and deadlines, paths and folders (with "back up now"), display).
 - **Task dialog:** all listed fields, save / save and add another / cancel. The execution steps are always visible beside the form
   (not in a tab), kept plain on purpose (few buttons): "+ שלב" adds a step, a tick marks it done, and "· 3/5" after the
   heading shows how many are done (the tooltip spells it out). Renaming, moving up or down and removing are in the menu of
   the right mouse button (or the menu key); Delete removes too. **Every removal asks first** ("הסרה" / "ביטול"): a step, a
   folder of the guide, a linked document or folder, and unticking in "התאמת שלבים"; the question names what goes and says
-  that the files themselves are not deleted. A task itself is never deleted here (tasks are archived). Under the list, the
+  that the files themselves are not deleted. A task itself is never deleted here: it is archived, and deleted for good only from the archive (tasks page). Under the list, the
   selected step shows "מסמכים · <name of the step>" with "+ מסמך או תיקייה": several documents and folders per step (only
   their locations are kept, the files are never read or copied); a double click or Enter shows the folder in Explorer (for
   a document, the folder that holds it) and never runs a file, and the right mouse button offers "פתיחת התיקייה" and

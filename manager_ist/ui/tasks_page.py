@@ -59,6 +59,8 @@ class TasksPage(QWidget):
         self.done_button = QPushButton(icon("circle-check"), "סימון כהושלמה")
         self.archive_button = QPushButton(icon("archive"), "העברה לארכיון")
         self.archive_toggle = QCheckBox("הצג ארכיון")
+        self.empty_archive_button = QPushButton(icon("trash"), "ריקון הארכיון...")  # shown with the archive only
+        self.empty_archive_button.setObjectName("flat")
         self.columns_button = QPushButton(icon("columns"), f"עמודות {MENU_MARK}")
         self.columns_button.setStyleSheet(NO_MENU_ARROW_QSS)
         self.export_button = QPushButton(icon("file-export"), "ייצוא משימות מסוננות")
@@ -86,6 +88,7 @@ class TasksPage(QWidget):
         bar.addWidget(self.add_button)
         bar.addWidget(self.search, 1)
         bar.addStretch(1)
+        bar.addWidget(self.empty_archive_button)
         bar.addWidget(self.archive_toggle)
         bar.addWidget(self.columns_button)
         bar.addWidget(self.export_button)
@@ -106,6 +109,7 @@ class TasksPage(QWidget):
         self.export_button.clicked.connect(self._export)
         self.done_button.clicked.connect(lambda: self.mark_done(self.table.selected_ids()))
         self.archive_button.clicked.connect(self._archive_selected)
+        self.empty_archive_button.clicked.connect(self.empty_archive)
         self.table.selection_changed.connect(self._update_selection_buttons)
         self.archive_toggle.toggled.connect(lambda _checked: self.refresh())
         self.columns_menu.aboutToShow.connect(self._update_column_actions)
@@ -140,6 +144,8 @@ class TasksPage(QWidget):
         rows = self.ctx.filtered(show_archived)
         self.table.set_rows(rows)
         total = sum(1 for r in self.ctx.tasks() if show_archived or not r.archived)
+        self.empty_archive_button.setVisible(show_archived)
+        self.empty_archive_button.setEnabled(any(r.archived for r in self.ctx.tasks()))
         self.count_label.setText(_count_text(len(rows), total))
         self.table.set_empty_text(EMPTY_TEXT if total else FIRST_USE_TEXT)
         self._update_selection_buttons()
@@ -267,6 +273,34 @@ class TasksPage(QWidget):
         except UserError as error:
             widgets.error(self, str(error))
 
+    def delete_forever(self, ids: list[int], whole_archive: bool = False) -> None:
+        """Deletes the archived tasks among `ids` for good, after a confirmation that says it cannot be undone.
+        Only the tasks and their steps go: the files and folders they point to are never touched."""
+        rows = [r for r in self._rows(ids) if r.archived]
+        if not rows:
+            return
+        if whole_archive:
+            what = f"את כל המשימות שבארכיון ({len(rows)})"
+        elif len(rows) == 1:
+            what = f'את המשימה "{rows[0].title[:60]}"'
+        else:
+            what = f"{len(rows)} משימות"
+        question = (
+            f"למחוק לצמיתות {what}?\n"
+            "המחיקה כוללת את השלבים ואת מיקומי המסמכים של המשימות, ואי אפשר לבטל אותה.\n"
+            "קבצים ותיקיות בדיסק לא יימחקו. אם צריך עותק, אפשר לייצא את המשימות ל־Excel לפני כן."
+        )
+        if not widgets.ask(self, question, yes="מחיקה לצמיתות", no="ביטול"):
+            return
+        try:
+            self.ctx.repo.delete_archived_tasks([r.id for r in rows])
+        except UserError as error:
+            widgets.error(self, str(error))
+
+    def empty_archive(self) -> None:
+        """Deletes every archived task for good (also the ones the filters hide), after a confirmation."""
+        self.delete_forever([r.id for r in self.ctx.tasks() if r.archived], whole_archive=True)
+
     def open_folder(self, task_id: int) -> None:
         """Opens the task's linked folder in Explorer (checked in a worker thread, never here)."""
         for row in self._rows([task_id]):
@@ -301,6 +335,9 @@ class TasksPage(QWidget):
         else:
             archive = menu.addAction(icon("archive"), "העברה לארכיון")
         archive.triggered.connect(lambda: self.set_archived(ids, not all_archived))
+        if all_archived:
+            forever = menu.addAction(icon("trash"), "מחיקה לצמיתות...")
+            forever.triggered.connect(lambda: self.delete_forever(ids))
         folder = menu.addAction(icon("folder-open"), "פתיחת התיקייה המשויכת")
         folder.setEnabled(single and bool(rows[0].folder.strip()))
         folder.triggered.connect(lambda: self.open_folder(ids[0]))
