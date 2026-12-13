@@ -16,7 +16,7 @@ from pathlib import Path
 from manager_ist import catalog, logic
 
 APPLICATION_ID = 0x52444D31  # "RDM1": tells our workspace databases apart from every other SQLite file
-USER_VERSION = 5
+USER_VERSION = 6
 
 _DATE_OK = "CHECK ({col} IS NULL OR date({col}) IS {col})"
 
@@ -41,12 +41,66 @@ _STEP_KIND = (  # a cross-cutting folder of a catalog is listed with the steps b
 )
 _STEP_REF = "ref TEXT NOT NULL DEFAULT ''"  # the catalog entry a step was chosen from ('' = typed by hand)
 
+# Added in version 6 (the owner's requests of 2026-12-13, docs/OWNER_REQUESTS.md), also written once.
+_STATUS_RECURRING = "recurring INTEGER NOT NULL DEFAULT 0 CHECK (recurring IN (0, 1))"  # the status of a recurring task
+_TASK_RECURRENCE = (  # a recurring task comes back every N days, weeks or months: both columns set, or neither
+    "recurrence_every INTEGER CHECK (recurrence_every IS NULL OR recurrence_every BETWEEN 1 AND 3650)",
+    "recurrence_unit TEXT CHECK (recurrence_unit IS NULL OR recurrence_unit IN ('day', 'week', 'month')) "
+    "CHECK ((recurrence_every IS NULL) = (recurrence_unit IS NULL))",
+)
+_STEP_DATES = (  # the day a step is due, and the day it was done (only a done step has one; no hour)
+    f"due_date TEXT {_DATE_OK.format(col='due_date')}",
+    f"done_date TEXT {_DATE_OK.format(col='done_date')} CHECK (done_date IS NULL OR done = 1)",
+)
+_PERSON_COLUMNS = (
+    "issuer_rank INTEGER CHECK (issuer_rank IS NULL OR issuer_rank >= 1)",  # 1 = the most senior task giver
+    "unit_id INTEGER REFERENCES org_unit(id)",  # the organisational unit of a user
+    "role TEXT CHECK (role IS NULL OR (role IN ('branch_head', 'section_head', 'team_head', 'member') "
+    "AND unit_id IS NOT NULL))",
+    "code_hash TEXT NOT NULL DEFAULT '' CHECK (code_hash = '' OR role IS NOT NULL)",  # never the code itself
+)
+_TYPE_STEP_COLUMNS = (  # a default step is added to every task of the type ('auto') or only offered ('suggested')
+    "mode TEXT NOT NULL DEFAULT 'auto' CHECK (mode IN ('auto', 'suggested'))",
+    "folder_name TEXT NOT NULL DEFAULT ''",  # the folder the step may get in the folder of the task
+)
+_ORG_UNIT_TABLE = """CREATE TABLE org_unit (
+        id INTEGER PRIMARY KEY,
+        parent_id INTEGER REFERENCES org_unit(id),
+        name TEXT COLLATE NOCASE NOT NULL CHECK (trim(name) <> ''),
+        root_folder TEXT NOT NULL DEFAULT '',
+        sort INTEGER NOT NULL,
+        UNIQUE (parent_id, name)
+    ) STRICT"""
+_TASK_ORDER_TABLE = """CREATE TABLE person_task_order (
+        person_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+        task_id INTEGER NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        PRIMARY KEY (person_id, task_id)
+    ) STRICT"""  # the order a person gave his tasks by dragging them in his personal report
+_STEP_FORMAT_TABLE = """CREATE TABLE type_step_format (
+        id INTEGER PRIMARY KEY,
+        type_step_id INTEGER NOT NULL REFERENCES task_type_step(id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        rel_path TEXT NOT NULL CHECK (trim(rel_path) <> ''),
+        UNIQUE (type_step_id, rel_path)
+    ) STRICT"""  # a file or folder copied into the formats folder of the workspace (the path is relative to it)
+_V6_INDEXES = (
+    "CREATE INDEX org_unit_parent ON org_unit(parent_id)",
+    "CREATE INDEX person_unit ON person(unit_id)",
+    "CREATE INDEX person_task_order_task ON person_task_order(task_id)",
+    "CREATE INDEX type_step_format_step ON type_step_format(type_step_id)",
+)
+
+
+def _script(*statements: str) -> str:
+    return "".join(f"\n    {statement};\n" for statement in statements)
+
 SCHEMA = (
     """
     CREATE TABLE setting (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;"""
     + "".join(_lookup(t) for t in ("subject", "priority"))
     + _lookup("task_type", f",\n        {_TYPE_CATALOG}")
-    + _lookup("status", f",\n        kind TEXT NOT NULL CHECK (kind IN ({_KINDS}))")
+    + _lookup("status", f",\n        kind TEXT NOT NULL CHECK (kind IN ({_KINDS})),\n        {_STATUS_RECURRING}")
     + _lookup("project", ",\n        folder TEXT NOT NULL DEFAULT ''")
     + """
     CREATE TABLE subtopic (
@@ -58,17 +112,26 @@ SCHEMA = (
         UNIQUE (subject_id, name)
     ) STRICT;
 
+    """
+    + _script(_ORG_UNIT_TABLE)
+    + """
     CREATE TABLE person (
         id INTEGER PRIMARY KEY,
         name TEXT COLLATE NOCASE NOT NULL UNIQUE CHECK (trim(name) <> ''),
-        archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1))
+        archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
+        """
+    + ",\n        ".join(_PERSON_COLUMNS)
+    + """
     ) STRICT;
 
     CREATE TABLE task_type_step (
         id INTEGER PRIMARY KEY,
         type_id INTEGER NOT NULL REFERENCES task_type(id) ON DELETE CASCADE,
         position INTEGER NOT NULL,
-        title TEXT NOT NULL
+        title TEXT NOT NULL,
+        """
+    + ",\n        ".join(_TYPE_STEP_COLUMNS)
+    + """
     ) STRICT;
 
     CREATE TABLE task (
@@ -91,7 +154,10 @@ SCHEMA = (
     + """,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
-        archived_at TEXT
+        archived_at TEXT,
+        """
+    + ",\n        ".join(_TASK_RECURRENCE)
+    + """
     ) STRICT;
 
     CREATE TABLE task_person (
@@ -107,7 +173,7 @@ SCHEMA = (
         title TEXT NOT NULL,
         done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1)),
         """
-    + f"{_STEP_KIND},\n        {_STEP_REF}"
+    + ",\n        ".join((_STEP_KIND, _STEP_REF, *_STEP_DATES))
     + """
     ) STRICT;
 
@@ -127,6 +193,7 @@ SCHEMA = (
     CREATE INDEX task_step_task ON task_step(task_id);
     CREATE INDEX step_document_step ON step_document(step_id);
     """
+    + _script(_TASK_ORDER_TABLE, _STEP_FORMAT_TABLE, *_V6_INDEXES)
 )
 
 # Configuration every new workspace starts with (the user can edit all of it). Never organisational data.
@@ -278,6 +345,17 @@ _UPGRADES = {
     5: (  # the owner's list of task types: the missing ones are added at the end, none is renamed or removed
         *(_add_type(name) for name in DEFAULT_TASK_TYPES),
         *_CATALOG_TYPES,  # the engineering guide goes with "ניהול פרויקט"; an old "פרויקט הנדסי" keeps it too
+    ),
+    6: (  # recurring tasks, dates of steps, the rank of task givers, the organisation, suggested steps with formats
+        f"ALTER TABLE status ADD COLUMN {_STATUS_RECURRING}",
+        *(f"ALTER TABLE task ADD COLUMN {column}" for column in _TASK_RECURRENCE),
+        *(f"ALTER TABLE task_step ADD COLUMN {column}" for column in _STEP_DATES),
+        _ORG_UNIT_TABLE,  # before the columns of person that point at it
+        *(f"ALTER TABLE person ADD COLUMN {column}" for column in _PERSON_COLUMNS),
+        *(f"ALTER TABLE task_type_step ADD COLUMN {column}" for column in _TYPE_STEP_COLUMNS),
+        _TASK_ORDER_TABLE,
+        _STEP_FORMAT_TABLE,
+        *_V6_INDEXES,
     ),
 }
 

@@ -149,7 +149,7 @@ def test_default_lists(repo):
         assert repo.list_items(table) == []
     first = repo.list_items("priority")[0]
     assert set(first) == {"id", "name", "sort", "archived"}
-    assert set(repo.list_items("status")[0]) == {"id", "name", "sort", "archived", "kind"}
+    assert set(repo.list_items("status")[0]) == {"id", "name", "sort", "archived", "kind", "recurring"}
 
 
 @pytest.mark.parametrize("table", [t for t in LOOKUPS if t != "status"])

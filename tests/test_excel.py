@@ -852,7 +852,7 @@ def test_commit_creates_the_tasks_and_what_they_need(ws):
             description="תיאור",
             notes="הערות",
             folder="D:\\x",
-            type="מחקר ופיתוח",
+            type="ביקורת",
             subject="אופטיקה",
             subtopic="יישור",
             project="פרויקט א",
@@ -884,7 +884,7 @@ def test_commit_creates_the_tasks_and_what_they_need(ws):
     }
     full, empty = tasks(repo)
     assert (full.title, full.description, full.notes, full.folder) == ("משימה מלאה", "תיאור", "הערות", "D:\\x")
-    assert (full.type_name, full.subject_name, full.subtopic_name) == ("מחקר ופיתוח", "אופטיקה", "יישור")
+    assert (full.type_name, full.subject_name, full.subtopic_name) == ("ביקורת", "אופטיקה", "יישור")
     assert (full.project_name, full.issuer_name, full.responsible_name) == ("פרויקט א", "דנה אלון", "יואב")
     assert full.enterer_name == "נועה" and empty.enterer_name == ""
     assert (full.received_date, full.start_date, full.original_due, full.current_due) == (

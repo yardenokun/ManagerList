@@ -46,7 +46,7 @@ def test_app_data_is_redirected_away_from_the_real_profile(app_data):
 
 def test_new_database_has_our_identity(conn):
     assert conn.execute("PRAGMA application_id").fetchone()[0] == db.APPLICATION_ID == 0x52444D31
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == db.USER_VERSION == 5
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == db.USER_VERSION == 6
 
 
 def test_new_database_has_exactly_the_expected_tables(conn):
@@ -54,18 +54,21 @@ def test_new_database_has_exactly_the_expected_tables(conn):
     assert names == {
         "setting", "subject", "task_type", "priority", "status", "project",
         "subtopic", "person", "task_type_step", "task", "task_person", "task_step", "step_document",
+        "org_unit", "person_task_order", "type_step_format",
     }  # fmt: skip
 
 
 def test_people_and_tasks_have_no_branch_department_or_group(conn):
-    """The organisational fields (ענף, מחלקה, קבוצה) are gone from the schema, not just hidden."""
+    """The fixed organisational fields (ענף, מחלקה, קבוצה) are gone from the schema, not just hidden. What the owner
+    asked for later is different: a tree of units (org_unit) and, for a user, a unit, a role and a code."""
     person = [r["name"] for r in conn.execute("PRAGMA table_info(person)")]
-    assert person == ["id", "name", "archived"]
+    assert person == ["id", "name", "archived", "issuer_rank", "unit_id", "role", "code_hash"]
     task = {r["name"] for r in conn.execute("PRAGMA table_info(task)")}
     assert task == {
         "id", "title", "description", "notes", "folder", "type_id", "subject_id", "subtopic_id", "project_id",
         "issuer_id", "enterer_id", "responsible_id", "priority_id", "status_id", "received_date", "start_date",
         "original_due", "current_due", "completed_date", "created_at", "updated_at", "archived_at",
+        "recurrence_every", "recurrence_unit",
     }  # fmt: skip
 
 
@@ -595,6 +598,122 @@ def test_every_default_type_is_in_a_workspace_upgraded_from_version_4_and_in_a_n
         old.close()
     assert set(db.DEFAULT_TASK_TYPES) <= upgraded
     assert [r[0] for r in conn.execute("SELECT name FROM task_type ORDER BY sort")] == list(db.DEFAULT_TASK_TYPES)
+
+
+@pytest.fixture
+def make_version_5(make_version_4):
+    """The path of a version-5 database: the version-4 one plus what version 5 added (the owner's 12 task types)."""
+    conn = sqlite3.connect(make_version_4)
+    for statement in db._UPGRADES[5]:
+        conn.execute(*statement)
+    conn.execute("PRAGMA user_version = 5")
+    conn.commit()
+    conn.close()
+    return make_version_4
+
+
+def table_shapes(conn):
+    """Every table as an upgrade must reproduce it: columns (with types, NOT NULL, defaults), keys and indexes. The
+    order of the columns is not compared: a column that was added in the middle of the new schema (the enterer of a
+    task) is added at the end of an upgraded one."""
+    tables = [r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+    return {
+        table: (
+            sorted((r["name"], r["type"], r["notnull"], r["dflt_value"]) for r in conn.execute(f"PRAGMA table_info({table})")),
+            {(r["from"], r["table"], r["on_delete"]) for r in conn.execute(f"PRAGMA foreign_key_list({table})")},
+            {r["name"] for r in conn.execute(f"PRAGMA index_list({table})")},
+        )
+        for table in tables
+    }
+
+
+def test_upgrading_version_5_gives_the_schema_of_a_new_one_and_keeps_every_row(make_version_5, tmp_path):
+    db.create_database(tmp_path / "new.db", "חדשה")
+    new, old = db.connect(tmp_path / "new.db"), db.connect(make_version_5)
+    try:
+        person = old.execute("INSERT INTO person (name) VALUES ('דנה')").lastrowid
+        task = add_task(old)
+        step = old.execute("INSERT INTO task_step (task_id, position, title, done) VALUES (?, 1, 'שלב', 1)", (task,)).lastrowid
+        old.execute("INSERT INTO task_type_step (type_id, position, title) VALUES (1, 1, 'שלב ברירת מחדל')")
+        old.commit()
+        assert old.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert db.upgrade(old) is True
+        assert old.execute("PRAGMA user_version").fetchone()[0] == db.USER_VERSION
+        assert table_shapes(old) == table_shapes(new)  # the same columns, keys and indexes
+        row = old.execute("SELECT * FROM person WHERE id = ?", (person,)).fetchone()
+        assert (row["name"], row["issuer_rank"], row["unit_id"], row["role"], row["code_hash"]) == ("דנה", None, None, None, "")
+        row = old.execute("SELECT * FROM task WHERE id = ?", (task,)).fetchone()
+        assert (row["recurrence_every"], row["recurrence_unit"]) == (None, None)
+        row = old.execute("SELECT * FROM task_step WHERE id = ?", (step,)).fetchone()
+        assert (row["title"], row["done"], row["due_date"], row["done_date"]) == ("שלב", 1, None, None)
+        row = old.execute("SELECT * FROM task_type_step").fetchone()
+        assert (row["title"], row["mode"], row["folder_name"]) == ("שלב ברירת מחדל", "auto", "")
+        assert old.execute("SELECT COUNT(*) FROM status WHERE recurring = 1").fetchone()[0] == 0
+        assert old.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert old.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert db.upgrade(old) is False
+    finally:
+        old.close()
+        new.close()
+
+
+@pytest.mark.parametrize("made", ["new", "upgraded"])
+def test_the_version_6_columns_refuse_what_they_must(made, conn, make_version_5):
+    target = conn if made == "new" else db.connect(make_version_5)
+    try:
+        db.upgrade(target)
+        task = add_task(target)
+        step = target.execute("INSERT INTO task_step (task_id, position, title) VALUES (?, 1, 'שלב')", (task,)).lastrowid
+        unit = target.execute("INSERT INTO org_unit (name, sort) VALUES ('ענף', 1)").lastrowid
+        person = target.execute("INSERT INTO person (name) VALUES ('אדם')").lastrowid
+        target.execute("UPDATE task SET recurrence_every = 2, recurrence_unit = 'month' WHERE id = ?", (task,))  # fine
+        target.execute("UPDATE task_step SET due_date = '2026-07-01' WHERE id = ?", (step,))  # fine
+        target.execute("UPDATE person SET unit_id = ?, role = 'team_head', code_hash = 'x', issuer_rank = 1 WHERE id = ?", (unit, person))
+        for statement, values in (
+            ("UPDATE task SET recurrence_every = 0 WHERE id = ?", (task,)),  # a cycle is at least one unit
+            ("UPDATE task SET recurrence_unit = 'year' WHERE id = ?", (task,)),
+            ("UPDATE task SET recurrence_unit = NULL WHERE id = ?", (task,)),  # both or neither
+            ("UPDATE task_step SET due_date = 'מחר' WHERE id = ?", (step,)),
+            ("UPDATE task_step SET done_date = '2026-07-01' WHERE id = ?", (step,)),  # only a done step has a day
+            ("UPDATE person SET role = 'king' WHERE id = ?", (person,)),
+            ("UPDATE person SET issuer_rank = 0 WHERE id = ?", (person,)),
+            ("UPDATE person SET unit_id = 999 WHERE id = ?", (person,)),  # no such unit
+            ("INSERT INTO person (name, role) VALUES ('בלי יחידה', 'member')", ()),  # a role needs a unit
+            ("INSERT INTO person (name, code_hash) VALUES ('בלי תפקיד', 'x')", ()),  # a code needs a role
+            ("INSERT INTO org_unit (parent_id, name, sort) VALUES (?, 'ענף', 2)", (unit,)),  # unique among siblings: fine below
+            ("INSERT INTO org_unit (name, sort) VALUES ('  ', 3)", ()),
+            ("INSERT INTO task_type_step (type_id, position, title, mode) VALUES (1, 1, 'ש', 'maybe')", ()),
+            ("INSERT INTO type_step_format (type_step_id, position, rel_path) VALUES (999, 1, 'a.docx')", ()),
+        ):
+            if statement.startswith("INSERT INTO org_unit (parent_id"):
+                target.execute(statement, values)  # the same name under another parent is allowed
+                with pytest.raises(sqlite3.IntegrityError):
+                    target.execute(statement, values)  # but not twice under the same one
+                continue
+            with pytest.raises(sqlite3.IntegrityError):
+                target.execute(statement, values)
+        target.execute("UPDATE task_step SET done = 1, done_date = '2026-07-02' WHERE id = ?", (step,))  # a done step has a day
+        with pytest.raises(sqlite3.IntegrityError):  # a unit with people or units under it is not deleted by a stray DELETE
+            target.execute("DELETE FROM org_unit WHERE id = ?", (unit,))
+    finally:
+        if target is not conn:
+            target.close()
+
+
+def test_a_task_a_person_or_a_step_takes_its_order_and_formats_with_it(conn):
+    task = add_task(conn)
+    person = conn.execute("INSERT INTO person (name) VALUES ('אדם')").lastrowid
+    conn.execute("INSERT INTO person_task_order (person_id, task_id, position) VALUES (?, ?, 1)", (person, task))
+    with pytest.raises(sqlite3.IntegrityError):  # one place per task in a person's order
+        conn.execute("INSERT INTO person_task_order (person_id, task_id, position) VALUES (?, ?, 2)", (person, task))
+    step = conn.execute("INSERT INTO task_type_step (type_id, position, title) VALUES (1, 1, 'ש')").lastrowid
+    conn.execute("INSERT INTO type_step_format (type_step_id, position, rel_path) VALUES (?, 1, 'סוג\\שלב\\a.docx')", (step,))
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO type_step_format (type_step_id, position, rel_path) VALUES (?, 2, 'סוג\\שלב\\a.docx')", (step,))
+    conn.execute("DELETE FROM task WHERE id = ?", (task,))
+    conn.execute("DELETE FROM task_type_step WHERE id = ?", (step,))
+    assert conn.execute("SELECT COUNT(*) FROM person_task_order").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM type_step_format").fetchone()[0] == 0
 
 
 @pytest.mark.parametrize("made", ["new", "upgraded"])
