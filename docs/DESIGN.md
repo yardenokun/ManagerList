@@ -52,6 +52,7 @@ manager_ist/
   workspace.py                workspace folder, backups, recents, path warnings
   excel.py                    xlsx export / workbook refresh / import parsing; the two templates (project, task list)
   mailing.py                  the Outlook drafts: the text and HTML of a message, and the .eml writer (no Qt; section 6a)
+  report.py                   the personal report: a person's open tasks, their order, the Excel file (no Qt; section 6)
   ui/app.py                   QApplication setup (RTL, Hebrew Qt strings), light theme, icons
   ui/widgets.py               message boxes, file pickers, date field, LTR label, worker thread
   ui/context.py               AppContext (workspace, repo, shared filters, cached rows)
@@ -65,10 +66,12 @@ manager_ist/
   ui/folders_dialog.py        FoldersDialog: the preview shown before the folders of a task are made (section 10)
   ui/steps_editor.py          StepsEditor: the steps of the dialog (folders group, menu of the right button, documents)
   ui/stage_picker.py          StagePicker ("התאמת שלבים": ticked = in the task); the delegate that draws "?" on a row
-  ui/settings_page.py         SettingsPage (12 sections, behind an optional password lock screen)
+  ui/settings_page.py         SettingsPage (13 sections, behind an optional password lock screen)
   ui/settings_lists.py        the list editors the settings sections are made of
+  ui/settings_ranks.py        the section "דרגות נותני משימה": one rank number per person (section 4, "Rank of the task giver")
   ui/excel_ui.py              import wizard, export/refresh dialogs, the "הוספת משימה" menu (new task / upload a list / template)
   ui/mail_ui.py               "שליחת משימה ב־Outlook...": builds the draft in a worker thread and opens it (section 6a)
+  ui/person_report.py         the window "דוח משימות לאדם": table with drag-to-reorder, saved order, Excel export (section 6)
   ui/probe_dialog.py          the "בדיקת תיקייה משותפת" dialog: runs probe.run in a worker thread (section 9)
   ui/main_window.py           MainWindow: right sidebar, header, page stack
 tools/make_demo_workspace.py  dev tool: builds a clearly-marked FICTIONAL demo workspace (not shipped, not in the UI)
@@ -238,8 +241,11 @@ add_item(table, name, **extras) -> int;  update_item(table, item_id, **fields); 
 move_item(table, item_id, delta: int)            # -1 up / +1 down in the sort order
 list_subtopics(subject_id=None, include_archived=False) -> list[dict];  add_subtopic(subject_id, name) -> int
 update_subtopic(item_id, **fields);  set_subtopic_archived(item_id, flag);  move_subtopic(item_id, delta)
-list_people(include_archived=False) -> list[dict]   # id, name, archived
+list_people(include_archived=False) -> list[dict]   # id, name, archived, issuer_rank
 add_person(name) -> int;  update_person(item_id, name);  set_person_archived(item_id, flag)
+set_issuer_rank(person_id, rank: int | None)     # 1..MAX_RANK (999), 1 = the most senior, ties allowed; None = no rank
+person_task_order(person_id) -> list[int]        # task ids in the order this person saved for his personal report
+set_person_task_order(person_id, task_ids);  reset_person_task_order(person_id)   # replace / forget it
 type_steps(type_id) -> list[str];  set_type_steps(type_id, titles: list[str])   # replaces the default list (a step whose title stays is kept)
 type_step_rows(type_id) -> list[dict]       # {"id","title","mode" auto|suggested,"folder_name","formats": [{"id","rel_path"}]}
 set_type_step_rows(type_id, rows) -> list[int]   # saves IN PLACE: a row with the "id" of a step keeps it (and its formats)
@@ -273,6 +279,17 @@ be deleted for good (`delete_archived_tasks`, from the tasks page: the context m
 beside "הצג ארכיון"; both ask first and say that it cannot be undone). No file or folder on the disk is ever deleted.
 Lookup rules: names are trimmed, non-empty, unique (duplicate -> `UserError("שם זה כבר קיים")`); an item in use can be
 archived (it stays on existing tasks) but never deleted; changing a status `kind` is allowed.
+
+**Rank of the task giver and the order of a person's report** (schema 6: `person.issuer_rank`, `person_task_order`).
+A person's rank is a whole number from 1 (the most senior) to 999; several people may share a rank; empty means no
+rank, which sorts after every ranked giver. It is edited in the settings section "דרגות נותני משימה"
+(`ui/settings_ranks.py`: a plain table of the active people with a small number box; leaving the box saves it, a rank of 0 is refused with a
+message). `TaskRow.issuer_rank` is the rank of the task's issuer and `logic.issuer_rank_key(row)` the sort key (no rank = after all). The urgency criterion `issuer_rank` ("דרגת נותן המשימה") sits between the priority and
+the dates; `logic.DEFAULT_URGENCY` (so every NEW workspace) is overdue, priority, issuer rank, days overdue, days left.
+An existing workspace keeps the rules it stored (they are never rewritten): the rules editor offers the new criterion
+unchecked and the rank section says so. `person_task_order` keeps one position per task for a person; a task that is
+not in it follows in the default order, and a closed task never comes back because of it (`report.ordered` only puts
+in order the open tasks it is given); deleting a task for good or a person removes the rows.
 
 ## 5. `workspace.py`
 ```python
@@ -345,6 +362,14 @@ Network/sync paths: warn with a confirmation (default = cancel); never silently 
   workbook has one. The "הוספת משימה" button (header and tasks page) opens a menu: "משימה חדשה", "העלאת רשימת משימות
   מקובץ Excel…" (the import above), "הורדת תבנית לרשימת משימות…"; Ctrl+N still opens the dialog directly. The tasks page
   fills its menu on first use so that importing the page still does not load openpyxl.
+- Personal report (menu "ייצוא" > "דוח משימות לאדם...", `report.py` + `ui/person_report.py`): the open (not done, not
+  cancelled, not archived) tasks of one person, as the responsible person or an additional participant (not merely as
+  the issuer). Default order: due date (a task with no date last), then the priority list order, then the issuer's rank,
+  then the id; a saved order (dragging a row, the right-click menu or Alt+Up / Alt+Down, then "שמירת הסדר") comes first
+  and new tasks follow it; "ברירת מחדל" asks, then forgets the saved order. The sheet **דוח משימות** (right-to-left,
+  header row 4 under the person's name and the date) has the columns מס', משימה, סוג משימה, עדיפות, סטטוס, מועד יעד
+  (תג"ב) (a real date), נותן המשימה, אחראי, התקדמות (steps done/total); it is written in a worker thread from the order
+  on the screen, saved or not. No Word output yet.
 - Read workbooks with `read_only=True, data_only=True`; parse in a worker thread; commit on the GUI thread.
 - The steps column of an export lists the steps only (✓ before a done one): catalog folders and catalog entries are not
   exported, so an imported task has typed steps without a "?" explanation.

@@ -27,6 +27,7 @@ TYPE_STEP_MODES = ("auto", "suggested")  # a default step of a task type: in eve
 FOLDER_NAME_LIMIT = 60  # letters of the folder name of a default step (as the step folders of a task)
 SETTINGS_LOCK_KEY = "settings_lock"  # in the setting table: the hash of the settings password, never the password
 _EXTRAS = {"status": ("kind", "recurring"), "project": ("folder",)}  # columns besides name/sort/archived
+MAX_RANK = 999  # the highest rank number of a task giver (the lowest, 1, is the most senior)
 
 # task column -> (table it points to, label for messages)
 _TASK_REFS = {
@@ -68,7 +69,7 @@ SELECT t.id, t.title, t.description, t.notes, t.folder,
        t.subject_id, COALESCE(su.name, '') AS subject_name,
        t.subtopic_id, COALESCE(sb.name, '') AS subtopic_name,
        t.project_id, COALESCE(pr.name, '') AS project_name,
-       t.issuer_id, COALESCE(iss.name, '') AS issuer_name,
+       t.issuer_id, COALESCE(iss.name, '') AS issuer_name, iss.issuer_rank AS issuer_rank,
        t.enterer_id, COALESCE(ent.name, '') AS enterer_name,
        t.responsible_id, COALESCE(res.name, '') AS responsible_name,
        t.priority_id, COALESCE(pi.name, '') AS priority_name, COALESCE(pi.sort, 9999) AS priority_rank,
@@ -479,9 +480,10 @@ class Repo:
     # ----------------------------------------------------------------------------------------- people
 
     def list_people(self, include_archived: bool = False) -> list[dict]:
-        """People alphabetically (Hebrew final letters folded): id, name, archived."""
+        """People alphabetically (Hebrew final letters folded): id, name, archived, issuer_rank (None = none)."""
         where = "" if include_archived else "WHERE archived = 0"
-        people = [dict(r) for r in self.conn.execute(f"SELECT id, name, archived FROM person {where}")]
+        sql = f"SELECT id, name, archived, issuer_rank FROM person {where}"
+        people = [dict(r) for r in self.conn.execute(sql)]
         return sorted(people, key=lambda p: (logic.norm(p["name"]), p["id"]))
 
     def add_person(self, name: str) -> int:
@@ -493,6 +495,38 @@ class Repo:
 
     def set_person_archived(self, item_id: int, flag: bool) -> None:
         self._update("person", item_id, {"archived": int(flag)})
+
+    def set_issuer_rank(self, person_id: int, rank: int | None) -> None:
+        """The rank of a task giver: a whole number from 1 (the most senior) to MAX_RANK, the same rank for
+        several people is fine; None = no rank (he comes after everyone who has one)."""
+        if rank is not None and (type(rank) is not int or not 1 <= rank <= MAX_RANK):
+            raise UserError(f"הדרגה חייבת להיות מספר שלם בין 1 ל־{MAX_RANK}, או ריקה")
+        self._update("person", person_id, {"issuer_rank": rank})
+
+    # ------------------------------------------------------------------------------------- personal report order
+
+    def person_task_order(self, person_id: int) -> list[int]:
+        """The task ids in the order the person dragged them into in his personal report (empty = none saved)."""
+        rows = self.conn.execute(
+            "SELECT task_id FROM person_task_order WHERE person_id = ? ORDER BY position, task_id", (person_id,)
+        )
+        return [r["task_id"] for r in rows]
+
+    def set_person_task_order(self, person_id: int, task_ids: list[int]) -> None:
+        """Saves the order of the person's tasks, replacing the saved one (a repeated or unknown id is skipped)."""
+        self._require("person", person_id)
+        with self._write():
+            self.conn.execute("DELETE FROM person_task_order WHERE person_id = ?", (person_id,))
+            self.conn.executemany(
+                "INSERT OR IGNORE INTO person_task_order (person_id, task_id, position) "
+                "SELECT ?, id, ? FROM task WHERE id = ?",
+                [(person_id, position, task_id) for position, task_id in enumerate(task_ids, 1)],
+            )
+
+    def reset_person_task_order(self, person_id: int) -> None:
+        """Forgets the saved order of the person: his tasks follow the default order again."""
+        with self._write():
+            self.conn.execute("DELETE FROM person_task_order WHERE person_id = ?", (person_id,))
 
     # ----------------------------------------------------------------------------------------- default steps
 

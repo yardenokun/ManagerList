@@ -146,23 +146,24 @@ def _put(cell, key: str, value) -> None:
             cell.alignment = Alignment(wrap_text=True, vertical="top")
 
 
-def _fill_table(ws, columns: list[tuple[str, str]], rows: list[dict]) -> None:
-    """A right-to-left sheet: bold shaded frozen header, autofilter, widths, then one line per row."""
+def _fill_table(ws, columns: list[tuple[str, str]], rows: list[dict], first_row: int = 1) -> None:
+    """A right-to-left sheet: bold shaded frozen header (on row `first_row`; the rows above it are the caller's),
+    autofilter, widths, then one line per row."""
     from openpyxl.styles import Alignment, Font
     from openpyxl.utils import get_column_letter
 
     ws.sheet_view.rightToLeft = True
     for col, (key, header) in enumerate(columns, start=1):
-        cell = ws.cell(1, col, header)
+        cell = ws.cell(first_row, col, header)
         cell.font = Font(bold=True)
         cell.fill = _header_fill()
         cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
         ws.column_dimensions[get_column_letter(col)].width = _WIDTHS.get(key, 16)
-    for line, row in enumerate(rows, start=2):
+    for line, row in enumerate(rows, start=first_row + 1):
         for col, (key, _header) in enumerate(columns, start=1):
             _put(ws.cell(line, col), key, row.get(key))
-    ws.freeze_panes = "A2"
-    ws.auto_filter.ref = f"A1:{get_column_letter(len(columns))}{max(len(rows) + 1, 1)}"
+    ws.freeze_panes = f"A{first_row + 1}"
+    ws.auto_filter.ref = f"A{first_row}:{get_column_letter(len(columns))}{first_row + len(rows)}"
 
 
 def _fill_summary(ws, rows: list[dict]) -> None:

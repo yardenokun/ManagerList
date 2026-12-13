@@ -25,7 +25,7 @@ Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
 - **Three pages:** dashboard (14 filters, 6 summary cards, interactive donut with 9 groupings (a click on a slice filters the page, a back button takes the last chart click back), urgent tasks with
   configurable ordering, compact task table), tasks (sortable, searchable, filterable, configurable columns, mark done,
   archive, delete archived tasks for good (one by one from their context menu, or "ריקון הארכיון..." for all of them; both ask first),
-  open the linked folder, export the filtered or the selected tasks) and settings (12 sections, the last one is the password: people, projects, task types, default steps, subjects and subtopics, statuses, priority orders, urgency rules,
+  open the linked folder, export the filtered or the selected tasks) and settings (13 sections, the last one is the password: people, projects, task types, default steps, subjects and subtopics, statuses, priority orders, ranks of the task givers, urgency rules,
   alerts and deadlines, paths and folders (with "back up now"), display).
 - **Task dialog:** all listed fields, save / save and add another / cancel. The execution steps are always visible beside the form
   (not in a tab), kept plain on purpose (few buttons): "+ שלב" adds a step, a tick marks it done, and "· 3/5" after the
@@ -97,6 +97,12 @@ Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
   file is never reused), the change is made in one transaction, and a notice names the copy. A workspace that cannot be
   written (write-protected, or locked by another program) is not touched and no copy is made. Older versions of the
   program refuse an upgraded workspace.
+- **Rank of the task givers and the personal report:** every person can get a rank (1 = the most senior, equal ranks
+  allowed, empty = none) in the settings section "דרגות נותני משימה"; a new workspace orders the urgent tasks by
+  priority, then this rank, then the deadline (an older workspace keeps its stored rules and can switch the criterion
+  on in "כללי דחיפות"). The menu "ייצוא" > "דוח משימות לאדם..." shows the open tasks of one person (as responsible or
+  participant) by the deadline, lets you drag the rows into an order of your own (saved per person) and writes them to
+  an Excel file. No Word file yet.
 - **Settings password:** optional, per workspace (section "סיסמה"). While one is set the settings page shows only a lock
   screen until it is typed in; the choice is kept for the session. It guards the program, not the file: the database is
   not encrypted, so anyone with the workspace folder can bypass it. A lost password cannot be recovered in the program
@@ -299,6 +305,7 @@ manager_ist/repo.py            all reads and writes; Hebrew UserError messages
 manager_ist/workspace.py       workspace folder, backups, recents, path warnings
 manager_ist/excel.py           workbook export / import (no Qt)
 manager_ist/mailing.py         the text, HTML and .eml file of an Outlook draft (no Qt)
+manager_ist/report.py          the personal report: a person's open tasks, their order, the Excel file (no Qt)
 manager_ist/catalog.py         the guide of a task type: stages, folders and their explanations (no Qt)
 manager_ist/folders.py         the numbered folders of a task, their explanation files, reading an existing project folder (no Qt)
 manager_ist/formats.py         the formats library next to workspace.db and the .docx writer of its starter files (no Qt)
@@ -308,7 +315,8 @@ manager_ist/probe.py           the four probe suites and the Hebrew report (no Q
 manager_ist/selftest.py        what the exe checks about itself
 manager_ist/ui/                Qt screens (one module per screen or toolkit part; probe_dialog.py is the probe dialog,
                                steps_editor.py the steps of the task dialog, stage_picker.py "התאמת שלבים",
-                               folders_dialog.py the preview before the folders of a task are made)
+                               folders_dialog.py the preview before the folders of a task are made, person_report.py the personal report,
+                               settings_ranks.py the ranks of the task givers)
 tests/                         pytest; tests/ui needs no display
 tools/make_demo_workspace.py   developer tool, not part of the program
 tools/make_app_icon.py         developer tool: rebuilds resources/app.ico from packaging/app_icon_source.png

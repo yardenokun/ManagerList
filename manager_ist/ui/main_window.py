@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 
 from manager_ist import APP_NAME, logic
 from manager_ist.repo import UserError
-from manager_ist.ui import excel_ui
+from manager_ist.ui import excel_ui, person_report
 from manager_ist.ui.app import COLORS, icon, resource_path, theme_name, toggle_theme
 from manager_ist.ui.context import AppContext
 from manager_ist.ui.dashboard import DashboardPage
@@ -215,6 +215,7 @@ class MainWindow(QMainWindow):
         return [
             ("ייצוא כל המשימות...", lambda: excel_ui.export_tasks_dialog(self.ctx, self, filtered=False)),
             ("ייצוא המשימות המסוננות...", lambda: excel_ui.export_tasks_dialog(self.ctx, self, filtered=True)),
+            ("דוח משימות לאדם...", lambda: person_report.open_dialog(self.ctx, self)),
             ("רענון חוברת העבודה", self._refresh_workbook),
         ]
 

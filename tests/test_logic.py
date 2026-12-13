@@ -474,7 +474,9 @@ def test_urgent_combination_order_matters():
 
 
 def test_urgent_default_rules():
-    assert logic.DEFAULT_URGENCY == ["overdue", "priority", "overdue_days", "days_left"]
+    """A new workspace sorts by priority, then the rank of the task giver, then the deadline (overdue first, as
+    it always did)."""
+    assert logic.DEFAULT_URGENCY == ["overdue", "priority", "issuer_rank", "overdue_days", "days_left"]
     rows = [
         row(1, offset=2, priority_rank=1),
         row(2, offset=-1, priority_rank=3),
@@ -482,7 +484,41 @@ def test_urgent_default_rules():
         row(4, offset=-6, priority_rank=3),
         row(5, offset=0, priority_rank=3),
     ]
-    assert ids(logic.urgent_tasks(rows, logic.DEFAULT_URGENCY)) == [3, 4, 2, 1, 5]
+    assert ids(logic.urgent_tasks(rows, logic.DEFAULT_URGENCY)) == [3, 4, 2, 1, 5]  # nobody has a rank: as before
+
+
+def test_urgent_criterion_issuer_rank_puts_the_most_senior_first_and_no_rank_last():
+    rows = [
+        row(1, issuer_rank=3),
+        row(2, issuer_rank=1),
+        row(3),  # the giver has no rank
+        row(4, issuer_rank=2),
+        row(5, issuer_rank=1),  # the same rank as task 2: a tie
+    ]
+    assert ids(logic.urgent_tasks(rows, ["issuer_rank"])) == [2, 5, 4, 1, 3]
+
+
+def test_issuer_rank_decides_between_equal_priorities_and_never_over_a_higher_priority():
+    rows = [
+        row(1, priority_rank=2, issuer_rank=1),
+        row(2, priority_rank=1, issuer_rank=9),
+        row(3, priority_rank=2),
+        row(4, priority_rank=2, issuer_rank=2),
+    ]
+    assert ids(logic.urgent_tasks(rows, ["priority", "issuer_rank"])) == [2, 1, 4, 3]
+    assert ids(logic.urgent_tasks(rows, ["issuer_rank", "priority"])) == [1, 4, 2, 3]  # the order of the rules rules
+
+
+def test_the_rank_comes_before_the_deadline_in_the_default_rules():
+    """Same priority, none overdue: the more senior giver first even when the other task is due sooner."""
+    rows = [row(1, offset=1, priority_rank=2, issuer_rank=5), row(2, offset=9, priority_rank=2, issuer_rank=1)]
+    assert ids(logic.urgent_tasks(rows, logic.DEFAULT_URGENCY)) == [2, 1]
+    assert ids(logic.urgent_tasks(rows, ["overdue", "priority", "overdue_days", "days_left"])) == [1, 2]
+
+
+def test_issuer_rank_key():
+    assert logic.issuer_rank_key(row(1, issuer_rank=4)) == 4
+    assert logic.issuer_rank_key(row(2)) > logic.issuer_rank_key(row(3, issuer_rank=999))
 
 
 def test_urgent_ties_are_broken_by_task_number_and_are_stable():
@@ -501,12 +537,14 @@ def test_every_urgency_criterion_has_a_hebrew_label():
     assert set(logic.URGENCY_CRITERIA) == {
         "overdue",
         "priority",
+        "issuer_rank",
         "overdue_days",
         "days_left",
         "created",
         "status",
     }
     assert set(logic.DEFAULT_URGENCY) <= set(logic.URGENCY_CRITERIA)
+    assert list(logic.URGENCY_CRITERIA)[:3] == ["overdue", "priority", "issuer_rank"]  # the order the settings list them
 
 
 # ------------------------------------------------------------------------------------------ filters

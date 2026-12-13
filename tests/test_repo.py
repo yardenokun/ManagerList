@@ -598,8 +598,8 @@ def test_add_and_list_people(repo):
     people = {x["id"]: x for x in repo.list_people()}
     assert people[p]["name"] == "דנה לוי"
     assert people[q]["name"] == "נועם"
-    assert set(people[p]) == {"id", "name", "archived"}  # a person is just a name: no organisational unit
-    assert people[p]["archived"] == 0
+    assert set(people[p]) == {"id", "name", "archived", "issuer_rank"}
+    assert people[p]["archived"] == 0 and people[p]["issuer_rank"] is None  # nobody has a rank at first
 
 
 
