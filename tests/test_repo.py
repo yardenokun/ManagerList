@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from manager_ist import logic
+from manager_ist import db, logic
 from manager_ist import repo as repo_module
 from manager_ist.repo import LOOKUPS, UserError
 from manager_ist.workspace import check_workspace, open_workspace
@@ -143,8 +143,8 @@ def test_default_lists(repo):
     assert [s["kind"] for s in repo.list_items("status")] == list(logic.STATUS_KINDS)
     assert [p["name"] for p in repo.list_items("priority")] == ["מיידי", "גבוה", "בינוני", "נמוך", "ללא דחיפות"]
     types = repo.list_items("task_type")
-    assert len(types) == 11 and [t["catalog"] for t in types].count("") == 10
-    assert (types[-1]["name"], types[-1]["catalog"]) == ("פרויקט הנדסי", "engineering_project")
+    assert [t["name"] for t in types] == list(db.DEFAULT_TASK_TYPES) and [t["catalog"] for t in types].count("") == 11
+    assert (types[1]["name"], types[1]["catalog"]) == ("ניהול פרויקט", "engineering_project")
     for table in ("subject", "project"):
         assert repo.list_items(table) == []
     first = repo.list_items("priority")[0]

@@ -46,7 +46,7 @@ def test_app_data_is_redirected_away_from_the_real_profile(app_data):
 
 def test_new_database_has_our_identity(conn):
     assert conn.execute("PRAGMA application_id").fetchone()[0] == db.APPLICATION_ID == 0x52444D31
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == db.USER_VERSION == 4
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == db.USER_VERSION == 5
 
 
 def test_new_database_has_exactly_the_expected_tables(conn):
@@ -92,9 +92,9 @@ def test_default_configuration_is_seeded(conn):
     assert priorities == ["מיידי", "גבוה", "בינוני", "נמוך", "ללא דחיפות"]
     types = [(r["name"], r["catalog"]) for r in conn.execute("SELECT name, catalog FROM task_type ORDER BY sort")]
     assert types == [
-        ("משימה כללית", ""), ("מחקר ופיתוח", ""), ("ניהול ניסויים", ""), ("פיתוח הנדסי", ""),
-        ("מחקר חישובי", ""), ("רכש", ""), ("תחזוקה", ""), ("מנהלה", ""), ("תיעוד ודוחות", ""),
-        ("משימה אישית", ""), ("פרויקט הנדסי", "engineering_project"),
+        ("משימה כללית", ""), ("ניהול פרויקט", "engineering_project"), ("ניהול ניסויים", ""), ("בחינה", ""),
+        ("ביקורת", ""), ("רכש", ""), ("מכרז", ""), ("אחזקה", ""), ("מנהלה", ""), ("משימה אישית", ""),
+        ("תיעוד ודוחות", ""), ("קביעת פגישה", ""),
     ]  # fmt: skip
     steps = [
         r["title"]
@@ -512,7 +512,8 @@ def test_upgrading_version_3_adds_the_catalog_type_and_every_old_step_stays_a_st
         assert db.upgrade(old) is True
         assert tuple(old.execute("SELECT title, done, kind, ref FROM task_step").fetchone()) == ("שלב", 1, "step", "")
         types = [tuple(r) for r in old.execute("SELECT name, catalog, sort FROM task_type ORDER BY sort")]
-        assert types == [("רכש", "", 7), ("פרויקט הנדסי", "engineering_project", 8)]  # added at the end
+        assert types[:2] == [("רכש", "", 7), ("ניהול פרויקט", "engineering_project", 8)]  # added at the end
+        assert [t[0] for t in types[2:]] == [n for n in db.DEFAULT_TASK_TYPES if n not in ("רכש", "ניהול פרויקט")]
         assert catalog_shape(old) == catalog_shape(new)
         assert old.execute("PRAGMA foreign_key_check").fetchall() == []
         assert old.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
@@ -524,13 +525,76 @@ def test_upgrading_version_3_adds_the_catalog_type_and_every_old_step_stays_a_st
 def test_a_type_that_already_has_the_name_offers_the_catalog_and_is_not_repeated(make_version_3):
     conn = db.connect(make_version_3)
     try:
-        conn.execute("INSERT INTO task_type (name, sort, archived) VALUES ('פרויקט הנדסי', 3, 1)")
+        conn.execute("INSERT INTO task_type (name, sort, archived) VALUES ('ניהול פרויקט', 3, 1)")
         conn.commit()
         db.upgrade(conn)
         types = [tuple(r) for r in conn.execute("SELECT name, catalog, sort, archived FROM task_type")]
-        assert types == [("פרויקט הנדסי", "engineering_project", 3, 1)]  # kept as the owner left it, archived too
+        assert types[0] == ("ניהול פרויקט", "engineering_project", 3, 1)  # kept as the owner left it, archived too
+        assert [t[0] for t in types].count("ניהול פרויקט") == 1
     finally:
         conn.close()
+
+
+VERSION_4_TYPES = (  # the list the program made when it was at version 4 (before the owner's list of 12)
+    ("משימה כללית", ""), ("מחקר ופיתוח", ""), ("ניהול ניסויים", ""), ("פיתוח הנדסי", ""), ("מחקר חישובי", ""),
+    ("רכש", ""), ("תחזוקה", ""), ("מנהלה", ""), ("תיעוד ודוחות", ""), ("משימה אישית", ""),
+    ("פרויקט הנדסי", "engineering_project"),
+)  # fmt: skip
+
+
+@pytest.fixture
+def make_version_4(make_version_3):
+    """The path of a version-4 database as the program wrote it at version 4: the version-3 one, the version-4
+    columns and that program's list of task types (so it stays version 4 whatever the types become)."""
+    conn = sqlite3.connect(make_version_3)
+    for statement in db._UPGRADES[4][:3]:  # the three ALTER TABLE statements; the type statements follow them
+        conn.execute(statement)
+    conn.executemany(
+        "INSERT INTO task_type (name, sort, catalog) VALUES (?, ?, ?)",
+        [(name, i, key) for i, (name, key) in enumerate(VERSION_4_TYPES, 1)],
+    )
+    conn.execute("PRAGMA user_version = 4")
+    conn.commit()
+    conn.close()
+    return make_version_3
+
+
+def test_upgrading_version_4_adds_the_owners_types_at_the_end_and_changes_nothing_old(make_version_4):
+    conn = db.connect(make_version_4)
+    try:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
+        conn.execute("UPDATE task_type SET archived = 1 WHERE name = 'רכש'")  # the owner's own choice
+        conn.execute("UPDATE task_type SET name = 'אחזקה שוטפת' WHERE name = 'תחזוקה'")  # and a rename
+        task = add_task(conn)
+        conn.execute("UPDATE task SET type_id = (SELECT id FROM task_type WHERE name = 'אחזקה שוטפת') WHERE id = ?", (task,))
+        conn.commit()
+        assert db.upgrade(conn) is True
+        types = [tuple(r) for r in conn.execute("SELECT name, catalog, sort, archived FROM task_type ORDER BY sort")]
+        old = [(n, c, i, int(n == "רכש")) for i, (n, c) in enumerate(VERSION_4_TYPES, 1)]
+        old[6] = ("אחזקה שוטפת", "", 7, 0)
+        assert types[:11] == old  # nothing old was renamed back, removed, moved or un-archived
+        assert [t[0] for t in types[11:]] == ["ניהול פרויקט", "בחינה", "ביקורת", "מכרז", "אחזקה", "קביעת פגישה"]
+        assert [t[1] for t in types[11:]] == ["engineering_project", "", "", "", "", ""]
+        assert types[10][1] == "engineering_project"  # the old engineering type keeps its guide too
+        assert [t[2] for t in types] == list(range(1, len(types) + 1)) and not any(t[3] for t in types[11:])
+        assert conn.execute("SELECT name FROM task_type WHERE id = (SELECT type_id FROM task WHERE id = ?)", (task,)).fetchone()[0] == "אחזקה שוטפת"
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == db.USER_VERSION
+        assert db.upgrade(conn) is False  # nothing more to do the second time
+        assert conn.execute("SELECT COUNT(*) FROM task_type").fetchone()[0] == len(types)
+    finally:
+        conn.close()
+
+
+def test_every_default_type_is_in_a_workspace_upgraded_from_version_4_and_in_a_new_one(make_version_4, conn):
+    old = db.connect(make_version_4)
+    try:
+        db.upgrade(old)
+        upgraded = {r[0] for r in old.execute("SELECT name FROM task_type")}
+    finally:
+        old.close()
+    assert set(db.DEFAULT_TASK_TYPES) <= upgraded
+    assert [r[0] for r in conn.execute("SELECT name FROM task_type ORDER BY sort")] == list(db.DEFAULT_TASK_TYPES)
 
 
 @pytest.mark.parametrize("made", ["new", "upgraded"])

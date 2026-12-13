@@ -198,7 +198,7 @@ class StepsEditor(QWidget):
         self.catalog_key = key
         self.pick_button.setEnabled(bool(key))
         self.pick_button.setToolTip("בחירת השלבים והתיקיות של המשימה מהמדריך של סוג המשימה" if key
-                                    else "זמין לסוג משימה עם מדריך שלבים, למשל פרויקט הנדסי")  # fmt: skip
+                                    else "זמין לסוג משימה עם מדריך שלבים, למשל ניהול פרויקט")  # fmt: skip
         self.copy_action.setEnabled(not key)
 
     def append_missing(self, titles: list[str]) -> None:

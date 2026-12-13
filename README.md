@@ -24,7 +24,7 @@ Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
   it is first needed, `פורמטים\` (the ready formats for the folders of a task; not part of the backups).
 - **Three pages:** dashboard (14 filters, 6 summary cards, interactive donut with 9 groupings (a click on a slice filters the page, a back button takes the last chart click back), urgent tasks with
   configurable ordering, compact task table), tasks (sortable, searchable, filterable, configurable columns, mark done,
-  archive, open the linked folder, export the filtered tasks) and settings (12 sections, the last one is the password: people, projects, task types, default steps, subjects and subtopics, statuses, priority orders, urgency rules,
+  archive, open the linked folder, export the filtered or the selected tasks) and settings (12 sections, the last one is the password: people, projects, task types, default steps, subjects and subtopics, statuses, priority orders, urgency rules,
   alerts and deadlines, paths and folders (with "back up now"), display).
 - **Task dialog:** all listed fields, save / save and add another / cancel. The execution steps are always visible beside the form
   (not in a tab), kept plain on purpose (few buttons): "+ שלב" adds a step, a tick marks it done, and "· 3/5" after the
@@ -53,7 +53,7 @@ Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
   same people list and never filled in automatically (only "save and add another" carries it over to the next task of the
   same series, like the issuer); it has a filter, a grouping and an optional table column like the issuer, and
   it is in the Excel export and import.
-- **Engineering projects (task type "פרויקט הנדסי"):** the type carries the owner's engineering-project guide: 12 stages
+- **Engineering projects (task type "ניהול פרויקט"):** the type carries the owner's engineering-project guide: 12 stages
   (01-12) and 5 cross-cutting folders (00, 13-16). A new task of this type starts with the 12 stages as its steps, in the
   guide's order and without dates of their own (only the task has a deadline). Every row shows the Hebrew name and a "?":
   resting the mouse on it explains the stage, with its English name (for example "Specification & Plan"), its documents
@@ -79,7 +79,7 @@ Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
   next save makes only that one. The ready formats are kept in the folder `פורמטים` next to `workspace.db` (the settings
   section "נתיבים ותיקיות", button "פתיחת התיקייה" on the row "תיקיית הפורמטים", makes it the first time with general
   placeholder files named after the guide's documents, for example `תכולת עבודה (SOW).docx`, and a "הסבר על הפורמטים.txt").
-  Put the organisation's own forms in the folder of the stage (`פורמטים\פרויקט הנדסי\04_מפרט ותוכנית עבודה`; for a step
+  Put the organisation's own forms in the folder of the stage (`פורמטים\ניהול פרויקט\04_מפרט ותוכנית עבודה`; for a step
   typed by hand or a type without a guide `פורמטים\<name of the type>\<name of the step without its number>`);
   sub-folders such as `דוגמאות` are not copied, and at most 100 files of 50 MB each go into one folder. A step that is linked
   to a numbered folder in the project folder keeps that folder, so saving again never makes a second one. Choosing an existing project folder with "בחירת תיקייה קיימת…" reads
@@ -89,8 +89,9 @@ Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
   they are created too, and the preview says so and counts them; a drive or share that is not there is refused. If the project
   folder cannot be made, nothing else is attempted and one message says why. Not verified: a real file server, OneDrive folders, paths near 260 characters on Windows 10.
 - **Upgrading a workspace:** a workspace made by an earlier version is brought up to date when it is opened (version 2
-  added "מזין המשימה", version 3 the documents and folders of the steps, version 4 the task type "פרויקט הנדסי" with its
-  guide; a workspace that already has a type of that name keeps it, and the guide is attached to it). The write lock is taken first, then a copy of
+  added "מזין המשימה", version 3 the documents and folders of the steps, version 4 the engineering guide, version 5 the
+  owner's list of 12 task types: the types a workspace lacks are added at the end, none is renamed or removed, and the
+  guide is attached to "ניהול פרויקט"). The write lock is taken first, then a copy of
   the old database is saved as `backups\old-v<old version>-<date>.db` (it is not one of the 10 rotating backups, so nothing deletes it, and the name of an existing
   file is never reused), the change is made in one transaction, and a notice names the copy. A workspace that cannot be
   written (write-protected, or locked by another program) is not touched and no copy is made. Older versions of the
@@ -100,7 +101,7 @@ Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
   not encrypted, so anyone with the workspace folder can bypass it. A lost password cannot be recovered in the program
   (delete the row `settings_lock` from the table `setting` of `workspace.db` with any SQLite tool). Adding a person from
   the task dialog does not need it.
-- **Excel:** export all or filtered tasks, refresh the workspace workbook, import with preview, column mapping,
+- **Excel:** export all, filtered or selected tasks (right mouse button on the task list), refresh the workspace workbook, import with preview, column mapping,
   duplicate handling and an approval step, a documented project template. The "הוספת משימה" button opens a menu:
   "משימה חדשה", "העלאת רשימת משימות מקובץ Excel…" and "הורדת תבנית לרשימת משימות…" (Ctrl+N still opens the new-task dialog;
   the template is also in the "ייבוא" menu). The template has the sheet "הוראות" (how to fill it, the status and priority

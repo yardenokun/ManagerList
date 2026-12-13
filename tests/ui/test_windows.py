@@ -156,7 +156,7 @@ def screen(monkeypatch):
 
 
 def folders_preview(ctx, base):
-    items = folders.plan(str(base / "פרויקט"), [], "פרויקט הנדסי", str(base / "lib"))
+    items = folders.plan(str(base / "פרויקט"), [], "ניהול פרויקט", str(base / "lib"))
     return FoldersDialog(str(base / "פרויקט"), items, folders.look(items))
 
 

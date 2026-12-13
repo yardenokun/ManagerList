@@ -333,11 +333,11 @@ def test_usage_column_counts_tasks(page, ctx, qtbot):
     first = type_id(repo, "רכש")
     for title in ("א", "ב"):
         repo.save_task({"title": title, "type_id": first}, [], [])
-    repo.save_task({"title": "ג", "type_id": type_id(repo, "תחזוקה")}, [], [])
+    repo.save_task({"title": "ג", "type_id": type_id(repo, "אחזקה")}, [], [])
     ctx.refresh()
     usage = {name: editor.table.item(row, editor.table.columnCount() - 2).text() for row, name in enumerate(names(editor))}
     assert usage["רכש"] == "בשימוש ב־2 משימות"
-    assert usage["תחזוקה"] == "בשימוש במשימה אחת"
+    assert usage["אחזקה"] == "בשימוש במשימה אחת"
     assert usage["מנהלה"] == "לא בשימוש"
 
 

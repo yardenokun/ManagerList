@@ -117,8 +117,20 @@ def export_tasks_dialog(ctx: AppContext, parent, filtered: bool) -> None:
     if not rows:
         widgets.say(parent, "אין משימות התואמות לסינון הנוכחי" if filtered else "אין משימות לייצוא")
         return
-    name = f"{'משימות מסוננות' if filtered else 'משימות'} {date.today():%Y-%m-%d}.xlsx"
-    path = widgets.pick_save_file(parent, "ייצוא משימות ל־Excel", EXCEL_FILTER, name)
+    _export_rows(ctx, parent, rows, f"{'משימות מסוננות' if filtered else 'משימות'} {date.today():%Y-%m-%d}")
+
+
+def export_selected_dialog(ctx: AppContext, parent, rows: list[logic.TaskRow]) -> None:
+    """Save the tasks the user selected (archived ones too: they were asked for by name) to an Excel file, to share
+    them. One task is offered under its own title."""
+    if not rows:
+        return
+    one = logic.safe_folder_name(rows[0].title, 60) if len(rows) == 1 else ""
+    _export_rows(ctx, parent, rows, one or f"משימות שנבחרו {date.today():%Y-%m-%d}")
+
+
+def _export_rows(ctx: AppContext, parent, rows: list[logic.TaskRow], name: str) -> None:
+    path = widgets.pick_save_file(parent, "ייצוא משימות ל־Excel", EXCEL_FILTER, f"{name}.xlsx")
     if not path:
         return
     data = excel.export_rows(ctx.repo, rows)

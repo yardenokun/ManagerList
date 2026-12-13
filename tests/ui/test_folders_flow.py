@@ -17,7 +17,7 @@ from manager_ist.ui.folders_dialog import FoldersDialog, Review
 from manager_ist.ui.task_dialog import TaskDialog
 from manager_ist.ui.widgets import ltr, path_text
 
-PROJECT = "פרויקט הנדסי"
+PROJECT = "ניהול פרויקט"
 ENG = catalog.ENGINEERING
 STAGES = [e for e in catalog.CATALOGS[ENG].entries if not e.folder]
 STAGE_DIRS = [catalog.folder_name(e) for e in STAGES]  # "01_ייזום הפרויקט" ... "12_סיכום וסגירת הפרויקט"

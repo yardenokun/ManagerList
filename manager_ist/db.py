@@ -16,7 +16,7 @@ from pathlib import Path
 from manager_ist import catalog, logic
 
 APPLICATION_ID = 0x52444D31  # "RDM1": tells our workspace databases apart from every other SQLite file
-USER_VERSION = 4
+USER_VERSION = 5
 
 _DATE_OK = "CHECK ({col} IS NULL OR date({col}) IS {col})"
 
@@ -132,8 +132,8 @@ SCHEMA = (
 # Configuration every new workspace starts with (the user can edit all of it). Never organisational data.
 DEFAULT_PRIORITIES = ("מיידי", "גבוה", "בינוני", "נמוך", "ללא דחיפות")
 DEFAULT_TASK_TYPES = (
-    "משימה כללית", "מחקר ופיתוח", "ניהול ניסויים", "פיתוח הנדסי", "מחקר חישובי",
-    "רכש", "תחזוקה", "מנהלה", "תיעוד ודוחות", "משימה אישית",
+    "משימה כללית", "ניהול פרויקט", "ניהול ניסויים", "בחינה", "ביקורת", "רכש",
+    "מכרז", "אחזקה", "מנהלה", "משימה אישית", "תיעוד ודוחות", "קביעת פגישה",
 )  # fmt: skip
 EXPERIMENT_TYPE = "ניהול ניסויים"
 EXPERIMENT_STEPS = (
@@ -233,17 +233,22 @@ def _seed(conn: sqlite3.Connection, name: str) -> None:
         )
 
 
+def _add_type(name: str) -> tuple[str, tuple[str, str]]:
+    """A statement that adds the task type `name` at the end of the list, unless a type of that name exists."""
+    return (
+        "INSERT INTO task_type (name, sort) SELECT ?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM task_type) "
+        "WHERE NOT EXISTS (SELECT 1 FROM task_type WHERE name = ?)",
+        (name, name),
+    )
+
+
 # Every catalog has its task type, with that name: added at the end of the list unless a type of that name exists
-# (which then offers the catalog). Run for a new database and by the upgrade to version 4: (statement, parameters).
+# (which then offers the catalog). Run for a new database and by the upgrades to versions 4 and 5.
 _CATALOG_TYPES = tuple(
     pair
     for key, offered in catalog.CATALOGS.items()
     for pair in (
-        (
-            "INSERT INTO task_type (name, sort) SELECT ?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM task_type) "
-            "WHERE NOT EXISTS (SELECT 1 FROM task_type WHERE name = ?)",
-            (offered.type_name, offered.type_name),
-        ),
+        _add_type(offered.type_name),
         ("UPDATE task_type SET catalog = ? WHERE name = ? AND catalog = ''", (key, offered.type_name)),
     )
 )
@@ -269,6 +274,10 @@ _UPGRADES = {
         f"ALTER TABLE task_step ADD COLUMN {_STEP_KIND}",
         f"ALTER TABLE task_step ADD COLUMN {_STEP_REF}",
         *_CATALOG_TYPES,
+    ),
+    5: (  # the owner's list of task types: the missing ones are added at the end, none is renamed or removed
+        *(_add_type(name) for name in DEFAULT_TASK_TYPES),
+        *_CATALOG_TYPES,  # the engineering guide goes with "ניהול פרויקט"; an old "פרויקט הנדסי" keeps it too
     ),
 }
 

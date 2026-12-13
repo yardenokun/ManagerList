@@ -183,6 +183,39 @@ def test_export_filtered_writes_only_the_filtered_tasks(tasks_ctx, dialogs, tmp_
     assert "מסוננות" in dialogs.calls[0][1][2]
 
 
+def test_export_selected_writes_just_those_tasks_even_an_archived_one(tasks_ctx, dialogs, tmp_path):
+    archived = next(t for t in tasks_ctx.tasks() if t.archived)
+    target = str(tmp_path / "one.xlsx")
+    dialogs.expect("pick_save_file", target)
+    dialogs.expect("say")
+    excel_ui.export_selected_dialog(tasks_ctx, None, [archived])
+    assert exported_titles(target) == ["בארכיון"]
+    assert dialogs.calls[0][1][2] == "בארכיון.xlsx"  # one task is offered under its own title
+    assert ltr(target) in dialogs.texts("say")[0] and "מספר המשימות: 1" in dialogs.texts("say")[0]
+
+
+def test_export_selected_of_several_tasks_is_named_for_the_selection(tasks_ctx, dialogs, tmp_path):
+    target = str(tmp_path / "some.xlsx")
+    dialogs.expect("pick_save_file", target)
+    dialogs.expect("say")
+    excel_ui.export_selected_dialog(tasks_ctx, None, [t for t in tasks_ctx.tasks() if not t.archived])
+    assert exported_titles(target) == ["ראשונה", "שנייה"]
+    assert dialogs.calls[0][1][2] == f"משימות שנבחרו {date.today():%Y-%m-%d}.xlsx"
+
+
+def test_export_selected_with_a_title_that_is_not_a_file_name_still_offers_a_name(ctx, dialogs):
+    task_id = add_task(ctx.repo, "???")
+    ctx.refresh()
+    dialogs.expect("pick_save_file", None)
+    excel_ui.export_selected_dialog(ctx, None, [t for t in ctx.tasks() if t.id == task_id])
+    assert dialogs.calls[0][1][2] == f"משימות שנבחרו {date.today():%Y-%m-%d}.xlsx"
+
+
+def test_export_selected_of_nothing_asks_for_no_file(ctx, dialogs):
+    excel_ui.export_selected_dialog(ctx, None, [])
+    assert dialogs.calls == []
+
+
 def test_export_with_nothing_to_export_says_so_and_asks_for_no_file(ctx, dialogs):
     dialogs.expect("say", None, None)
     excel_ui.export_tasks_dialog(ctx, None, filtered=False)

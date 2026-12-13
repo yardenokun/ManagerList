@@ -22,7 +22,7 @@ from manager_ist.ui.steps_editor import StepsEditor
 from manager_ist.ui.task_dialog import TaskDialog
 
 ENG = catalog.ENGINEERING
-PROJECT = "פרויקט הנדסי"
+PROJECT = "ניהול פרויקט"
 STAGES = [f"{n:02}" for n in range(1, 13)]
 real_choose = stage_picker.choose  # the autouse `picker` fixture replaces it during every test
 

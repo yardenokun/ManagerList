@@ -44,7 +44,7 @@ class Note(NamedTuple):
 
 
 class Catalog(NamedTuple):
-    type_name: str  # the task type that offers it (added to every workspace)
+    type_name: str  # the task type that offers it (one of the default types; an upgrade adds it to older workspaces)
     entries: tuple[Entry, ...]
     presets: tuple[tuple[str, tuple[str, ...]], ...]  # quick choices: (label, the stages they leave out)
     notes: tuple[Note, ...]
@@ -62,7 +62,7 @@ ENGINEERING = "engineering_project"
 
 CATALOGS = {
     ENGINEERING: Catalog(
-        type_name="פרויקט הנדסי",
+        type_name="ניהול פרויקט",
         entries=(
             _stage(
                 "01", "ייזום הפרויקט", "Initiation",

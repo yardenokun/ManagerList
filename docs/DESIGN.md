@@ -133,7 +133,7 @@ folders is confirmed, the project folders the user points at (section 10).
   what a behaviour heuristic sees), UPX or any packer (it raises detections), a code-signing certificate (none available; it is the
   usual real fix and the owner's to buy), and uploading anything to an online scanner.
 
-## 3. Database (`db.py`, user_version = 4, application_id = 0x52444D31)
+## 3. Database (`db.py`, user_version = 5, application_id = 0x52444D31)
 Pragmas on every connection: `foreign_keys=ON`, `journal_mode=DELETE` (no -wal files: friendlier to cloud/network
 folders), `synchronous=FULL`, `busy_timeout=5000`. Connections are used on the GUI thread only. Dates are ISO
 `YYYY-MM-DD` text guarded by `CHECK(x IS NULL OR date(x) IS x)`; timestamps `YYYY-MM-DDTHH:MM:SS` local time text.
@@ -181,8 +181,10 @@ from `catalog.py` when it is shown (never stored), so a renamed step keeps its "
 Create indexes only where a query needs them (task.status_id, task.current_due, task_step.task_id, step_document.step_id).
 **Defaults seeded into every new workspace (configuration, not data):** 6 statuses (טרם החל / ממתין לאישור / בתהליך /
 מעוכב / הושלם / בוטל with kinds not_started / waiting / in_progress / blocked / done / cancelled), 5 priorities (מיידי,
-גבוה, בינוני, נמוך, ללא דחיפות), the 10 starter task types of spec §14 with the 6 default steps for ניהול ניסויים, then
-the type פרויקט הנדסי with the catalog `engineering_project` (no default steps: a new task of this type starts with the 12 stages of the guide; folders are added in "התאמת שלבים"), `warn_days=3`,
+גבוה, בינוני, נמוך, ללא דחיפות), the 12 task types of the owner's list (2026-12-13: משימה כללית, ניהול פרויקט,
+ניהול ניסויים, בחינה, ביקורת, רכש, מכרז, אחזקה, מנהלה, משימה אישית, תיעוד ודוחות, קביעת פגישה; this replaces the 10
+starter types of spec §14) with the 6 default steps for ניהול ניסויים; ניהול פרויקט carries the catalog `engineering_project`
+(no default steps: a new task of this type starts with the 12 stages of the guide; folders are added in "התאמת שלבים"), `warn_days=3`,
 `urgency_rules=logic.DEFAULT_URGENCY`, `urgent_limit=8`. **No** people, subjects, projects or tasks:
 nothing organisational is hard-coded and real workspaces never contain demo data. An existing workspace keeps the
 lists it has (they are the user's data and editable in settings); only new workspaces get these defaults.
@@ -193,8 +195,10 @@ integrity-check, then `os.replace`/rename).
 each version to the statements that turn the previous one into it. Version 1 -> 2 added `task.enterer_id` (nullable,
 so every old row stays valid) and its index; version 2 -> 3 added the `step_document` table and its index (no old row
 changes); version 3 -> 4 added `task_type.catalog`, `task_step.kind` and `task_step.ref` (every old step stays a typed
-step) and the type פרויקט הנדסי at the end of the list, or, when a type of that name already exists, gives that type the
-catalog. An `_UPGRADES` entry is a list of SQL strings or `(sql, params)` tuples, so names are bound parameters. `open_workspace` upgrades an older database in place through
+step) and the type of each catalog at the end of the list, or, when a type of that name already exists, gives that type
+the catalog; version 4 -> 5 adds the types of the owner's list that the workspace lacks, at the end (no type is renamed,
+moved, un-archived or removed, so "תחזוקה" stays next to the new "אחזקה"), and attaches the engineering guide to
+ניהול פרויקט (a version-4 workspace's פרויקט הנדסי keeps its guide too: its tasks and their steps are untouched). An `_UPGRADES` entry is a list of SQL strings or `(sql, params)` tuples, so names are bound parameters. `open_workspace` upgrades an older database in place through
 `db.upgrade(conn, before)`: `BEGIN IMMEDIATE` first (a locked or write-protected file fails here, before anything is
 copied), the version is read inside that lock (an instance that lost a race finds the work done), then `before(version)`
 makes the copy `backups\old-v<old>-<time>.db` through a second connection (short name, because every file in `backups\`
@@ -295,7 +299,8 @@ Network/sync paths: warn with a confirmation (default = cancel); never silently 
   deadline state). "Refresh workbook" is explicit. Before overwriting, compare the file's size+mtime signature with
   the one stored after our last write; if it changed externally, ask: import the changes first / overwrite / cancel
   (default cancel). Never overwrite silently.
-- Export all / export filtered write the same task columns to a file the user picks.
+- Export all / export filtered write the same task columns to a file the user picks; "ייצוא ל־Excel..." in the
+  context menu of the task table writes the selected tasks (archived ones too) to a file, to share them.
 - Import (tasks list): choose file and sheet -> column mapping (headers auto-matched by their Hebrew names, editable)
   -> **preview with per-row validation** (title required, dates parse, lookup names resolve) and **duplicate
   detection** (same normalised title + same responsible + same current due date as an existing task, or repeated in
@@ -570,7 +575,8 @@ built in a unique sibling folder, made with one plain `os.mkdir` (`פורמטי�
 failure half-way leaves no library and any `OSError` is raised at once (never `tempfile.mkdtemp`: on Windows it retries a
 `PermissionError` practically forever, which locked the window, and it gives the folder an owner-only ACL without inheritance;
 a killed program can leave a `פורמטים.tmp-…` folder, which is harmless). The guide's stages read the folder of their guide entry under
-the type folder of their own guide ("פרויקט הנדסי", even when the task type was renamed); a step typed by hand reads
+the type folder of their own guide ("ניהול פרויקט", even when the task type was renamed; a library made by the build
+that called the type "פרויקט הנדסי" must have that folder renamed by hand, the program never renames a user's folder); a step typed by hand reads
 `<library>\<task type>\<its title without the number>`. `folders.py` copies the regular files of that folder into the step
 folder (sub-folders such as `דוגמאות` are not copied; at most 100 files, 50 MB each; files whose names start with a dot or `~$`, `desktop.ini`
 and `Thumbs.db` are ignored; the Windows Hidden attribute is not checked). `write_docx` uses only `zipfile` (no new dependency), right-to-left, with a settings part so that

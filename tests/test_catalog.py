@@ -73,10 +73,10 @@ def test_presets_and_notes_point_at_entries_that_exist():
         assert set(note.codes) <= codes and note.text.strip()
 
 
-def test_the_catalog_type_names_are_new_types():
+def test_the_catalog_type_names_are_default_types():
     names = [c.type_name for c in catalog.CATALOGS.values()]
     assert len(names) == len(set(names))
-    assert not set(names) & set(db.DEFAULT_TASK_TYPES)  # each one is added after the default types
+    assert set(names) <= set(db.DEFAULT_TASK_TYPES)  # a new workspace has each one in its list: it offers the guide
 
 
 def test_every_entry_is_found_again_from_its_reference():

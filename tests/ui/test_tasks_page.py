@@ -452,7 +452,7 @@ def test_delete_key_archives_the_selection_after_confirming(ctx, three, qtbot, d
 def test_context_menu_of_one_task(ctx, three, qtbot, edits):
     page = make_page(ctx, qtbot)
     menu = page._build_menu([three.plain])
-    assert menu_texts(menu) == ["עריכה", "סימון כהושלמה", "העברה לארכיון", "פתיחת התיקייה המשויכת"]
+    assert menu_texts(menu) == ["עריכה", "סימון כהושלמה", "העברה לארכיון", "פתיחת התיקייה המשויכת", "ייצוא ל־Excel..."]
     assert all(a.isEnabled() for a in menu.actions())  # it has a folder and is open
     action(menu, "עריכה").trigger()
     assert edits == [(three.plain, page)]
@@ -656,6 +656,19 @@ def test_export_button_exports_the_filtered_tasks(ctx, three, qtbot, monkeypatch
     assert calls == [(ctx, page, True)]
 
 
+def test_the_context_menu_exports_the_selected_tasks(ctx, three, qtbot, monkeypatch):
+    calls = []
+    fake = types.ModuleType("manager_ist.ui.excel_ui")
+    fake.export_selected_dialog = lambda c, parent, rows: calls.append((c, parent, [r.id for r in rows]))
+    monkeypatch.setitem(sys.modules, "manager_ist.ui.excel_ui", fake)
+    page = make_page(ctx, qtbot)
+    action(page._build_menu([three.plain]), "ייצוא ל־Excel...").trigger()
+    several = page._build_menu([three.steps, three.plain])
+    assert action(several, "ייצוא ל־Excel...").isEnabled()  # it works for one task and for many
+    action(several, "ייצוא ל־Excel...").trigger()
+    assert calls == [(ctx, page, [three.plain]), (ctx, page, [three.steps, three.plain])]
+
+
 def test_the_page_does_not_load_the_excel_code_until_it_is_needed():
     code = (
         "import sys, manager_ist.ui.tasks_page\n"
@@ -726,7 +739,7 @@ def test_no_stray_latin_letters_on_the_page(ctx, three, qtbot):
     texts += [page.search.placeholderText(), page.count_label.text()]
     texts += [page.table.model().headerData(i, Qt.Orientation.Horizontal) for i in range(page.table.model().columnCount())]
     for menu in (page._build_menu([three.steps]), page._build_menu([three.steps, three.plain])):
-        texts += menu_texts(menu)
+        texts += [t.replace("Excel", "") for t in menu_texts(menu)]  # the product name is allowed
     assert [t for t in texts if t and re.search("[A-Za-z]", t)] == []
 
 

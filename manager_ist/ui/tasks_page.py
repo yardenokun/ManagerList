@@ -212,6 +212,10 @@ class TasksPage(QWidget):
         excel_ui = importlib.import_module("manager_ist.ui.excel_ui")
         excel_ui.export_tasks_dialog(self.ctx, self, filtered=True)
 
+    def export_selected(self, ids: list[int]) -> None:
+        excel_ui = importlib.import_module("manager_ist.ui.excel_ui")
+        excel_ui.export_selected_dialog(self.ctx, self, self._rows(ids))
+
     def mark_done(self, ids: list[int]) -> None:
         """Marks the open tasks among `ids` as completed; asks once what to do with unfinished steps."""
         rows = [r for r in self._rows(ids) if r.is_open]
@@ -300,4 +304,6 @@ class TasksPage(QWidget):
         folder = menu.addAction(icon("folder-open"), "פתיחת התיקייה המשויכת")
         folder.setEnabled(single and bool(rows[0].folder.strip()))
         folder.triggered.connect(lambda: self.open_folder(ids[0]))
+        export = menu.addAction(icon("file-export"), "ייצוא ל־Excel...")
+        export.triggered.connect(lambda: self.export_selected(ids))
         return menu

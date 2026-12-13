@@ -88,7 +88,7 @@ def test_the_explanation_is_hebrew_utf8_with_a_bom_windows_line_ends_and_a_mark_
 
 def test_the_explanation_says_how_step_folders_are_named_and_what_is_not_copied(tmp_path):
     text = (formats.ensure_library(tmp_path) / formats.README_NAME).read_text(encoding="utf-8-sig")
-    assert '"04_מפרט ותוכנית עבודה"' in text and '"פרויקט הנדסי"' in text  # a stage of the guide: numbered
+    assert '"04_מפרט ותוכנית עבודה"' in text and '"ניהול פרויקט"' in text  # a stage of the guide: numbered
     assert 'בלי המספר שלו, למשל "הכנה"' in text  # a step typed by hand: its name without the number
     assert "שאין לו מדריך" in text  # also every step of a task type that has no guide
     assert "תיקיות משנה של תיקיית שלב" in text and "50MB" in text and "100 קבצים" in text
