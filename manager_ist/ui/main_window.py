@@ -25,13 +25,16 @@ from PySide6.QtWidgets import (
 
 from manager_ist import APP_NAME, logic
 from manager_ist.repo import UserError
-from manager_ist.ui import excel_ui, person_report
+from manager_ist.ui import excel_ui, login_dialog, person_report
 from manager_ist.ui.app import COLORS, icon, resource_path, theme_name, toggle_theme
 from manager_ist.ui.context import AppContext
 from manager_ist.ui.dashboard import DashboardPage
 from manager_ist.ui.settings_page import SettingsPage
 from manager_ist.ui.tasks_page import NO_MENU_ARROW_QSS, TasksPage
 from manager_ist.ui.widgets import MENU_MARK, SearchBox, error
+
+STALE_TEXT = "חוברת לא מעודכנת - רענון"
+
 
 def _nav_style() -> str:
     """The stylesheet of the sidebar and header, in the colours of the current theme."""
@@ -150,6 +153,15 @@ class MainWindow(QMainWindow):
         row.setContentsMargins(20, 10, 20, 10)
         row.setSpacing(10)
 
+        self.user_button = QToolButton()  # who is logged in, and the way back to the login (only with a login)
+        self.user_button.setObjectName("menuButton")
+        self.user_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.user_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        user_menu = QMenu(self.user_button)
+        user_menu.addAction("החלפת משתמש", self.switch_user)
+        self.user_button.setMenu(user_menu)
+        row.addWidget(self.user_button)
+
         names = QVBoxLayout()
         names.setSpacing(0)
         self.name_label = QLabel()
@@ -163,7 +175,8 @@ class MainWindow(QMainWindow):
         names.addWidget(self.date_label)
         row.addLayout(names, 1)
 
-        self.stale_button = QPushButton("חוברת לא מעודכנת - רענון")  # short: the header must fit at the minimum width
+        self.stale_button = QPushButton(STALE_TEXT)  # short: the header must fit at the minimum width
+        self.stale_button.setAccessibleName(STALE_TEXT)
         self.stale_button.setToolTip("חוברת העבודה לא מעודכנת - לחיצה מרעננת אותה")
         self.stale_button.setObjectName("flat")
         self.stale_button.setIcon(icon("refresh", COLORS["muted"]))
@@ -245,6 +258,18 @@ class MainWindow(QMainWindow):
         self.show_page(page)
         self.theme_button.setFocus()  # the keyboard user is where they were: the same button, drawn again
 
+    def switch_user(self) -> None:
+        """Back to the login: the pages are hidden while the code is asked, so nothing of the user who leaves stays
+        in view. Giving up closes the workspace, as it does at its opening."""
+        self.centralWidget().hide()
+        self.ctx.settings_unlocked = False
+        if login_dialog.log_in(self.ctx.workspace, self):
+            self.ctx.log_in(self.ctx.workspace.user_id)
+            self.show_page(0)
+            self.centralWidget().show()
+        else:
+            self.close_workspace()
+
     def _refresh_workbook(self) -> None:
         excel_ui.refresh_workbook_dialog(self.ctx, self)
         self._refresh_header()
@@ -255,7 +280,18 @@ class MainWindow(QMainWindow):
         self.date_label.setText(f"יום {logic.weekday_name(today)}, {logic.fmt_date(today)}")
         self.setWindowTitle(f"{APP_NAME} - {self.ctx.repo.workspace_name()}")
         workbook = self.ctx.workspace.prefs["workbook"]
-        self.stale_button.setVisible(bool(workbook.get("stale") and workbook.get("refreshed_at")))
+        self.stale_button.setVisible(
+            bool(workbook.get("stale") and workbook.get("refreshed_at")) and self.ctx.sees_everything()
+        )  # only one who sees every task can refresh it
+        user = self.ctx.user
+        self.stale_button.setText("" if user else STALE_TEXT)  # beside the user the header has room for its icon only
+        self.user_button.setVisible(user is not None)
+        if user is not None:
+            rank = f" · דרגה {user.rank}" if user.rank else ""
+            self.user_button.setText(f"{user.role_label} · {user.unit_name}\n{user.name}{rank} {MENU_MARK}")
+            self.user_button.ensurePolished()  # the style sheet's padding is part of the width that the text needs
+            self.user_button.setFixedWidth(self.user_button.sizeHint().width())  # never squeezed to a few letters
+            self.user_button.setToolTip("מי שמחובר כעת. אפשר לחזור למסך הכניסה ולהיכנס בקוד של משתמש אחר")
 
     def _sync_search(self) -> None:
         if self.search.text() != self.ctx.filters.value.text and not self.search.pending():

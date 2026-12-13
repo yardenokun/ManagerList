@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
 
 from manager_ist import APP_NAME, db, excel, logic, workspace
 from manager_ist.repo import UserError
-from manager_ist.ui import widgets
+from manager_ist.ui import login_dialog, widgets
 from manager_ist.ui.app import COLORS, icon, resource_path, theme_name, toggle_theme
 from manager_ist.ui.widgets import LtrLabel, LtrLineEdit, ltr
 
@@ -564,4 +564,7 @@ class LauncherWindow(QWidget):
                 f"בשם {widgets.ltr(opened.upgrade_copy.name)} (הוא אינו ברשימת הגיבויים בהגדרות, ולא יימחק). "
                 "גרסאות ישנות של התוכנה לא יוכלו עוד לפתוח את סביבת העבודה.",
             )
+        if not login_dialog.log_in(opened, self):  # with codes, nothing of the workspace shows before one is typed
+            opened.close()
+            return
         self.workspace_opened.emit(opened)

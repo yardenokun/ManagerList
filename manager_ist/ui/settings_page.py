@@ -1,4 +1,4 @@
-"""SettingsPage: one organised page for every setting, in thirteen sections.
+"""SettingsPage: one organised page for every setting, in fourteen sections.
 
 The section list is on the right, the editor of the chosen section next to it. There is no Save button: every
 edit is written at once (to the database, or to workspace.json for view preferences) and the page redraws itself
@@ -47,13 +47,14 @@ from manager_ist.ui.settings_lists import (
     make_cell,
     make_table,
 )
+from manager_ist.ui.settings_org import OrgSection
 from manager_ist.ui.settings_ranks import RanksSection
 from manager_ist.ui.task_table import COLUMNS
 
 URGENT_LIMITS = (3, 30)
 MAX_WARN_DAYS = 60
 
-# (title, icon, one-line explanation) of the thirteen sections, in the order of the section list
+# (title, icon, one-line explanation) of the fourteen sections, in the order of the section list
 SECTIONS = (
     ("אנשים", "users", "אנשים אינם צריכים חשבון באפליקציה."),
     (
@@ -90,6 +91,7 @@ SECTIONS = (
     ("התראות ומועדי יעד", "bell", "מתי משימה נחשבת קרובה למועד היעד, ומה משמעות הצבעים."),
     ("נתיבים ותיקיות", "folder", "מיקום הקבצים של סביבת העבודה, חוברת העבודה והגיבויים."),
     ("תצוגה", "eye", "העמודות המוצגות בטבלת המשימות והתצוגה ברירת המחדל של התרשים בלוח הבקרה."),
+    ("מבנה ארגוני ומשתמשים", "sitemap", "יחידות, אנשים, תפקידים וקודי כניסה. כניסה בקוד מסננת את התצוגה בלבד."),
     ("סיסמה", "lock", "סיסמה שנדרשת כדי לראות ולשנות את ההגדרות של סביבת העבודה הזאת."),
 )
 
@@ -640,8 +642,10 @@ class SettingsPage(QWidget):
         self.editors["subject"], self.editors["subtopic"] = subjects.subjects, subjects.subtopics
         self.steps, self.urgency = StepsSection(ctx), UrgencySection(ctx)
         self.warnings, self.paths, self.display = WarningsSection(ctx), PathsSection(ctx), DisplaySection(ctx)
-        self.password, self.ranks = PasswordSection(ctx), RanksSection(ctx)
-        self._parts += [subjects, self.steps, self.urgency, self.warnings, self.paths, self.display, self.password]
+        self.org, self.password, self.ranks = OrgSection(ctx), PasswordSection(ctx), RanksSection(ctx)
+        self._parts += [
+            subjects, self.steps, self.urgency, self.warnings, self.paths, self.display, self.org, self.password,
+        ]
         self._parts.append(self.ranks)  # the section "דרגות נותני משימה"
 
         people = self._list("person", "אנשים", "שם האדם החדש")
@@ -651,7 +655,7 @@ class SettingsPage(QWidget):
         priorities = self._list("priority", "סדרי עדיפויות", "שם העדיפות החדשה")
         widgets_in_order = (  # the same order as SECTIONS
             people, projects, types, self.steps, subjects, statuses, priorities, self.ranks,
-            self.urgency, self.warnings, self.paths, self.display, self.password,
+            self.urgency, self.warnings, self.paths, self.display, self.org, self.password,
         )  # fmt: skip
 
         self.sections = QListWidget()
@@ -721,7 +725,7 @@ class SettingsPage(QWidget):
         self.hint_label.setText(hint)
 
     def _data_changed(self) -> None:
-        """A page nobody sees only notes the change and is redrawn when shown (thirteen sections are a lot)."""
+        """A page nobody sees only notes the change and is redrawn when shown (fourteen sections are a lot)."""
         if self.isVisible():
             self.reload()
         else:

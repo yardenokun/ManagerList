@@ -40,6 +40,7 @@ TITLES = [
     "התראות ומועדי יעד",
     "נתיבים ותיקיות",
     "תצוגה",
+    "מבנה ארגוני ומשתמשים",
     "סיסמה",
 ]
 EMPTY_NAME = "השם הוא שדה חובה"
@@ -100,9 +101,9 @@ def type_id(repo, name):
 
 
 def test_every_section_loads_in_order(page):
-    assert len(TITLES) == 13
+    assert len(TITLES) == 14
     assert [page.sections.item(i).text() for i in range(page.sections.count())] == TITLES
-    assert page.stack.count() == 13 and [title for title, _icon, _hint in settings_page.SECTIONS] == TITLES
+    assert page.stack.count() == 14 and [title for title, _icon, _hint in settings_page.SECTIONS] == TITLES
     for row, title in enumerate(TITLES):
         page.sections.setCurrentRow(row)
         assert page.title_label.text() == title

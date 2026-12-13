@@ -8,7 +8,7 @@ from datetime import date, datetime, time, timedelta
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QDialog
 
-from manager_ist import logic
+from manager_ist import logic, org
 from manager_ist.repo import UserError
 
 
@@ -74,11 +74,36 @@ class AppContext(QObject):
         self.refresh()
 
     def tasks(self) -> list[logic.TaskRow]:
-        """Every task including archived ones, with derived fields; cached until the data changes. Do not modify."""
+        """Every task the user may see, archived ones included, with derived fields; cached until the data changes.
+        Every page, the search and the exports read their tasks here, so a logged-in user sees what org.py lets him
+        see everywhere at once. Do not modify."""
         if self._rows is None or self._rows_day != self.today():
             self._rows_day = self.today()
             self._rows = self.repo.all_tasks(self._rows_day, self.repo.warn_days())
+            if self.workspace.user_id is not None:
+                self._rows = org.visible_tasks(self.repo, self._rows, self.user)
         return self._rows
+
+    @property
+    def user(self) -> org.OrgPerson | None:
+        """The logged-in user as the database has him now; None when the workspace has no login."""
+        user_id = self.workspace.user_id
+        return None if user_id is None else org.get_person(self.repo, user_id)
+
+    def me_person_id(self) -> int | None:
+        """The person id of the logged-in user (None: no login): "my tasks" are those of this person."""
+        return self.workspace.user_id
+
+    def sees_everything(self) -> bool:
+        """False when the logged-in user is shown only some of the tasks: what is written for everybody (the
+        workspace workbook) must not be made from that part."""
+        user = self.user
+        return self.workspace.user_id is None or (user is not None and org.sees_everything(self.repo, user))
+
+    def log_in(self, user_id: int | None) -> None:
+        """Another user (None: nobody) is now at the program: every page shows what he may see."""
+        self.workspace.user_id = user_id
+        self.refresh()
 
     def filtered(self, include_archived: bool = False) -> list[logic.TaskRow]:
         """The tasks that match the shared filters."""
