@@ -74,12 +74,14 @@ def test_theme_resources_load_from_an_install_folder_with_odd_characters(qapp, m
     and spin-box arrows) must still resolve."""
     import shutil
 
+    from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QComboBox
 
     from manager_ist.ui import app as app_module
 
     def render():
         box = QComboBox()
+        box.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # (after an earlier test the second box would get the focus border)
         box.addItem("x")
         box.resize(160, 32)
         box.show()
