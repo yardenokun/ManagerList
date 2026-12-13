@@ -37,8 +37,8 @@ ae0505686b0f8d08d2b0bc02ef9783276ab47e6628566bc782b573e222737d3a *Manager-ist.zi
 
 ## גרסה חלופית בלי קובץ הרצה של התוכנה
 
-אם `Manager-ist.exe` מעוכב אצלכם, קיימת גרסה שאין בה קובץ הרצה שנבנה על ידינו: `Manager-ist-embedded.zip` (27,987,758 בייט,
-SHA-256 `268647a19e05645ab7d3460f479b184bd3245cf0603f85faf2797ba50683da4f`). היא כוללת את קוד התוכנה כקובצי טקסט (`.py`), את חבילת
+אם `Manager-ist.exe` מעוכב אצלכם, קיימת גרסה שאין בה קובץ הרצה שנבנה על ידינו: `Manager-ist-embedded.zip` (27,973,424 בייט,
+SHA-256 `4a9565bf50f5840b32923c812af4fc23215cd7079fc73ef6858b95c7f4b823e3`). היא כוללת את קוד התוכנה כקובצי טקסט (`.py`), את חבילת
 ה-embeddable הרשמית של Python 3.12.10 מ-python.org ואת שלוש הספריות (Qt, openpyxl, defusedxml), והפעלה בקובץ `Manager-ist.bat` אחד.
 כל 43 קובצי ההרצה והספריות שבה (`.exe`, `.dll`, `.pyd`) חתומים חתימה דיגיטלית תקפה: 23 של The Qt Company, 18 של Python Software
 Foundation, 2 של Microsoft. הוסרו ממנה רכיבי הרשת של Python (`socket`, `ssl`, `asyncio` ועוד). לא נבדקה מול מערכת אבטחה אחרת מזו שבמחשב

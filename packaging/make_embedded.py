@@ -50,6 +50,20 @@ def run(*command: str | Path) -> None:
     subprocess.run([str(part) for part in command], check=True, cwd=ROOT)  # noqa: S603 - our own build tools
 
 
+def build_pc_traces(folder: Path) -> list[str]:
+    """The files under `folder` that contain the path of this checkout or of the user's folder (a public file must
+    not carry the name of whoever built it), in either slash direction, in any letter case."""
+    needles = [str(path).lower() for path in (ROOT, Path.home())]
+    needles += [needle.replace("\\", "/") for needle in needles]
+    found = []
+    for path in folder.rglob("*"):
+        if path.is_file():
+            text = path.read_bytes().lower()
+            if any(needle.encode() in text or needle.encode("utf-16-le") in text for needle in needles):
+                found.append(path.relative_to(folder).as_posix())
+    return found
+
+
 def prune(libs: Path) -> None:
     """Removes from libs/<package> every file that is not in KEEP_PYSIDE, and empty folders; and the scripts."""
     shutil.rmtree(libs / "bin", ignore_errors=True)  # pyside6-designer.exe and the other tools of the wheel
@@ -90,8 +104,14 @@ def main() -> int:
 
     shutil.copytree(ROOT / "manager_ist", app / "manager_ist", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copy2(ROOT / "main.py", app / "main.py")
-    # compiled once here, by the interpreter that will run them, and never checked again: a start does not compile
-    run(python / "python.exe", "-m", "compileall", "-q", "--invalidation-mode", "unchecked-hash", app, libs)
+    # compiled once here, by the interpreter that will run them, and never checked again: a start does not compile.
+    # -d: the path stored in a .pyc is "app\\..." and not the folder of this PC
+    for folder in (app, libs):
+        run(python / "python.exe", "-m", "compileall", "-q", "--invalidation-mode", "unchecked-hash",
+            "-d", folder.name, folder)
+    if leaks := build_pc_traces(PACKAGE):
+        print("The package holds a trace of this PC:", *leaks[:5], sep="\n  ")
+        return 1
     (PACKAGE / "Manager-ist.bat").write_bytes(LAUNCHER.encode("ascii"))
 
     ZIP.parent.mkdir(exist_ok=True)

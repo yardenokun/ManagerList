@@ -450,3 +450,6 @@ def test_the_embedded_package_keeps_only_what_the_program_loads_and_no_tool_exe(
     )
     assert kept == wanted and not (tmp_path / "bin").exists() and not (pyside / "plugins" / "generic").exists()
     assert not any(name.endswith(".exe") for name in kept)
+    assert make_embedded.build_pc_traces(tmp_path) == []
+    (shiboken / "__init__.py").write_bytes(str(make_embedded.ROOT).encode())
+    assert make_embedded.build_pc_traces(tmp_path) == ["shiboken6/__init__.py"]  # a path of this PC is found
