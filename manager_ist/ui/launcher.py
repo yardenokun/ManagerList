@@ -31,13 +31,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from manager_ist import APP_NAME, excel, workspace
+from manager_ist import APP_NAME, db, excel, logic, workspace
 from manager_ist.repo import UserError
 from manager_ist.ui import widgets
 from manager_ist.ui.app import COLORS, icon, resource_path, theme_name, toggle_theme
 from manager_ist.ui.widgets import LtrLabel, LtrLineEdit, ltr
 
 PATH_ROLE = Qt.ItemDataRole.UserRole
+BACKUP_FILTER = "קובצי גיבוי (*.db)"
 
 
 def _confirm_warnings(parent: QWidget, path: str, question: str) -> bool:
@@ -53,10 +54,13 @@ def _confirm_warnings(parent: QWidget, path: str, question: str) -> bool:
 class CreateDialog(QDialog):
     """Parent folder and name of a new workspace. Problems are shown inside the dialog, which stays open."""
 
+    TITLE, ACTION = "יצירת מנהל משימות חדש", "יצירה"
+    QUESTION = "ליצור את סביבת העבודה כאן בכל זאת?"  # asked when the place is a network or cloud folder
+
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowMinMaxButtonsHint)
-        self.setWindowTitle("יצירת מנהל משימות חדש")
+        self.setWindowTitle(self.TITLE)
         self.setMinimumWidth(580)
         self.created: workspace.Workspace | None = None  # set when the workspace was created
         self.folder = LtrLineEdit(workspace.safe_start_dir(None))
@@ -79,7 +83,7 @@ class CreateDialog(QDialog):
         form.addRow("שם סביבת העבודה:", self.name)
         form.addRow("תיווצר בתיקייה:", self.target)
         buttons = QDialogButtonBox()
-        create = buttons.addButton("יצירה", QDialogButtonBox.ButtonRole.AcceptRole)
+        create = buttons.addButton(self.ACTION, QDialogButtonBox.ButtonRole.AcceptRole)
         create.setObjectName("primary")
         create.setDefault(True)
         buttons.addButton("ביטול", QDialogButtonBox.ButtonRole.RejectRole)
@@ -111,22 +115,26 @@ class CreateDialog(QDialog):
         if not folder or not name:
             self._show_problem("יש לבחור תיקיית אב ולהזין שם לסביבת העבודה")
             return
-        if not _confirm_warnings(self, os.path.join(folder, name), "ליצור את סביבת העבודה כאן בכל זאת?"):
+        if not _confirm_warnings(self, os.path.join(folder, name), self.QUESTION):
             return
         try:
             # the file-system questions about the chosen place (a dead network drive can take minutes) go to a
-            # worker thread; the dialog stays painted. Only then the (fast) creation itself runs here.
+            # worker thread; the dialog stays painted. Only then the creation itself runs.
             checked = widgets.run_and_wait(self, workspace.check_new_workspace, folder, name)
-            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-            try:
-                self.created = workspace.create_workspace(folder, name, checked)
-            finally:
-                QApplication.restoreOverrideCursor()
+            self.created = self._make(folder, name, checked)
         except UserError as e:
             self._show_problem(str(e))
             return
         self._create_workbook()
         super().accept()
+
+    def _make(self, folder: str, name: str, checked: tuple) -> workspace.Workspace:
+        """Creates and opens the new workspace (the quick work of a new, empty database, here on the GUI thread)."""
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            return workspace.create_workspace(folder, name, checked)
+        finally:
+            QApplication.restoreOverrideCursor()
 
     def _create_workbook(self) -> None:
         """The new workspace gets its (still empty) Excel workbook at once. The folder is new or was empty, so no
@@ -144,6 +152,76 @@ class CreateDialog(QDialog):
     def _show_problem(self, text: str) -> None:
         self.problem.setText(text)
         self.problem.show()
+
+
+class RestoreDialog(CreateDialog):
+    """Restore from a backup: what the file holds, then the parent folder and the name of the NEW workspace.
+
+    Reading, copying and checking the backup run in a worker thread. The backup, and the workspace it came from,
+    are never changed: the new workspace is a copy in a new folder.
+    """
+
+    TITLE, ACTION = "שחזור מגיבוי", "שחזור"
+    QUESTION = "לשחזר את סביבת העבודה כאן בכל זאת?"
+
+    def __init__(self, backup: workspace.BackupInfo, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.backup = backup
+        self.name.setText(logic.safe_folder_name(f"{backup.name} משוחזר", 80))
+        self.layout().insertWidget(0, self._summary())
+
+    def _summary(self) -> QWidget:
+        """The card that says what the backup holds (the user's own text is shown as typed)."""
+        backup = self.backup
+        tasks = "אין משימות" if not backup.tasks else "משימה אחת" if backup.tasks == 1 else f"{backup.tasks} משימות"
+        if backup.archived:
+            tasks += f", מהן {backup.archived} בארכיון"
+        details = [
+            ("קובץ הגיבוי:", LtrLabel(str(backup.path))),
+            ("השם בגיבוי:", self._value(backup.name or "ללא שם")),
+            ("מספר משימות:", self._value(tasks)),
+            ("תאריך הקובץ:", self._value(f"‏{backup.modified:%d/%m/%Y %H:%M}")),
+        ]
+        note = "תיווצר סביבת עבודה חדשה בתיקייה חדשה, עם עותק של הגיבוי. הגיבוי עצמו וסביבת העבודה שממנה נלקח לא ישתנו."
+        if backup.version < db.USER_VERSION:
+            details.append(("גרסת מבנה:", self._value(f"{backup.version} (הנוכחית: {db.USER_VERSION})")))
+            note += (
+                " גרסת המבנה של הגיבוי ישנה, ולכן היא תעודכן כשסביבת העבודה החדשה תיפתח; עותק של המצב הקודם יישמר "
+                "בתיקיית backups שלה."
+            )
+        form = QFormLayout()
+        form.setSpacing(8)
+        for label, value in details:
+            form.addRow(label, value)
+        note = QLabel(note)
+        note.setObjectName("muted")
+        note.setWordWrap(True)
+        card = QFrame()
+        card.setObjectName("card")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.addLayout(form)
+        layout.addWidget(note)
+        return card
+
+    @staticmethod
+    def _value(text: str) -> QLabel:
+        label = QLabel(widgets.one_line(text))
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setWordWrap(True)
+        label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignAbsolute | Qt.AlignmentFlag.AlignVCenter)
+        return label
+
+    def _make(self, folder: str, name: str, checked: tuple) -> workspace.Workspace:
+        widgets.run_and_wait(self, workspace.restore_backup, self.backup.path, checked)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            return workspace.open_restored(checked)
+        finally:
+            QApplication.restoreOverrideCursor()
+
+    def _create_workbook(self) -> None:
+        """A restored workspace gets no empty workbook (it would not match the tasks): "רענון חוברת העבודה" makes it."""
 
 
 def _recent_row(entry: dict, on_remove) -> QWidget:
@@ -281,8 +359,9 @@ class LauncherWindow(QWidget):
         layout.addWidget(heading)
         self.create_button = self._tile("יצירת מנהל משימות חדש", "folder-plus", self.create_workspace)
         self.open_button = self._tile("פתיחת מנהל משימות קיים", "folder-open", self.open_existing)
+        self.restore_button = self._tile("שחזור מגיבוי...", "restore", self.restore_backup)
         self.probe_button = self._tile("בדיקת תיקייה משותפת", "server", self.probe_folder)
-        for button in (self.create_button, self.open_button, self.probe_button):
+        for button in (self.create_button, self.open_button, self.restore_button, self.probe_button):
             layout.addWidget(button)
         layout.addStretch(1)
         return card
@@ -338,7 +417,7 @@ class LauncherWindow(QWidget):
         dark = self._theme == "dark"
         self.theme_button.setText("מצב בהיר" if dark else "מצב כהה")
         self.theme_button.setIcon(icon("sun" if dark else "moon", COLORS["muted"]))
-        for tile in (self.create_button, self.open_button, self.probe_button):
+        for tile in (self.create_button, self.open_button, self.restore_button, self.probe_button):
             tile.setIcon(icon(tile.property("icon_name"), COLORS["accent"]))
         self.reload_recents()  # the remove buttons of the rows
 
@@ -390,6 +469,26 @@ class LauncherWindow(QWidget):
         folder = widgets.pick_folder(self, "בחירת תיקיית סביבת עבודה")
         if folder:
             self._open_folder(folder)
+
+    def restore_backup(self) -> None:
+        """Choose a backup file, look into it (worker thread) and ask where the new workspace goes. The file dialog
+        starts in the backups folder of the last workspace: its path is only passed on as text (a network drive is
+        replaced by the user's folder, as in every dialog), the folder itself is not touched here."""
+        recents = workspace.load_recents()
+        start = os.path.join(recents[0]["path"], workspace.BACKUP_DIR) if recents else None
+        path = widgets.pick_open_file(self, "בחירת קובץ גיבוי", BACKUP_FILTER, start)
+        if not path:
+            return
+        try:
+            backup = widgets.run_and_wait(self, workspace.read_backup, path)
+        except UserError as e:
+            widgets.error(self, f"{e}\n\n{ltr(path)}")
+            return
+        dialog = RestoreDialog(backup, self)
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        dialog.deleteLater()  # a closed dialog is not kept as a hidden child of the launcher
+        if accepted:
+            self._opened(dialog.created)
 
     def probe_folder(self) -> None:
         """The shared-folder probe: it touches the file system only when the user runs it inside its own dialog."""

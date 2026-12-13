@@ -47,6 +47,7 @@ manager_ist/
   repo.py                     class Repo: all SQL
   workspace.py                workspace folder, backups, recents, path warnings
   excel.py                    xlsx export / workbook refresh / import parsing; the two templates (project, task list)
+  mailing.py                  the Outlook drafts: the text and HTML of a message, and the .eml writer (no Qt; section 6a)
   ui/app.py                   QApplication setup (RTL, Hebrew Qt strings), light theme, icons
   ui/widgets.py               message boxes, file pickers, date field, LTR label, worker thread
   ui/context.py               AppContext (workspace, repo, shared filters, cached rows)
@@ -63,6 +64,7 @@ manager_ist/
   ui/settings_page.py         SettingsPage (12 sections, behind an optional password lock screen)
   ui/settings_lists.py        the list editors the settings sections are made of
   ui/excel_ui.py              import wizard, export/refresh dialogs, the "הוספת משימה" menu (new task / upload a list / template)
+  ui/mail_ui.py               "שליחת משימה ב־Outlook...": builds the draft in a worker thread and opens it (section 6a)
   ui/probe_dialog.py          the "בדיקת תיקייה משותפת" dialog: runs probe.run in a worker thread (section 9)
   ui/main_window.py           MainWindow: right sidebar, header, page stack
 tools/make_demo_workspace.py  dev tool: builds a clearly-marked FICTIONAL demo workspace (not shipped, not in the UI)
@@ -275,6 +277,15 @@ check_workspace(folder: str) -> None                         # ALL validation (f
 open_workspace(folder: str) -> Workspace                     # check_workspace + connect (GUI thread); never creates a database;
                                                              # an older database is copied and upgraded first (ws.upgraded)
 backup_now(ws) -> Path ; list_backups(ws) -> list[Path]
+read_backup(path) -> BackupInfo(path, name, tasks, archived, version, modified)   # restore, step 1 (worker thread): looks into a
+                                                             # backup through db.connect_readonly (writes nothing, leaves no side file);
+                                                             # Hebrew UserError for a missing, foreign, newer or damaged file
+restore_backup(backup, checked) -> None                      # restore, step 2 (worker thread): a COPY of the backup (SQLite backup API from a
+                                                             # read-only connection) into `workspace.db.creating` of the folder from
+                                                             # check_new_workspace, checked against the backup, then renamed to workspace.db;
+                                                             # a failure removes only what this call made
+open_restored(checked) -> Workspace                          # restore, step 3 (GUI thread): open_workspace of the new folder (an older schema
+                                                             # is upgraded, with the usual copy in the NEW backups folder)
 path_warnings(path: str) -> list[str]   # Hebrew, lexical only (no I/O): UNC/network share, mapped network drive
                                         # (GetDriveTypeW), OneDrive/Dropbox/Google Drive/iCloud folder names
 safe_start_dir(preferred: str | None) -> str   # local folder to start file dialogs in (user profile if unsure)
@@ -327,6 +338,26 @@ Network/sync paths: warn with a confirmation (default = cancel); never silently 
 - Read workbooks with `read_only=True, data_only=True`; parse in a worker thread; commit on the GUI thread.
 - The steps column of an export lists the steps only (✓ before a done one): catalog folders and catalog entries are not
   exported, so an imported task has typed steps without a "?" explanation.
+
+## 6a. Outlook drafts (`mailing.py` + `ui/mail_ui.py`) and restore from a backup
+- "שליחת משימה ב־Outlook..." (context menu of the task table; `mail_ui.send_tasks_dialog(ctx, parent, rows)`, and
+  `send_today_dialog(ctx, parent, due, fillers, day)` for the list of today) writes a draft as an RFC 5322 `.eml` file
+  with `X-Unsent: 1` and an empty `To:` into a NEW file `Manager-ist-<time>-<n>.eml` in the user's temp folder, then opens
+  it with `QDesktopServices.openUrl` (Windows hands it to the default mail program, where it shows as a draft to
+  complete and send). No COM, no `mailto:`, no network or process code: `mailing.py` is plain functions that write the
+  bytes by hand (UTF-8 subject as RFC 2047 encoded words of at most 75 characters, `multipart/mixed` holding
+  `multipart/alternative` (plain text + HTML with `dir="rtl"`) and the Excel attachment, all base64, CRLF line ends).
+  The attachment is the same workbook as "ייצוא ל־Excel...", built in memory (`excel.tasks_workbook_bytes`). Files in the
+  temp folder are never deleted by the program. The format was checked with a strict parser of our own and with the
+  standard library `email` package in the tests; **opening the draft in a real Outlook was NOT verified** (none was
+  available), so check it on a PC that has Outlook.
+- Restore from a backup (launcher tile "שחזור מגיבוי..." -> `launcher.RestoreDialog`): pick a `.db` backup (the dialog
+  starts in the `backups` folder of the last workspace, computed from the remembered text only after the click), the
+  dialog shows the name, the number of tasks, the file date and the schema version when it is older; then the parent
+  folder and the name of a NEW workspace (the same checks and warnings as creation). The backup and the workspace it came
+  from are never changed. The new workspace is named what the user chose (`workspace_name` is the only value changed in
+  the copy), it has no Excel workbook until "רענון חוברת העבודה". `db.connect_readonly` / `db.is_intact(path,
+  readonly=True)` are the read-only way into a file that is not ours to modify.
 
 ## 7. UI rules
 - Two themes, light (the default, the spec's "initial default") and dark grey, chosen with the sidebar button

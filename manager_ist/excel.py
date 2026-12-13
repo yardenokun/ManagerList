@@ -1,8 +1,8 @@
 """Excel files: exporting tasks, refreshing the workspace workbook, the two import templates, and importing.
 
-No Qt in this module. `write_tasks_workbook`, `refresh_workbook`, `write_project_template`, `write_tasks_template`
-and `read_workbook` only touch files and may run in a worker thread; `export_rows`, `validate_rows` and
-`commit_import` use the repository and belong on the GUI thread.
+No Qt in this module. `write_tasks_workbook`, `tasks_workbook_bytes`, `refresh_workbook`, `write_project_template`,
+`write_tasks_template` and `read_workbook` only touch files and may run in a worker thread; `export_rows`,
+`validate_rows` and `commit_import` use the repository and belong on the GUI thread.
 
 Import flow: read_workbook -> auto_map (the user may change the mapping) -> validate_rows (nothing is written) ->
 the user approves the preview -> commit_import (one transaction; existing tasks are never changed).
@@ -11,6 +11,7 @@ the user approves the preview -> commit_import (one transaction; existing tasks 
 from __future__ import annotations
 
 import contextlib
+import io
 import os
 import re
 import zipfile
@@ -208,11 +209,7 @@ def _save(wb: Workbook, path: Path | str) -> None:
             partial.unlink(missing_ok=True)
 
 
-def write_tasks_workbook(path: Path | str, rows: list[dict]) -> None:
-    """Write the sheets 'משימות' and 'סיכום'. Pure file work, safe in a worker thread.
-
-    Raises WorkbookLocked when the target cannot be replaced (open in Excel); the old file is then untouched.
-    """
+def _tasks_workbook(rows: list[dict]) -> Workbook:
     from openpyxl import Workbook
 
     wb = Workbook()
@@ -220,7 +217,23 @@ def write_tasks_workbook(path: Path | str, rows: list[dict]) -> None:
     wb.active.title = TASKS_SHEET
     _fill_table(wb.active, TASK_COLUMNS, rows)
     _fill_summary(wb.create_sheet(SUMMARY_SHEET), rows)
-    _save(wb, path)
+    return wb
+
+
+def write_tasks_workbook(path: Path | str, rows: list[dict]) -> None:
+    """Write the sheets 'משימות' and 'סיכום'. Pure file work, safe in a worker thread.
+
+    Raises WorkbookLocked when the target cannot be replaced (open in Excel); the old file is then untouched.
+    """
+    _save(_tasks_workbook(rows), path)
+
+
+def tasks_workbook_bytes(rows: list[dict]) -> bytes:
+    """The very workbook `write_tasks_workbook` writes, as the bytes of the file, for a message attachment (the
+    receiver can import it). Writes no file; safe in a worker thread."""
+    buffer = io.BytesIO()
+    _tasks_workbook(rows).save(buffer)
+    return buffer.getvalue()
 
 
 def _signature(path: Path) -> str | None:

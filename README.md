@@ -282,6 +282,7 @@ manager_ist/db.py              SQLite schema and connection
 manager_ist/repo.py            all reads and writes; Hebrew UserError messages
 manager_ist/workspace.py       workspace folder, backups, recents, path warnings
 manager_ist/excel.py           workbook export / import (no Qt)
+manager_ist/mailing.py         the text, HTML and .eml file of an Outlook draft (no Qt)
 manager_ist/catalog.py         the guide of a task type: stages, folders and their explanations (no Qt)
 manager_ist/folders.py         the numbered folders of a task, their explanation files, reading an existing project folder (no Qt)
 manager_ist/formats.py         the formats library next to workspace.db and the .docx writer of its starter files (no Qt)
@@ -299,9 +300,21 @@ packaging/                     PyInstaller spec (the exe and the folder), bundle
 
 ## Restoring a backup
 
-A backup is a complete database file in `<workspace>\backups\workspace-YYYYMMDD-HHMMSS.db`. To use one: create a new
-folder, copy the backup file into it, rename the copy to `workspace.db`, then open that folder from the launcher.
-(The program never replaces a database by itself.)
+A backup is a complete database file in `<workspace>\backups\workspace-YYYYMMDD-HHMMSS.db`. To use one, press "שחזור
+מגיבוי..." on the first screen, choose the backup file (the dialog starts in the `backups` folder of the last workspace),
+check what the window says about it (name, number of tasks, date, and the schema version if it is older) and choose the
+parent folder and the name of the NEW workspace. The program makes a copy there and opens it. The backup, and the workspace it
+came from, are not changed, and the program never replaces a database by itself. A damaged file, a file of another
+program and a backup made by a newer version of the program are refused with an explanation. A restored workspace has
+no Excel workbook until "רענון חוברת העבודה" is pressed.
+
+## Sending a task by Outlook
+
+Right mouse button on a task (or tasks) in the task list > "שליחת משימה ב־Outlook...". The program writes a draft
+message (an `.eml` file in the temp folder, with the task details in the text and the same tasks as an Excel file
+attached) and opens it with the program Windows uses for such files; the draft has no recipient, so complete it and press
+send. The program itself sends nothing and does not connect to Outlook or to the network. **Not verified:** opening the
+draft in a real Outlook (none was available while building); files in the temp folder are not deleted by the program.
 
 ## Known limitations (Phase 1)
 

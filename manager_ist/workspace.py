@@ -16,6 +16,7 @@ import re
 import shutil
 import sqlite3
 import sys
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
 
@@ -248,8 +249,8 @@ def check_workspace(folder: str) -> None:
         raise UserError(_CANNOT_OPEN) from e
     if not intact:
         raise UserError(
-            "מסד הנתונים פגום. ניתן לשחזר גיבוי: להעתיק קובץ מתיקיית backups לתיקייה חדשה "
-            "ולשנות את שמו ל־workspace.db"
+            "מסד הנתונים פגום. ניתן לשחזר מגיבוי: במסך הפתיחה בוחרים ב״שחזור מגיבוי...״ "
+            "ובאחד הקבצים שבתיקיית backups"
         )
 
 
@@ -345,6 +346,126 @@ def backup_now(ws: Workspace) -> Path:
         with contextlib.suppress(OSError):
             old.unlink()
     return target
+
+
+# --------------------------------------------------------------------------------------------------
+# Restoring a backup into a NEW workspace folder. The backup file and the workspace it came from are never touched.
+# --------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class BackupInfo:
+    """What a backup file holds, as read by read_backup."""
+
+    path: Path
+    name: str  # the workspace name stored in it
+    tasks: int  # all its tasks, archived ones too
+    archived: int  # how many of them are archived
+    version: int  # its schema version; below db.USER_VERSION it is upgraded when the restored workspace opens
+    modified: datetime  # when the file was last written
+
+
+def read_backup(path: Path | str) -> BackupInfo:
+    """Look into a backup file, read-only, and say what it holds. Writes nothing and leaves no file beside it.
+
+    Raises a Hebrew UserError for a file that is missing, unreadable, not a SQLite database, a database of another
+    program, one made by a newer version of this program, or damaged (SQLite's quick_check). A file that fails
+    for another reason (locked by another program, no permission) is not called damaged. Safe in a worker thread.
+    """
+    path = Path(path)
+    try:
+        if not path.is_file():
+            raise UserError("הקובץ לא נמצא")
+        modified = datetime.fromtimestamp(path.stat().st_mtime)
+        header = db.read_header(path)
+    except PermissionError as e:
+        raise UserError("אין הרשאה לקרוא את הקובץ") from e
+    except OSError as e:
+        raise UserError("לא ניתן לקרוא את הקובץ. ייתכן שהכונן אינו זמין") from e
+    if header is None:
+        raise UserError("הקובץ אינו גיבוי תקין (אינו מסד נתונים של SQLite או שהוא פגום)")
+    application_id, version = header
+    if application_id != db.APPLICATION_ID or version < 1:
+        raise UserError(f"הקובץ שייך לתוכנה אחרת ולא ל{APP_NAME}")
+    if version > db.USER_VERSION:
+        raise UserError("הגיבוי נוצר בגרסה חדשה יותר של התוכנה. יש להשתמש בגרסה עדכנית כדי לשחזר ממנו")
+    try:
+        if not db.is_intact(path, readonly=True):
+            raise UserError("קובץ הגיבוי פגום ואי אפשר לשחזר ממנו. נסו גיבוי אחר מתיקיית backups")
+        conn = db.connect_readonly(path)
+        try:
+            row = conn.execute("SELECT value FROM setting WHERE key = 'workspace_name'").fetchone()
+            tasks, archived = conn.execute("SELECT COUNT(*), COUNT(archived_at) FROM task").fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error as e:  # not evidence of damage: the file may be locked, or the drive gone
+        raise UserError("לא ניתן לקרוא את קובץ הגיבוי. ייתכן שהוא נעול על ידי תוכנה אחרת או שהכונן אינו זמין") from e
+    return BackupInfo(path, row["value"] if row else "", tasks, archived, version, modified)
+
+
+def restore_backup(backup: Path | str, checked: tuple[str, Path, bool]) -> None:
+    """Put a COPY of `backup` into the new workspace folder `checked` (the result of check_new_workspace) as
+    workspace.db, named after the folder, and make its backups folder. Open the result with open_restored.
+
+    The backup is read through a read-only connection (SQLite's backup API), so it is not changed in any way. The
+    copy is built in `workspace.db.creating`, checked like read_backup checks a file and compared with the backup
+    (version, tasks, archived tasks), and only then renamed into place; the rename fails rather than replace a
+    file. If anything fails, what this call made is removed again and nothing else: the half-built copy, a
+    backups folder it made, and the folder if it was new. Safe in a worker thread.
+    """
+    name, folder, existed = checked
+    info = read_backup(backup)  # what the user was shown may be old: look again before anything is made
+    building = folder / (DB_NAME + ".creating")
+    made_backups = not (folder / BACKUP_DIR).exists()
+    try:
+        folder.mkdir(exist_ok=True)
+        (folder / BACKUP_DIR).mkdir(exist_ok=True)
+        source = db.connect_readonly(backup)
+        try:
+            copy_conn = sqlite3.connect(building)
+            try:
+                source.backup(copy_conn)
+                if name != info.name:  # the new workspace is called what the user chose
+                    copy_conn.execute(
+                        "INSERT INTO setting (key, value) VALUES ('workspace_name', ?) "
+                        "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                        (name,),
+                    )
+                    copy_conn.commit()
+            finally:
+                copy_conn.close()
+        finally:
+            source.close()
+        copied = read_backup(building)
+        if (copied.version, copied.tasks, copied.archived) != (info.version, info.tasks, info.archived):
+            raise UserError("העותק שנוצר אינו זהה לגיבוי, ולכן לא נוצרה סביבת עבודה. נסו שוב או בחרו גיבוי אחר")
+        os.rename(building, folder / DB_NAME)
+    except (OSError, sqlite3.Error) as e:
+        _undo_restore(folder, existed, made_backups)
+        raise UserError("לא ניתן ליצור את סביבת העבודה במיקום שנבחר. ייתכן שאין הרשאה או מקום פנוי") from e
+    except BaseException:
+        _undo_restore(folder, existed, made_backups)
+        raise
+
+
+def _undo_restore(folder: Path, existed: bool, made_backups: bool) -> None:
+    """Remove what a failed restore_backup made, and only that: a file or folder that is not ours stays."""
+    with contextlib.suppress(OSError):
+        (folder / (DB_NAME + ".creating")).unlink(missing_ok=True)
+    for made, path in ((made_backups, folder / BACKUP_DIR), (not existed, folder)):
+        if made:
+            with contextlib.suppress(OSError):
+                path.rmdir()  # only when empty
+
+
+def open_restored(checked: tuple[str, Path, bool]) -> Workspace:
+    """Open the workspace that restore_backup made in `checked` (like open_workspace: an older database is copied
+    and upgraded first). If that fails, what the restore made is removed again. GUI thread."""
+    try:
+        return open_workspace(str(checked[1]))
+    except BaseException:
+        _undo_creation(checked[1], checked[2])
+        raise
 
 
 # --------------------------------------------------------------------------------------------------

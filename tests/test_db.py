@@ -382,6 +382,33 @@ def test_is_intact_does_not_create_a_missing_file_and_does_not_call_it_damaged(t
     assert list(tmp_path.iterdir()) == []
 
 
+def test_is_intact_can_look_at_a_file_read_only_and_leaves_nothing_beside_it(tmp_path):
+    db.create_database(tmp_path / "workspace.db", "x")
+    before = snapshot(tmp_path)
+    assert db.is_intact(tmp_path / "workspace.db", readonly=True)
+    assert snapshot(tmp_path) == before
+    data = bytearray((tmp_path / "workspace.db").read_bytes())
+    data[4096:8192] = b"\xff" * 4096
+    (tmp_path / "workspace.db").write_bytes(bytes(data))
+    assert not db.is_intact(tmp_path / "workspace.db", readonly=True)
+    with pytest.raises(sqlite3.OperationalError):  # a missing file is an error, never created
+        db.is_intact(tmp_path / "missing.db", readonly=True)
+    assert [p.name for p in tmp_path.iterdir()] == ["workspace.db"]
+
+
+def test_connect_readonly_reads_but_cannot_write(tmp_path):
+    db.create_database(tmp_path / "workspace.db", "x")
+    before = snapshot(tmp_path)
+    conn = db.connect_readonly(tmp_path / "workspace.db")
+    try:
+        assert conn.execute("SELECT value FROM setting WHERE key = 'workspace_name'").fetchone()["value"] == "x"
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            conn.execute("UPDATE setting SET value = 'y'")
+    finally:
+        conn.close()
+    assert snapshot(tmp_path) == before
+
+
 # ------------------------------------------------------------------------------------------ upgrading
 
 

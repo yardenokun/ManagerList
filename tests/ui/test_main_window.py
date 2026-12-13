@@ -141,7 +141,8 @@ def test_the_header_buttons_keep_their_width_after_a_theme_switch(window, ctx):
 def test_the_window_texts_are_hebrew_but_for_the_word_excel(window, latin_leftovers):
     assert latin_leftovers(window) == []
     menu_texts = [a.text() for a in window.add_button.menu().actions()]
-    assert [t for t in (text.replace("Excel", "") for text in menu_texts) if re.search("[A-Za-z]", t)] == []
+    allowed = [text.replace("Excel", "").replace("Outlook", "") for text in menu_texts]  # the product names
+    assert [t for t in allowed if re.search("[A-Za-z]", t)] == []
 
 
 # ------------------------------------------------------------------------------------------ the settings page
