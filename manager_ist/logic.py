@@ -259,6 +259,24 @@ def safe_folder_name(title: str, limit: int = 80) -> str:
     return f"_{name}" if name.split(".")[0].upper() in _RESERVED_NAMES else name
 
 
+def path_length(path: str) -> int:
+    """The length of `path` the way Windows counts it, in UTF-16 code units: a character outside the basic plane
+    (an emoji) is two, which len() does not say. A lone surrogate (Windows allows one in a name) counts as one."""
+    return len(path.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def relative_path(path: str | None) -> str:
+    """`path` as a clean relative Windows path ("a\\b\\c.docx"): slashes turned into backslashes, "." parts dropped.
+    "" when it is not one: empty, with a drive or a root, with a ".." part, or with a part Windows cannot name (a
+    ":" would be a drive or a data stream). Nothing is looked up on disk."""
+    text = (path or "").strip().replace("/", "\\")
+    text = ntpath.normpath(text) if text else ""
+    parts = text.split("\\")
+    if text in ("", ".") or ntpath.splitdrive(text)[0] or "" in parts or ".." in parts:
+        return ""
+    return "" if any(_FORBIDDEN_IN_NAMES.search(part) for part in parts) else text
+
+
 def clean_paths(paths: Iterable[str] | None) -> list[str]:
     """Locations of documents and folders as they are kept: stripped, blanks dropped, a location that is listed
     twice (ignoring letter case and the direction of slashes, as Windows does) kept once, in its first place.

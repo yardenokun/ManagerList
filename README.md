@@ -301,6 +301,7 @@ manager_ist/excel.py           workbook export / import (no Qt)
 manager_ist/catalog.py         the guide of a task type: stages, folders and their explanations (no Qt)
 manager_ist/folders.py         the numbered folders of a task, their explanation files, reading an existing project folder (no Qt)
 manager_ist/formats.py         the formats library next to workspace.db and the .docx writer of its starter files (no Qt)
+manager_ist/step_formats.py    the files and folders attached to the steps of a task type, copied into the formats library (no Qt)
 manager_ist/winfile.py         Win32 file calls for the probe (ctypes, worker threads only)
 manager_ist/probe.py           the four probe suites and the Hebrew report (no Qt)
 manager_ist/selftest.py        what the exe checks about itself

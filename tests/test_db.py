@@ -645,7 +645,7 @@ def test_upgrading_version_5_gives_the_schema_of_a_new_one_and_keeps_every_row(m
         row = old.execute("SELECT * FROM task WHERE id = ?", (task,)).fetchone()
         assert (row["recurrence_every"], row["recurrence_unit"]) == (None, None)
         row = old.execute("SELECT * FROM task_step WHERE id = ?", (step,)).fetchone()
-        assert (row["title"], row["done"], row["due_date"], row["done_date"]) == ("שלב", 1, None, None)
+        assert (row["title"], row["done"], row["due_date"], row["done_date"], row["type_step_id"]) == ("שלב", 1, None, None, None)
         row = old.execute("SELECT * FROM task_type_step").fetchone()
         assert (row["title"], row["mode"], row["folder_name"]) == ("שלב ברירת מחדל", "auto", "")
         assert old.execute("SELECT COUNT(*) FROM status WHERE recurring = 1").fetchone()[0] == 0
@@ -695,6 +695,27 @@ def test_the_version_6_columns_refuse_what_they_must(made, conn, make_version_5)
         target.execute("UPDATE task_step SET done = 1, done_date = '2026-07-02' WHERE id = ?", (step,))  # a done step has a day
         with pytest.raises(sqlite3.IntegrityError):  # a unit with people or units under it is not deleted by a stray DELETE
             target.execute("DELETE FROM org_unit WHERE id = ?", (unit,))
+    finally:
+        if target is not conn:
+            target.close()
+
+
+@pytest.mark.parametrize("made", ["new", "upgraded"])
+def test_a_step_made_from_a_default_step_keeps_a_link_that_is_cut_when_that_step_goes(made, conn, make_version_5):
+    target = conn if made == "new" else db.connect(make_version_5)
+    try:
+        db.upgrade(target)
+        task = add_task(target)
+        default = target.execute("INSERT INTO task_type_step (type_id, position, title) VALUES (1, 1, 'ש')").lastrowid
+        step = target.execute(
+            "INSERT INTO task_step (task_id, position, title, type_step_id) VALUES (?, 1, 'שלב', ?)", (task, default)
+        ).lastrowid
+        with pytest.raises(sqlite3.IntegrityError):  # no such default step
+            target.execute("INSERT INTO task_step (task_id, position, title, type_step_id) VALUES (?, 2, 'ת', 999)", (task,))
+        target.execute("DELETE FROM task_type_step WHERE id = ?", (default,))
+        row = target.execute("SELECT title, type_step_id FROM task_step WHERE id = ?", (step,)).fetchone()
+        assert tuple(row) == ("שלב", None)  # the step stays, only its link goes
+        assert target.execute("PRAGMA foreign_key_check").fetchall() == []
     finally:
         if target is not conn:
             target.close()
