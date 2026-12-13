@@ -8,7 +8,7 @@ import pytest
 from PySide6.QtWidgets import QMenu
 
 from manager_ist.repo import UserError
-from manager_ist.ui.settings_lists import ListEditor, usage_text
+from manager_ist.ui.settings_lists import CHOOSE_STATUS, ListEditor, usage_text
 
 
 def make_editor(ctx, qtbot, table: str, **kwargs) -> ListEditor:
@@ -229,10 +229,15 @@ def test_a_used_status_asks_where_its_tasks_go_and_cancelling_changes_nothing(ct
     assert name == "pick_one" and args[0] == "מחיקת סטטוס"
     assert 'יש משימה אחת שמשתמשת בסטטוס "ממתין לאישור"' in args[1] and "לאיזה סטטוס להעביר" in args[1]
     assert "ממתין לאישור" not in args[2] and kwargs["ok"] == "מחיקה והעברה"  # the choices are the other active ones
-    assert args[2] == [s["name"] for s in repo.list_items("status") if s["id"] != waiting]
+    assert args[2] == [CHOOSE_STATUS] + [s["name"] for s in repo.list_items("status") if s["id"] != waiting]
+    assert "אפשר להעביר לארכיון במקום" in args[1]
     assert repo.get_task(task)["status_id"] == waiting and "ממתין לאישור" in names(editor)
     assert [n for n, *_ in dialogs.calls] == ["pick_one"]  # no second question after a cancel
-    working = [s["name"] for s in repo.list_items("status") if s["id"] != waiting].index("בתהליך")
+    working = [s["name"] for s in repo.list_items("status") if s["id"] != waiting].index("בתהליך") + 1  # (+ the first entry)
+    dialogs.expect("pick_one", 0)  # Enter on the first entry (nothing chosen) deletes nothing
+    editor.delete_button.click()
+    qtbot.wait(10)
+    assert repo.get_task(task)["status_id"] == waiting and "ממתין לאישור" in names(editor)
     dialogs.expect("pick_one", working)
     editor.delete_button.click()
     qtbot.wait(10)

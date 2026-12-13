@@ -1008,23 +1008,25 @@ class Repo:
 
     def ensure_deletable(self, table: str, item_id: int) -> None:
         """Raises UserError when `delete_item` would refuse the item whatever else is chosen: it does not exist, it
-        is the last active status of kind done or not started, or it is a person who is a user of the organisation
-        (his place and code go first, in the organisation section). Lets a screen say so before it asks anything."""
+        is the last active status of kind done or not started, or it is a person who has a place in the organisation
+        (the tasks of a unit are found through its people: he leaves the unit first, in the organisation section).
+        Lets a screen say so before it asks anything."""
         if table not in (*LOOKUPS, "subtopic", "person"):
             raise ValueError(f"not a list that can be deleted from: {table}")
         self._require(table, item_id)
         if table == "status":
             self._keep_required_status(item_id, new_kind=None)
-        if table == "person" and self.conn.execute("SELECT role FROM person WHERE id = ?", (item_id,)).fetchone()[0]:
-            raise UserError('האדם הוא משתמש במבנה הארגוני. יש להסיר אותו קודם בסעיף "מבנה ארגוני ומשתמשים"')
+        if table == "person" and self.conn.execute("SELECT unit_id FROM person WHERE id = ?", (item_id,)).fetchone()[0]:
+            raise UserError('האדם משויך ליחידה במבנה הארגוני. יש להוציא אותו קודם מהיחידה בסעיף "מבנה ארגוני ומשתמשים"')
 
     def _replacement_status(self, status_id: int, replacement_id: int | None) -> dict:
         """The active status (a row of the table) that the tasks of a deleted status move to; UserError when none."""
         if replacement_id is None:
             raise UserError("הסטטוס בשימוש. יש לבחור סטטוס אחר שאליו יועברו המשימות")
         found = self.conn.execute(
-            "SELECT id, kind FROM status WHERE id = ? AND archived = 0 AND id <> ?", (replacement_id, status_id)
+            "SELECT id, kind FROM status WHERE id = ? AND archived = 0 AND recurring = 0 AND id <> ?",
+            (replacement_id, status_id),  # (a recurring status needs a cycle that the moved tasks do not have)
         ).fetchone()
         if found is None:
-            raise UserError("הסטטוס שנבחר אינו פעיל או שאינו קיים. יש לבחור סטטוס אחר")
+            raise UserError("הסטטוס שנבחר אינו פעיל, הוא מחזורי או שאינו קיים. יש לבחור סטטוס אחר")
         return dict(found)

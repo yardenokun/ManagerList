@@ -46,6 +46,7 @@ MIN_COLUMN = 100  # no column of a list shrinks below this; the table scrolls si
 USAGE_WIDTH = 150  # 'בשימוש ב־13 משימות' with its cell padding
 COMBO_PADDING = 60  # drop-down arrow, combo padding and border, plus the table cell padding around it
 DELETE_TEXT = "מחיקה..."  # the tool button and the menu item that delete the selected item
+CHOOSE_STATUS = "בחירת סטטוס..."  # the first entry of the status question: Enter there deletes nothing
 HINT = "לחיצה כפולה על שם מאפשרת לשנות אותו. כל שינוי נשמר מיד."
 EMPTY_HINT = "אין עדיין פריטים ברשימה. אפשר להוסיף את הראשון בשדה שמעל הטבלה."
 NO_SUBJECT_HINT = "יש לבחור נושא כדי לערוך את תתי־הנושאים שלו."
@@ -538,17 +539,18 @@ class ListEditor(QWidget):
 
     def _status_to_move_to(self, item: dict, used: int) -> int | None:
         """The id of the active status that the tasks of the deleted status move to; None when cancelled."""
-        others = [s for s in self.repo.list_items("status") if s["id"] != item["id"]]
+        others = [s for s in self.repo.list_items("status") if s["id"] != item["id"] and not s["recurring"]]
         if not others:
             raise UserError("אין סטטוס פעיל אחר שאליו אפשר להעביר את המשימות")
         what = f'בסטטוס "{item["name"]}"'
         index = widgets.pick_one(
             self, "מחיקת סטטוס",
             f"{tasks_using(used, what)}. משימה חייבת להיות בסטטוס.\n"
-            "הסטטוס יימחק לצמיתות, ואי אפשר לבטל את המחיקה.\n\nלאיזה סטטוס להעביר את המשימות?",
-            [s["name"] for s in others], ok="מחיקה והעברה",
+            "הסטטוס יימחק לצמיתות, ואי אפשר לבטל את המחיקה. אפשר להעביר לארכיון במקום: הוא יישאר במשימות הקיימות.\n\n"
+            "לאיזה סטטוס להעביר את המשימות?",
+            [CHOOSE_STATUS, *(s["name"] for s in others)], ok="מחיקה והעברה",
         )  # fmt: skip
-        return None if index is None else others[index]["id"]
+        return None if not index else others[index - 1]["id"]  # Enter on the first entry must not delete anything
 
     def _delete_question(self, item: dict, used: int) -> str:
         """What goes with the item, in words: the tasks that lose it and whatever else is deleted with it."""
@@ -565,6 +567,9 @@ class ListEditor(QWidget):
                 lines.append(f"יימחקו גם {steps} שלבי ברירת המחדל שלו. קבצי הפורמטים שהועתקו אינם נמחקים.")
         elif self.source == "person" and used:
             lines.append("האדם יוסר גם מהמשתתפים הנוספים של המשימות.")
+            lines.append("בכל משימה שהוא האחראי עליה יידרש אחראי חדש לפני השמירה.")
+        if used and self.source in ("priority", "task_type"):
+            lines.append("בכל משימה כזאת יידרש ערך חדש לפני שאפשר יהיה לשמור אותה בטופס המשימה.")
         kept = "הפריט יישאר במשימות הקיימות" if used else "הפריט יישאר ברשימה"
         lines.append(f"אי אפשר לבטל את המחיקה. אפשר להעביר לארכיון במקום: {kept}, ולא יוצע לבחירה חדשה.")
         return "\n".join(lines)
