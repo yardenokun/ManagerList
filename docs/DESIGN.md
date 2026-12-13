@@ -43,6 +43,8 @@ manager_ist/
                               (no Qt, no sqlite; section 10)
   formats.py                  the formats library (starter .docx files, the folder next to workspace.db) and the .docx
                               writer (no Qt; section 10)
+  step_formats.py             the formats and examples attached to the steps of a task type: copying them into the
+                              formats library, what an attached file or folder holds (no Qt; section 10)
   db.py                       schema, create/connect/header check, default data
   repo.py                     class Repo: all SQL
   workspace.py                workspace folder, backups, recents, path warnings
@@ -234,12 +236,16 @@ list_subtopics(subject_id=None, include_archived=False) -> list[dict];  add_subt
 update_subtopic(item_id, **fields);  set_subtopic_archived(item_id, flag);  move_subtopic(item_id, delta)
 list_people(include_archived=False) -> list[dict]   # id, name, archived
 add_person(name) -> int;  update_person(item_id, name);  set_person_archived(item_id, flag)
-type_steps(type_id) -> list[str];  set_type_steps(type_id, titles: list[str])   # replaces the default list
+type_steps(type_id) -> list[str];  set_type_steps(type_id, titles: list[str])   # replaces the default list (a step whose title stays is kept)
+type_step_rows(type_id) -> list[dict]       # {"id","title","mode" auto|suggested,"folder_name","formats": [{"id","rel_path"}]}
+set_type_step_rows(type_id, rows) -> list[int]   # saves IN PLACE: a row with the "id" of a step keeps it (and its formats)
+steps_for_new_task(type_id) -> (automatic rows, suggested rows)
+add_step_format(type_step_id, rel_path) -> int;  remove_step_format(format_id)   # only the row: files are never deleted
 usage_count(table, item_id) -> int               # tasks that reference it (UI warns before archiving)
 # tasks
 all_tasks(today: date, warn_days: int | None = None) -> list[logic.TaskRow]   # every task incl. archived, derived fields set
 get_task(task_id) -> dict      # task columns + "participants": [person ids]
-                               # + "steps": [{"id","title","done","documents","kind","ref"}]
+                               # + "steps": [{"id","title","done","documents","kind","ref","type_step_id"}]
 save_task(data: dict, participants: list[int], steps: list[dict]) -> int   # insert when data has no "id", else update
                                # steps: [{"title": str, "done": bool, "documents": [path, ...], "kind": "step"|"folder",
                                # "ref": str}] in display order (replaces the task's steps and their documents;
@@ -596,3 +602,34 @@ worker waiting for the SMB timeout (never the window).
 
 **Not verified.** A real file server or SMB share, a OneDrive folder, a path near 260 characters on Windows 10, and Word opening
 every starter file (one was opened in Word 16 on the development PC). The explanations are drafts written from the guide.
+
+**Steps of a task type with folders and formats (owner's request of 2026-12-13, section 4 of `docs/OWNER_REQUESTS.md`;
+`step_formats.py`, `folders.plan_type_steps`, and the `type_step_*` methods of the repository; the screens come later).**
+A default step of a task type has a `mode` (`auto`: every new task of the type gets it, as before; `suggested`: it is only offered
+and the user picks), a `folder_name` ("" = none; at most 60 letters, a name Windows can use, otherwise a UserError) and attached
+formats: files and folders chosen on the owner's PC, which `step_formats.attach` COPIES into
+`<workspace>\פורמטים\<type name>\<step title>\` (so they travel with the workspace; whoever cannot open the workspace sees nothing)
+and returns their path relative to the library, which `add_step_format` stores (`type_step_format.rel_path`). The copy is the slow
+part, so it runs in a worker thread and the row is written afterwards on the GUI thread. Rules of the copy: exclusive create, so
+nothing is overwritten (a taken name becomes `name-2.ext`, `folder-2`); a copy that fails half way is removed again (it is the
+call's own), and then nothing was attached; the library is made first (with its starter files) if it is not there, but not for
+an attach that is refused; only plain files and folders are copied, a link (symlink or junction) or any other kind of item
+refuses the whole item, also one inside a folder; an item inside the library, or that holds it, is refused; at most 2000 files
+and 500 MB per attached item; no path in the library may pass 259 characters (UTF-16 units); `.hidden`, `~$x`, `desktop.ini`,
+`Thumbs.db` inside a folder are left out; a folder with no file in it is refused (only files are made, with their folders as
+needed). Removing a format, a step, or a whole type deletes rows only (`ON DELETE CASCADE`): the copied files stay.
+
+`repo.save_task` keeps, per step, `type_step_id` (a column `task_step.type_step_id REFERENCES task_type_step ON DELETE SET NULL`,
+added to the shared version 6): the default step the task step came from. It is a column and not a prefix of `task_step.ref`
+because a deleted default step must cut the link by itself (SQLite hands the same id out again) and `ref` is the catalog entry
+for every other code. `save_task` drops an id that does not exist. The folder question is only asked for a step with a
+`folder_name` or formats (`folders.type_step_folder(row)` is the name offered, "" for no question).
+
+The folder of a task is made by the SAME machinery as the guide's: `folders.plan_type_steps(task_folder, steps, library)` returns
+`Item`s (the task folder first, index -1; then one per step with `Item.attached` = the relative paths, `Item.source` = the
+library), `look()` shows the preview (`adds` are the files that would be added, a file inside an attached folder as
+`folder\file`) and `create()` makes the folders and copies the files, never overwriting, merging into a folder that exists
+(only what is missing is added), never raising: an attached item that is not there any more, is not a plain file or folder or is
+over the limits comes back in `Outcome.refused` as `name (reason)` and the rest is still copied; a file whose path would pass 259
+characters is an `error` of its item. A path from the database that is not a clean relative one (`logic.relative_path`: no
+drive, no root, no `..`, no `:`) is refused the same way and never read. These folders get no explanation file.

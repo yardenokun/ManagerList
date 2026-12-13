@@ -8,6 +8,9 @@ are reused, files are created with exclusive-create mode, and the one thing that
 that this very call created and could not finish. Known and accepted: a hard kill in the middle of a copy can leave a
 truncated file that later runs take for a file that is already there, and two steps may be planned the same path.
 
+The folders of the steps of a task type (plan_type_steps) use the same look() and create(): they hold the files and
+folders that were attached to the step in the formats library (step_formats.py), copied as they are, with what is in them.
+
 Every Hebrew message made here shows each path, file name and system message as a left-to-right run (_ltr), so the
 screens that show them must not wrap them again.
 """
@@ -23,15 +26,15 @@ import stat
 from collections.abc import Callable
 from typing import NamedTuple
 
-from manager_ist import APP_NAME, catalog, logic
+from manager_ist import APP_NAME, catalog, logic, step_formats
 
 README_STAGE = "הסבר על השלב.txt"  # the explanation file of a step
 README_FOLDER = "הסבר על התיקייה.txt"  # the explanation file of a cross-cutting folder
 # A longer folder path is refused: Windows stops at 260 and the files inside need room. Lengths are counted in
-# UTF-16 code units, as Windows does (see _length).
+# UTF-16 code units, as Windows does (see logic.path_length). A file is not made when its own full path is longer
+# than step_formats.MAX_FILE_PATH (259: 260 is the limit with the final NUL).
 MAX_PATH = 230
 
-_MAX_FILE_PATH = 259  # no file is made when its own full path is longer (260 is the limit with the final NUL)
 _MAX_FILES = 100  # formats copied into one folder
 _MAX_BYTES = 50 * 1024 * 1024  # the largest format file that is copied
 _RLM = "\u200f"  # makes a line right-to-left in Notepad, also a line that starts with an English abbreviation
@@ -45,7 +48,6 @@ _LEADING_NUMBER = re.compile(r"[0-9]+[\s._-]+")
 _NUMBERED_FOLDER = re.compile(r"([0-9]{1,3})(?![.-][0-9])[\s._-]+(.*\S)")
 # What a file name ends with (".docx"; not "v1.2"). Only a guess, for a linked path that is not on the disk to ask.
 _FILE_EXTENSION = re.compile(r"\.[0-9]*[A-Za-z][A-Za-z0-9]{0,4}$")
-_JUNK = ("desktop.ini", "thumbs.db")
 
 
 class Item(NamedTuple):
@@ -56,6 +58,8 @@ class Item(NamedTuple):
     readme: str  # the name of the explanation file; "" = none (project folder, step typed by hand)
     readme_text: str  # its full text; "" when there is no explanation file
     source: str  # the formats folder to copy files from; "" = none; it may not exist
+    attached: tuple[str, ...] = ()  # a step of a task type with formats attached to it: then `source` is the
+    # formats library, and these are the paths (relative to it) of the files and folders to copy, with all they hold
 
 
 class Look(NamedTuple):
@@ -71,7 +75,8 @@ class Outcome(NamedTuple):
     index: int  # Item.index
     path: str
     ready: bool  # the folder is there after the call: made now, or it already was a folder
-    refused: tuple[str, ...]  # "name (reason)" of the formats not copied because of the limits; not an error
+    refused: tuple[str, ...]  # "name (reason)" of the formats not copied (over the limits; for a task type: also an
+    # attached item that is missing or not a plain file or folder); not an error
     error: str  # "" or a Hebrew message with the system's text (the first problem and how many more); the
     # folder is then not there (ready is False) or some of its files are missing
 
@@ -100,12 +105,6 @@ def _ltr(text: object) -> str:
     sentence (display only). The same as `ui.widgets.ltr` (an embedding padded with right-to-left marks, never the
     isolate characters: see there), which this Qt-free module cannot import."""
     return f"{_RLM}{_LRE}{str(text).translate(_BIDI_CONTROLS)}{_PDF}{_RLM}"
-
-
-def _length(path: str) -> int:
-    """The length of `path` the way Windows counts it, in UTF-16 code units: a character outside the basic plane
-    (an emoji) is two, which len() does not say. A lone surrogate (Windows allows one in a name) counts as one."""
-    return len(path.encode("utf-16-le", "surrogatepass")) // 2
 
 
 def _bare(title: str) -> str:
@@ -202,6 +201,16 @@ def _formats_folder(library: str, type_name: str, folder: str) -> str:
     return ntpath.join(library, type_folder, folder) if library.strip() and type_folder and folder else ""
 
 
+def _project_path(project_folder: str) -> str:
+    """The normalised full path of the project folder; a Hebrew ValueError when it is blank or not a full path."""
+    path = ntpath.normpath(project_folder.strip()) if project_folder.strip() else ""
+    drive, rest = ntpath.splitdrive(path)
+    if not (drive and rest[:1] == "\\" and ntpath.basename(path)):
+        example = _ltr(r"C:\פרויקטים\שם הפרויקט")
+        raise ValueError(f"נתיב תיקיית הפרויקט חייב להיות מלא, למשל {example}")
+    return path
+
+
 def plan(project_folder: str, steps: list[dict], type_name: str, library: str) -> list[Item]:
     """The project folder (index -1), then one item per step in the order of `steps`.
 
@@ -215,11 +224,7 @@ def plan(project_folder: str, steps: list[dict], type_name: str, library: str) -
     renumbering never changes the folder it reads; `type_name` is the live name of the task type. Raises
     ValueError (Hebrew) when `project_folder` is blank or not a full path. The only disk access is the stat of each
     linked folder, which tells a folder from a file: call it in a worker thread, with look() and create()."""
-    path = ntpath.normpath(project_folder.strip()) if project_folder.strip() else ""
-    drive, rest = ntpath.splitdrive(path)
-    if not (drive and rest[:1] == "\\" and ntpath.basename(path)):
-        example = _ltr(r"C:\פרויקטים\שם הפרויקט")
-        raise ValueError(f"נתיב תיקיית הפרויקט חייב להיות מלא, למשל {example}")
+    path = _project_path(project_folder)
     items = [Item("project", -1, ntpath.basename(path), path, "", "", "")]
     linked_folders = [_linked_folder(path, step) for step in steps]
     numbers = number_steps(steps, linked_folders)
@@ -241,6 +246,31 @@ def plan(project_folder: str, steps: list[dict], type_name: str, library: str) -
     return items
 
 
+def type_step_folder(step: dict) -> str:
+    """The folder name that a step of a task type (a row of `repo.type_step_rows`) offers to make in the folder of a
+    task: its own folder name, else its title made safe; "" when the step has neither a folder name nor formats, so
+    that no folder is asked about."""
+    if not (step.get("folder_name") or step.get("formats")):
+        return ""
+    return step.get("folder_name") or logic.safe_folder_name(step.get("title", ""), 60) or "שלב"
+
+
+def plan_type_steps(task_folder: str, steps: list[dict], library: str) -> list[Item]:
+    """The folder of the task (index -1), then one item per step in the order of `steps`, for the steps of a task
+    type that got a folder: {"folder": the folder name the user chose, "formats": [the `rel_path` of every format
+    attached to the step]}. The folder is made inside the folder of the task, with the name made safe for Windows
+    (at most 60 letters), and holds the attached files and folders copied from `library` as they are (`Item.attached`):
+    look() and create() do the rest, like for every other plan. No explanation file is made. Raises ValueError
+    (Hebrew) when `task_folder` is blank or not a full path. The disk is not touched."""
+    path = _project_path(task_folder)
+    items = [Item("project", -1, ntpath.basename(path), path, "", "", "")]
+    for index, step in enumerate(steps):
+        name = logic.safe_folder_name(step.get("folder", ""), 60) or "שלב"
+        attached = tuple(step.get("formats", ()))
+        items.append(Item("step", index, name, ntpath.join(path, name), "", "", library, attached))
+    return items
+
+
 # --------------------------------------------------------------------------------------------------
 # Looking and making (worker thread)
 # --------------------------------------------------------------------------------------------------
@@ -248,7 +278,7 @@ def plan(project_folder: str, steps: list[dict], type_name: str, library: str) -
 
 def _state(path: str) -> tuple[str, str]:
     """The `Look.state` of the folder `path` and its Hebrew `detail`."""
-    if (length := _length(path)) > MAX_PATH:
+    if (length := logic.path_length(path)) > MAX_PATH:
         return "long", f"נתיב התיקייה ארוך מדי ({length} תווים, לכל היותר {MAX_PATH}): {_ltr(path)}"
     try:
         mode = os.stat(path).st_mode
@@ -273,22 +303,43 @@ def _missing_parents(path: str) -> int:
 
 
 def _is_format(entry: os.DirEntry) -> bool:
-    name = entry.name.lower()
-    return entry.is_file(follow_symlinks=False) and not name.startswith((".", "~$")) and name not in _JUNK
+    return entry.is_file(follow_symlinks=False) and not step_formats.is_junk(entry.name)
 
 
 def _long_file(folder: str, name: str) -> str:
-    """Hebrew text when the file `name` in `folder` would have a path over _MAX_FILE_PATH characters; else ""."""
+    """Hebrew text when the file `name` in `folder` would have a path over step_formats.MAX_FILE_PATH characters;
+    else ""."""
     path = ntpath.join(folder, name)
-    if (length := _length(path)) <= _MAX_FILE_PATH:
+    if (length := logic.path_length(path)) <= step_formats.MAX_FILE_PATH:
         return ""
-    return f"הנתיב של הקובץ {_ltr(name)} ארוך מדי ({length} תווים, לכל היותר {_MAX_FILE_PATH}): {_ltr(path)}"
+    return (
+        f"הנתיב של הקובץ {_ltr(name)} ארוך מדי ({length} תווים, לכל היותר {step_formats.MAX_FILE_PATH}): {_ltr(path)}"
+    )
 
 
-def _formats(item: Item) -> tuple[list[str], list[str]]:
-    """The names of the files to copy from the formats folder of `item`, and the files refused with the reason.
-    A file with the name of the explanation file is left out: the program makes that one. Nothing when the folder
-    is not there; any other OSError is raised."""
+def _attached(item: Item) -> tuple[list[tuple[str, str]], list[str]]:
+    """The files of the formats attached to a step of a task type (`Item.attached`), as (name in the folder, path of
+    the file in the library): an attached file keeps its name, an attached folder its name and everything inside
+    it. What is refused is told with the reason, and the rest is still copied: an attached item that is not there any
+    more (deleted from the library by hand), is not a plain file or folder, is over the limits of step_formats, or whose
+    path is not a clean relative one."""
+    copies, refused = [], []
+    for attached in item.attached:
+        relative = logic.relative_path(attached) if item.source.strip() else ""
+        path = ntpath.join(item.source, relative)
+        files, reason = step_formats.files_of(path) if relative else ([], "הנתיב אינו תקין")
+        if reason:
+            refused.append(f"{_ltr(ntpath.basename(attached))} ({reason})")
+        copies += [(name, ntpath.join(ntpath.dirname(path), name)) for name, _size in files]
+    return copies, refused
+
+
+def _formats(item: Item) -> tuple[list[tuple[str, str]], list[str]]:
+    """(name in the folder, path of the file to copy) of the files to copy from the formats folder of `item`, and the
+    files refused with the reason. A file with the name of the explanation file is left out: the program makes that
+    one. Nothing when the folder is not there; any other OSError is raised."""
+    if item.attached:
+        return _attached(item)
     if not item.source:
         return [], []
     readme = ntpath.normcase(item.readme)
@@ -301,15 +352,15 @@ def _formats(item: Item) -> tuple[list[str], list[str]]:
             )
     except (FileNotFoundError, NotADirectoryError):
         return [], []
-    names, refused = [], []
+    copies, refused = [], []
     for position, (name, size) in enumerate(files):
         if position >= _MAX_FILES:
             refused.append(f"{_ltr(name)} (יותר מ-{_MAX_FILES} קבצים בתיקיית הפורמטים)")
         elif size > _MAX_BYTES:
             refused.append(f"{_ltr(name)} (גדול מ-{_MAX_BYTES // 2**20}MB)")
         else:
-            names.append(name)
-    return names, refused
+            copies.append((name, ntpath.join(item.source, name)))
+    return copies, refused
 
 
 def look(items: list[Item]) -> list[Look]:
@@ -322,12 +373,12 @@ def look(items: list[Item]) -> list[Look]:
         adds: tuple[str, ...] = ()
         if state in ("new", "exists"):
             try:
-                names = _formats(item)[0]
+                names = [name for name, _source in _formats(item)[0]]
             except OSError:
                 names = []
             wanted = ([item.readme] if item.readme else []) + names
             adds = tuple(name for name in wanted if not os.path.lexists(ntpath.join(item.path, name)))
-            too_long = _long_file(item.path, max(adds, key=_length)) if adds else ""
+            too_long = _long_file(item.path, max(adds, key=logic.path_length)) if adds else ""
             if too_long:
                 state, detail, adds = "long", too_long, ()
         parents = _missing_parents(item.path) if item.kind == "project" and state == "new" else 0
@@ -387,11 +438,11 @@ def _make(item: Item) -> Outcome:
         return Outcome(item.index, item.path, False, (), f"{text}: {_ltr(exc)}")
     errors: list[str] = []
     try:
-        names, refused = _formats(item)
+        copies, refused = _formats(item)
     except OSError as exc:
-        names, refused = [], []
+        copies, refused = [], []
         errors.append(f"לא ניתן לקרוא את תיקיית הפורמטים {_ltr(item.source)}: {_ltr(exc)}")
-    files = ([(item.readme, "")] if item.readme else []) + [(name, ntpath.join(item.source, name)) for name in names]
+    files = ([(item.readme, "")] if item.readme else []) + copies
     for name, source in files:
         if too_long := _long_file(item.path, name):
             errors.append(too_long)
@@ -399,6 +450,8 @@ def _make(item: Item) -> Outcome:
         path = ntpath.join(item.path, name)
         try:
             if source:
+                if "\\" in name:  # a file inside an attached folder
+                    os.makedirs(ntpath.dirname(path), exist_ok=True)
                 _copy(source, path)
             else:
                 _write_text(path, item.readme_text)

@@ -23,6 +23,8 @@ class UserError(Exception):
 # Simple lists that share one table shape (id, name, sort, archived).
 LOOKUPS = ("subject", "task_type", "priority", "status", "project")
 STEP_KINDS = ("step", "folder")  # a step of the work, or a cross-cutting folder of a catalog (not counted)
+TYPE_STEP_MODES = ("auto", "suggested")  # a default step of a task type: in every new task, or only offered
+FOLDER_NAME_LIMIT = 60  # letters of the folder name of a default step (as the step folders of a task)
 SETTINGS_LOCK_KEY = "settings_lock"  # in the setting table: the hash of the settings password, never the password
 _EXTRAS = {"status": ("kind",), "project": ("folder",)}  # columns besides name/sort/archived
 
@@ -129,6 +131,19 @@ def _extras(table: str, fields: dict) -> dict:
     if "folder" in values:
         values["folder"] = str(values["folder"] or "").strip()
     return values
+
+
+def _step_folder_name(name: str | None) -> str:
+    """The folder name of a default step with its spaces tidied: "" (no folder) or a name Windows can use."""
+    name = " ".join((name or "").split())
+    if len(name) > FOLDER_NAME_LIMIT:
+        raise UserError(f"שם התיקייה ארוך מדי (עד {FOLDER_NAME_LIMIT} תווים)")
+    if name != logic.safe_folder_name(name, FOLDER_NAME_LIMIT):
+        raise UserError(
+            'שם התיקייה אינו יכול להכיל את התווים \\ / : * ? " < > | ואינו יכול להסתיים בנקודה '
+            "או להיות שם שמור למערכת ההפעלה (כמו CON או NUL)"
+        )
+    return name
 
 
 class Repo:
@@ -442,15 +457,120 @@ class Repo:
         return [r["title"] for r in rows]
 
     def set_type_steps(self, type_id: int, titles: list[str]) -> None:
-        """Replace the default steps of a task type (blank titles are dropped). Existing tasks keep their steps."""
+        """Replace the default steps of a task type with these titles (blank titles are dropped). A step whose title
+        stays keeps its mode, folder name and formats; the others are new. Existing tasks keep their steps."""
         self._require("task_type", type_id)
-        steps = [t.strip() for t in titles if t and t.strip()]
-        with self._write():
-            self.conn.execute("DELETE FROM task_type_step WHERE type_id = ?", (type_id,))
-            self.conn.executemany(
-                "INSERT INTO task_type_step (type_id, position, title) VALUES (?, ?, ?)",
-                [(type_id, i, title) for i, title in enumerate(steps, 1)],
+        unused: dict[str, list[int]] = {}
+        for step in self.conn.execute(
+            "SELECT id, title FROM task_type_step WHERE type_id = ? ORDER BY position DESC, id DESC", (type_id,)
+        ):
+            unused.setdefault(step["title"], []).append(step["id"])
+        rows = []
+        for title in (t.strip() for t in titles if t and t.strip()):
+            same = unused.get(title)
+            rows.append({"id": same.pop() if same else None, "title": title})
+        self.set_type_step_rows(type_id, rows)
+
+    def type_step_rows(self, type_id: int) -> list[dict]:
+        """The default steps of a task type in order, with what hangs on them: [{"id", "title", "mode" ("auto": every
+        new task of the type gets the step; "suggested": it is offered), "folder_name" ("" = none), "formats": [{"id",
+        "rel_path"}] (the files and folders attached to the step, in order; the path is relative to the formats
+        library of the workspace)}]."""
+        steps = [
+            dict(r, formats=[])
+            for r in self.conn.execute(
+                "SELECT id, title, mode, folder_name FROM task_type_step WHERE type_id = ? ORDER BY position, id",
+                (type_id,),
             )
+        ]
+        by_id = {step["id"]: step for step in steps}
+        for f in self.conn.execute(
+            "SELECT f.id, f.type_step_id, f.rel_path FROM type_step_format f "
+            "JOIN task_type_step s ON s.id = f.type_step_id WHERE s.type_id = ? ORDER BY f.position, f.id",
+            (type_id,),
+        ):
+            by_id[f["type_step_id"]]["formats"].append({"id": f["id"], "rel_path": f["rel_path"]})
+        return steps
+
+    def steps_for_new_task(self, type_id: int) -> tuple[list[dict], list[dict]]:
+        """(automatic steps, suggested steps) of a task type, as `type_step_rows`: the first go into every new task of
+        the type, the second are offered to the user, who picks the ones to add."""
+        rows = self.type_step_rows(type_id)
+        return [r for r in rows if r["mode"] == "auto"], [r for r in rows if r["mode"] == "suggested"]
+
+    def set_type_step_rows(self, type_id: int, rows: list[dict]) -> list[int]:
+        """Replace the default steps of a task type IN PLACE; returns the ids of the steps, in order.
+
+        A row is {"id", "title", "mode", "folder_name"}. With the "id" of a step of this type the step is kept, with
+        its formats and the links of the tasks that were made from it, and gets the new title, mode, folder name and
+        place; a row without an "id" is a new step. A key that is left out keeps the value of a kept step (a new step
+        is "auto", with no folder). A blank title drops the row. A step that is not among the rows is deleted with the
+        rows of its formats (no file is touched, and tasks that were made from it only lose the link). The folder
+        name must be "" or a name Windows can use. Existing tasks keep their steps."""
+        self._require("task_type", type_id)
+        current = {r["id"]: r for r in self.conn.execute(
+            "SELECT id, mode, folder_name FROM task_type_step WHERE type_id = ?", (type_id,)
+        )}  # fmt: skip
+        kept, seen = [], set()
+        for row in rows:
+            title = (row.get("title") or "").strip()
+            if not title:
+                continue
+            step_id = row.get("id")
+            if step_id is not None:
+                if step_id not in current or step_id in seen:
+                    raise UserError("השלב לא נמצא")
+                seen.add(step_id)
+            old = current.get(step_id) or {"mode": "auto", "folder_name": ""}  # what a new step starts with
+            mode = row.get("mode", old["mode"])
+            if mode not in TYPE_STEP_MODES:
+                raise UserError("אופן הוספת השלב אינו תקין")
+            folder = _step_folder_name(row["folder_name"]) if "folder_name" in row else old["folder_name"]
+            kept.append((step_id, title, mode, folder))
+        ids = []
+        with self._write():
+            for position, (step_id, title, mode, folder) in enumerate(kept, 1):
+                if step_id is None:
+                    step_id = self.conn.execute(
+                        "INSERT INTO task_type_step (type_id, position, title, mode, folder_name) "
+                        "VALUES (?, ?, ?, ?, ?)",
+                        (type_id, position, title, mode, folder),
+                    ).lastrowid
+                else:
+                    self.conn.execute(
+                        "UPDATE task_type_step SET position = ?, title = ?, mode = ?, folder_name = ? WHERE id = ?",
+                        (position, title, mode, folder, step_id),
+                    )
+                ids.append(step_id)
+            self.conn.executemany("DELETE FROM task_type_step WHERE id = ?", [(i,) for i in current if i not in ids])
+        return ids
+
+    def add_step_format(self, type_step_id: int, rel_path: str) -> int:
+        """Attach a format to a default step; returns the id of the new format. `rel_path` is where the copy is in the
+        formats library, relative to it, as `step_formats.attach` returns it (the copy is made before, in a worker
+        thread: this only writes the row). A path that is not a clean relative one is refused, and so is a format
+        that the step has already."""
+        self._require("task_type_step", type_step_id, "השלב לא נמצא")
+        path = logic.relative_path(rel_path)
+        if not path:
+            raise UserError("נתיב הפורמט אינו תקין")
+        try:
+            with self._write():
+                return self.conn.execute(
+                    "INSERT INTO type_step_format (type_step_id, position, rel_path) VALUES "
+                    "(?, (SELECT COALESCE(MAX(position), 0) + 1 FROM type_step_format WHERE type_step_id = ?), ?)",
+                    (type_step_id, type_step_id, path),
+                ).lastrowid
+        except sqlite3.IntegrityError as e:
+            if e.sqlite_errorname == "SQLITE_CONSTRAINT_UNIQUE":
+                raise UserError("הפורמט כבר מצורף לשלב") from e
+            raise
+
+    def remove_step_format(self, format_id: int) -> None:
+        """Take a format off a default step. Only its row goes: the copy in the formats library stays."""
+        self._require("type_step_format", format_id, "הפורמט לא נמצא")
+        with self._write():
+            self.conn.execute("DELETE FROM type_step_format WHERE id = ?", (format_id,))
 
     # ----------------------------------------------------------------------------------------- reading tasks
 
@@ -494,8 +614,9 @@ class Repo:
 
     def get_task(self, task_id: int) -> dict:
         """The task's columns plus "participants" (person ids) and "steps" ([{id, title, done, documents, kind,
-        ref}]: the locations of the documents and folders linked to the step, in order; kind "step" or "folder"
-        (a cross-cutting folder of a catalog, never done); ref: the catalog entry, "" for a step typed by hand)."""
+        ref, type_step_id}]: the locations of the documents and folders linked to the step, in order; kind "step" or
+        "folder" (a cross-cutting folder of a catalog, never done); ref: the catalog entry, "" for a step typed by
+        hand; type_step_id: the default step of the task type it was made from, None for no one)."""
         row = self.conn.execute("SELECT * FROM task WHERE id = ?", (task_id,)).fetchone()
         if row is None:
             raise UserError("המשימה לא נמצאה")
@@ -505,7 +626,8 @@ class Repo:
         )
         task["participants"] = [r["person_id"] for r in people]
         steps = self.conn.execute(
-            "SELECT id, title, done, kind, ref FROM task_step WHERE task_id = ? ORDER BY position, id", (task_id,)
+            "SELECT id, title, done, kind, ref, type_step_id FROM task_step WHERE task_id = ? ORDER BY position, id",
+            (task_id,),
         ).fetchall()
         documents: dict[int, list[str]] = {}
         for d in self.conn.execute(
@@ -515,7 +637,7 @@ class Repo:
             documents.setdefault(d["step_id"], []).append(d["path"])
         task["steps"] = [
             {"id": s["id"], "title": s["title"], "done": bool(s["done"]), "documents": documents.get(s["id"], []),
-             "kind": s["kind"], "ref": s["ref"]}
+             "kind": s["kind"], "ref": s["ref"], "type_step_id": s["type_step_id"]}
             for s in steps
         ]  # fmt: skip
         return task
@@ -526,9 +648,10 @@ class Repo:
         """Insert a task (no "id" in data) or replace an existing one; returns its id.
 
         `data` holds the task columns, `participants` the additional people, `steps` [{"title", "done",
-        "documents", "kind", "ref"}] in display order (they replace the task's steps and their documents; blank
-        titles and blank or repeated document locations are dropped; everything but the title may be left out;
-        a folder is never done).
+        "documents", "kind", "ref", "type_step_id"}] in display order (they replace the task's steps and their
+        documents; blank titles and blank or repeated document locations are dropped; everything but the title may
+        be left out; a folder is never done; "type_step_id" is the default step of the task type the step was made
+        from: it is dropped when that step does not exist).
         """
         old = self.get_task(data["id"]) if data.get("id") is not None else None
         row = self._validated_task_row(data, old)
@@ -560,9 +683,10 @@ class Repo:
             for position, step in enumerate(kept, 1):
                 kind = step.get("kind", "step")
                 step_id = self.conn.execute(
-                    "INSERT INTO task_step (task_id, position, title, done, kind, ref) VALUES (?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO task_step (task_id, position, title, done, kind, ref, type_step_id) "
+                    "VALUES (?, ?, ?, ?, ?, ?, (SELECT id FROM task_type_step WHERE id = ?))",
                     (task_id, position, step["title"].strip(), int(kind == "step" and bool(step.get("done"))),
-                     kind, str(step.get("ref") or "")),
+                     kind, str(step.get("ref") or ""), step.get("type_step_id")),
                 ).lastrowid  # fmt: skip
                 self.conn.executemany(
                     "INSERT INTO step_document (step_id, position, path) VALUES (?, ?, ?)",

@@ -134,7 +134,7 @@ def test_the_stages_of_a_new_project_are_saved_without_deadlines(ctx, qtbot):
     assert [(s["title"][:2], s["kind"], s["ref"]) for s in task["steps"]] == [
         (code, "step", f"{ENG}/{code}") for code in STAGES
     ]
-    assert all(set(step) == {"id", "title", "done", "documents", "kind", "ref"} for step in task["steps"])  # no dates
+    assert all(set(step) == {"id", "title", "done", "documents", "kind", "ref", "type_step_id"} for step in task["steps"])  # no dates
     row = next(r for r in ctx.tasks() if r.id == dlg.saved_ids[0])
     assert (row.steps_done, row.steps_total) == (0, 12)
 

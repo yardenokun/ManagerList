@@ -1304,7 +1304,10 @@ def test_archiving_tasks(repo, monkeypatch):
 
 
 def test_the_only_way_to_delete_a_task_is_to_delete_it_from_the_archive(repo):
-    assert [n for n in dir(repo) if n.startswith(("delete", "remove"))] == ["delete_archived_tasks"]
+    assert [n for n in dir(repo) if n.startswith(("delete", "remove"))] == [
+        "delete_archived_tasks",
+        "remove_step_format",  # the row of a format of a default step: no task and no file
+    ]
 
 
 # ------------------------------------------------------------------------------------------ all_tasks

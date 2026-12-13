@@ -52,6 +52,9 @@ _STEP_DATES = (  # the day a step is due, and the day it was done (only a done s
     f"due_date TEXT {_DATE_OK.format(col='due_date')}",
     f"done_date TEXT {_DATE_OK.format(col='done_date')} CHECK (done_date IS NULL OR done = 1)",
 )
+_STEP_TYPE_STEP = (  # the step of the task type this one was made from (its folder and formats); NULL: none
+    "type_step_id INTEGER REFERENCES task_type_step(id) ON DELETE SET NULL"
+)
 _PERSON_COLUMNS = (
     "issuer_rank INTEGER CHECK (issuer_rank IS NULL OR issuer_rank >= 1)",  # 1 = the most senior task giver
     "unit_id INTEGER REFERENCES org_unit(id)",  # the organisational unit of a user
@@ -173,7 +176,7 @@ SCHEMA = (
         title TEXT NOT NULL,
         done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1)),
         """
-    + ",\n        ".join((_STEP_KIND, _STEP_REF, *_STEP_DATES))
+    + ",\n        ".join((_STEP_KIND, _STEP_REF, *_STEP_DATES, _STEP_TYPE_STEP))
     + """
     ) STRICT;
 
@@ -349,7 +352,7 @@ _UPGRADES = {
     6: (  # recurring tasks, dates of steps, the rank of task givers, the organisation, suggested steps with formats
         f"ALTER TABLE status ADD COLUMN {_STATUS_RECURRING}",
         *(f"ALTER TABLE task ADD COLUMN {column}" for column in _TASK_RECURRENCE),
-        *(f"ALTER TABLE task_step ADD COLUMN {column}" for column in _STEP_DATES),
+        *(f"ALTER TABLE task_step ADD COLUMN {column}" for column in (*_STEP_DATES, _STEP_TYPE_STEP)),
         _ORG_UNIT_TABLE,  # before the columns of person that point at it
         *(f"ALTER TABLE person ADD COLUMN {column}" for column in _PERSON_COLUMNS),
         *(f"ALTER TABLE task_type_step ADD COLUMN {column}" for column in _TYPE_STEP_COLUMNS),
