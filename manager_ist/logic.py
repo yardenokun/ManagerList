@@ -164,6 +164,7 @@ class TaskRow:
     project_name: str = ""
     issuer_id: int | None = None
     issuer_name: str = ""
+    issuer_rank: int | None = None  # the rank of the task giver (1 = the most senior); None = he has none
     enterer_id: int | None = None
     enterer_name: str = ""
     responsible_id: int | None = None
@@ -440,14 +441,23 @@ def distribution(rows: list[TaskRow], group_by: str, max_slices: int = 10) -> li
 URGENCY_CRITERIA = {
     "overdue": "משימות באיחור קודם",
     "priority": "עדיפות (החשובה ביותר קודם)",
+    "issuer_rank": "דרגת נותן המשימה (הבכיר ביותר קודם)",
     "overdue_days": "מספר ימי איחור (הרב ביותר קודם)",
     "days_left": "ימים שנותרו (הנמוך ביותר קודם)",
     "created": "תאריך יצירה (הישן ביותר קודם)",
     "status": "סטטוס (לפי סדר הסטטוסים)",
 }
-DEFAULT_URGENCY = ["overdue", "priority", "overdue_days", "days_left"]
+# What a NEW workspace starts with. A workspace made earlier keeps the rules its user stored (the settings page
+# offers the rank as one more rule to switch on): they are never rewritten.
+DEFAULT_URGENCY = ["overdue", "priority", "issuer_rank", "overdue_days", "days_left"]
 DEFAULT_URGENT_LIMIT = 8
 _NO_DEADLINE = 10**6
+_NO_RANK = 10**6  # the sort value of a task giver who has no rank: after every ranked one
+
+
+def issuer_rank_key(r: TaskRow) -> int:
+    """The rank of the task's giver as a sort key: 1 (most senior) first, equal ranks tie, no rank last."""
+    return _NO_RANK if r.issuer_rank is None else r.issuer_rank
 
 
 def _urgency_key(r: TaskRow, criterion: str):
@@ -455,6 +465,8 @@ def _urgency_key(r: TaskRow, criterion: str):
         return 0 if r.deadline == DEADLINE_OVERDUE else 1
     if criterion == "priority":
         return r.priority_rank
+    if criterion == "issuer_rank":
+        return issuer_rank_key(r)
     if criterion == "overdue_days":
         return min(r.days_left or 0, 0)  # more overdue = more negative = first; not overdue = 0
     if criterion == "days_left":

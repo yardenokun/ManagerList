@@ -35,6 +35,7 @@ TITLES = [
     "נושאים ותתי־נושאים",
     "סטטוסים",
     "סדרי עדיפויות",
+    "דרגות נותני משימה",
     "כללי דחיפות",
     "התראות ומועדי יעד",
     "נתיבים ותיקיות",
@@ -99,9 +100,9 @@ def type_id(repo, name):
 
 
 def test_every_section_loads_in_order(page):
-    assert len(TITLES) == 12
+    assert len(TITLES) == 13
     assert [page.sections.item(i).text() for i in range(page.sections.count())] == TITLES
-    assert page.stack.count() == 12 and [title for title, _icon, _hint in settings_page.SECTIONS] == TITLES
+    assert page.stack.count() == 13 and [title for title, _icon, _hint in settings_page.SECTIONS] == TITLES
     for row, title in enumerate(TITLES):
         page.sections.setCurrentRow(row)
         assert page.title_label.text() == title
@@ -379,7 +380,7 @@ def test_the_people_list_has_no_extra_columns(page, ctx, qtbot):
     add(editor, qtbot, "דנה כהן")
     assert names(editor) == ["דנה כהן", "יוסי לוי"]  # alphabetical
     assert all(editor.table.cellWidget(row, column) is None for row in range(2) for column in range(3))
-    assert [set(p) for p in ctx.repo.list_people()] == [{"id", "name", "archived"}] * 2
+    assert [set(p) for p in ctx.repo.list_people()] == [{"id", "name", "archived", "issuer_rank"}] * 2
     assert "אנשים אינם צריכים חשבון" in page.hint_label.text()
 
 
@@ -778,7 +779,7 @@ def test_urgency_rules_are_persisted_and_change_the_urgent_order(page, ctx, qtbo
     make_tasks(repo)
     assert urgent_titles(ctx) == ["מאוחרת ונמוכה", "רחוקה ומיידית", "קרובה וגבוהה"]  # overdue first, then priority
     urgency = open_section(page, "כללי דחיפות")
-    for key in ("overdue", "overdue_days", "days_left"):  # leave only the priority
+    for key in ("overdue", "issuer_rank", "overdue_days", "days_left"):  # leave only the priority
         urgency.rules.item(rule_keys(urgency).index(key)).setCheckState(Qt.CheckState.Unchecked)
         settle(qtbot)
     assert repo.urgency_rules() == ["priority"]
@@ -805,9 +806,9 @@ def test_urgency_move_buttons_only_work_on_enabled_rules(page, qtbot):
     urgency = open_section(page, "כללי דחיפות")
     urgency.rules.setCurrentRow(0)
     assert not urgency.up_button.isEnabled() and urgency.down_button.isEnabled()
-    urgency.rules.setCurrentRow(3)
+    urgency.rules.setCurrentRow(len(logic.DEFAULT_URGENCY) - 1)
     assert urgency.up_button.isEnabled() and not urgency.down_button.isEnabled()  # the last enabled rule
-    urgency.rules.setCurrentRow(5)  # a rule that is not used
+    urgency.rules.setCurrentRow(len(logic.DEFAULT_URGENCY))  # a rule that is not used
     assert not urgency.up_button.isEnabled() and not urgency.down_button.isEnabled()
 
 

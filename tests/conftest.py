@@ -62,6 +62,7 @@ def demo_ws(tmp_path):
 
 
 FROZEN_SCHEMA_V1 = Path(__file__).with_name("frozen_schema_v1.sql")
+OLD_URGENCY = ["overdue", "priority", "overdue_days", "days_left"]  # the rules a workspace made before the rank has
 
 
 @pytest.fixture
@@ -89,7 +90,7 @@ def make_version_1():
             conn.executemany(
                 "INSERT INTO setting (key, value) VALUES (?, ?)",
                 [("workspace_name", name), ("warn_days", "3"), ("urgent_limit", "8"),
-                 ("urgency_rules", json.dumps(logic.DEFAULT_URGENCY))],
+                 ("urgency_rules", json.dumps(OLD_URGENCY))],
             )  # fmt: skip
             conn.executemany(
                 "INSERT INTO status (name, sort, kind) VALUES (?, ?, ?)",

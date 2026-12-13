@@ -30,7 +30,7 @@ from manager_ist.ui.settings_page import SECTIONS, SettingsPage
 
 PAGE_AT_MIN_WINDOW = (890, 615)  # a 1100x680 window minus the 210 px sidebar and the 65 px header
 SECTION = {title: row for row, (title, _icon, _hint) in enumerate(SECTIONS)}
-PEOPLE, PROJECTS, TYPES, STEPS, SUBJECTS, STATUSES, PRIORITIES, URGENCY, WARNINGS, PATHS, DISPLAY, PASSWORD = (
+PEOPLE, PROJECTS, TYPES, STEPS, SUBJECTS, STATUSES, PRIORITIES, RANKS, URGENCY, WARNINGS, PATHS, DISPLAY, PASSWORD = (
     SECTION[title]
     for title in (
         "אנשים",
@@ -40,6 +40,7 @@ PEOPLE, PROJECTS, TYPES, STEPS, SUBJECTS, STATUSES, PRIORITIES, URGENCY, WARNING
         "נושאים ותתי־נושאים",
         "סטטוסים",
         "סדרי עדיפויות",
+        "דרגות נותני משימה",
         "כללי דחיפות",
         "התראות ומועדי יעד",
         "נתיבים ותיקיות",
@@ -131,9 +132,9 @@ def test_usage_text_is_not_cut_in_any_list(demo_ctx, qtbot, width, height):
 
 
 def test_every_section_row_is_covered_by_the_audits(demo_page):
-    """Guard: the audits below walk every section; the page has the twelve sections and none is skipped."""
-    assert len(SECTIONS) == 12 and demo_page.sections.count() == 12 and demo_page.stack.count() == 12
-    named = [PEOPLE, PROJECTS, TYPES, STEPS, SUBJECTS, STATUSES, PRIORITIES, URGENCY, WARNINGS, PATHS]
+    """Guard: the audits below walk every section; the page has the thirteen sections and none is skipped."""
+    assert len(SECTIONS) == 13 and demo_page.sections.count() == 13 and demo_page.stack.count() == 13
+    named = [PEOPLE, PROJECTS, TYPES, STEPS, SUBJECTS, STATUSES, PRIORITIES, RANKS, URGENCY, WARNINGS, PATHS]
     named += [DISPLAY, PASSWORD]
     assert sorted(named) == [*ALL_SECTIONS]
 
@@ -198,7 +199,7 @@ def test_text_fields_spin_boxes_and_combos_have_an_accessible_name(demo_page, qt
     assert nameless == []
 
 
-@pytest.mark.parametrize("row", [PEOPLE, STEPS, URGENCY, PATHS])
+@pytest.mark.parametrize("row", [PEOPLE, STEPS, RANKS, URGENCY, PATHS])
 def test_tables_and_lists_have_an_accessible_name(demo_page, qtbot, row):
     """A screen reader announces an unnamed 'table' / 'list' (the task table has a Hebrew accessible name)."""
     go(demo_page, row, qtbot)
