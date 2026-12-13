@@ -105,15 +105,12 @@ def table(qtbot):
 def data(ctx):
     r = ctx.repo
     d = SimpleNamespace()
-    d.alpha, d.beta = r.add_item("project", "פרויקט אלפא"), r.add_item("project", "פרויקט בטא")
     d.proteins, d.cultures = r.add_item("subject", "חלבונים"), r.add_item("subject", "תרביות")
     d.expression = r.add_subtopic(d.proteins, "ביטוי")
     d.culture_expression = r.add_subtopic(d.cultures, "ביטוי")
-    d.dana = r.add_person("דנה כהן")
+    d.dana, d.yossi = r.add_person("דנה כהן"), r.add_person("יוסי לוי")
     for title, due in (("א", "2025-03-05"), ("ב", "2026-12-20"), ("ג", "2027-01-10")):
-        r.save_task(
-            {"title": title, "current_due": due, "responsible_id": d.dana, "project_id": d.alpha}, [], []
-        )
+        r.save_task({"title": title, "current_due": due, "responsible_id": d.dana}, [], [])
     ctx.set_today(TODAY)
     return d
 
@@ -147,8 +144,8 @@ def scrolled_panel(qtbot, ctx, data):
 
 
 def test_scrolling_the_page_over_a_drop_down_never_changes_a_filter(ctx, scrolled_panel):
-    """A wheel turn over a field that has no focus scrolls the page; it must not silently change 'פרויקט'."""
-    for field in ("project_id", "subject_id", "month", "year"):
+    """A wheel turn over a field that has no focus scrolls the page; it must not silently change 'אחראי או משתתף'."""
+    for field in ("involved_id", "subject_id", "month", "year"):
         for delta in (-120, 120, -120):
             wheel(scrolled_panel.combos[field], delta)
     assert ctx.filters.value.active_count() == 0, ctx.filters.value
@@ -197,9 +194,9 @@ def test_a_failed_reload_does_not_wedge_the_panel(qtbot, ctx, panel, data, monke
     with qtbot.capture_exceptions():
         ctx.data_changed.emit()
     monkeypatch.setattr(ctx.repo, "list_people", real)  # the database is back; nothing reloads the panel yet
-    combo = panel.combos["project_id"]
-    combo.setCurrentIndex(combo.findData(data.beta))
-    assert ctx.filters.value.project_id == data.beta, "the panel ignores the user after one failed reload"
+    combo = panel.combos["involved_id"]
+    combo.setCurrentIndex(combo.findData(data.yossi))
+    assert ctx.filters.value.involved_id == data.yossi, "the panel ignores the user after one failed reload"
 
 
 def test_collapse_narrow_expand_in_a_page_arranges_for_the_new_width(qtbot, ctx, data):
@@ -229,14 +226,14 @@ def test_collapse_narrow_expand_in_a_page_arranges_for_the_new_width(qtbot, ctx,
 
 
 def test_a_very_long_name_does_not_make_the_drop_down_wider_than_the_screen(qtbot, ctx, data):
-    ctx.repo.add_item("project", "פרויקט " + "מאוד " * 150)  # a pasted paragraph
+    ctx.repo.add_person("אדם " + "מאוד " * 150)  # a pasted paragraph
     panel = FilterPanel(ctx)
     qtbot.addWidget(panel)
     panel.resize(1134, 300)
     panel.show()
     qtbot.waitExposed(panel)
     screen = panel.screen().availableGeometry()
-    combo = panel.combos["project_id"]
+    combo = panel.combos["involved_id"]
     assert combo.view().minimumWidth() <= screen.width()
     combo.showPopup()
     try:
@@ -247,24 +244,24 @@ def test_a_very_long_name_does_not_make_the_drop_down_wider_than_the_screen(qtbo
 
 
 def test_hostile_names_are_listed_verbatim_and_select_the_right_id(qtbot, ctx, data):
-    names = ["‏פרויקט‎ with RTL ‮mark", "<b>bold</b> & ampersand", "שורה\nשנייה", "  ", "א" * 3000]
+    names = ["‏אדם‎ with RTL ‮mark", "<b>bold</b> & ampersand", "שורה\nשנייה", "  ", "א" * 3000]
     added = {}
     for name in names:
         try:
-            added[name] = ctx.repo.add_item("project", name)
+            added[name] = ctx.repo.add_person(name)
         except Exception:
             continue
     ctx.refresh()
     panel = FilterPanel(ctx)
     qtbot.addWidget(panel)
-    combo = panel.combos["project_id"]
+    combo = panel.combos["involved_id"]
     for name, item_id in added.items():
         index = combo.findData(item_id)
         assert index > 0 and combo.itemText(index) == name.strip()
         combo.setCurrentIndex(index)
-        assert ctx.filters.value.project_id == item_id
+        assert ctx.filters.value.involved_id == item_id
     combo.setCurrentIndex(0)
-    assert ctx.filters.value.project_id is None
+    assert ctx.filters.value.involved_id is None
 
 
 def test_hostile_text_in_the_name_box_is_taken_as_plain_words(qtbot, ctx, panel, data):
@@ -301,7 +298,7 @@ def test_the_panel_follows_the_state_through_random_user_and_data_actions(qtbot,
             panel.toggle_button.click()
         elif action == "external":
             ctx.filters.set(
-                project_id=rng.choice([None, data.alpha, data.beta]),
+                involved_id=rng.choice([None, data.dana, data.yossi]),
                 month=rng.choice([None, 3, 12]),
                 title=rng.choice(["", "ג", "משימה"]),
             )
@@ -324,7 +321,7 @@ def test_deleting_the_panel_leaves_the_context_quiet(qtbot, ctx, data):
     shiboken6.delete(panel)
     with qtbot.capture_exceptions() as exceptions:
         ctx.refresh()
-        ctx.filters.set(project_id=data.alpha, title="משימה")
+        ctx.filters.set(involved_id=data.dana, title="משימה")
         ctx.filters.reset()
         QApplication.processEvents()
     assert exceptions == []
@@ -337,14 +334,14 @@ def test_two_panels_on_one_context_show_the_same_state(qtbot, ctx, data):
         p.show()  # a hidden panel reads the new choices only when it is shown
     seen = []
     ctx.filters.changed.connect(lambda: seen.append(1))
-    first.combos["project_id"].setCurrentIndex(first.combos["project_id"].findData(data.beta))
-    assert second.combos["project_id"].currentData() == data.beta and len(seen) == 1
+    first.combos["involved_id"].setCurrentIndex(first.combos["involved_id"].findData(data.yossi))
+    assert second.combos["involved_id"].currentData() == data.yossi and len(seen) == 1
     second.reset_button.click()
-    assert first.combos["project_id"].currentData() is None and len(seen) == 2
-    ctx.repo.add_item("project", "פרויקט גמא")
+    assert first.combos["involved_id"].currentData() is None and len(seen) == 2
+    ctx.repo.add_person("גמא כהן")
     ctx.refresh()
-    assert "פרויקט גמא" in [
-        first.combos["project_id"].itemText(i) for i in range(first.combos["project_id"].count())
+    assert "גמא כהן" in [
+        first.combos["involved_id"].itemText(i) for i in range(first.combos["involved_id"].count())
     ]
     first.title_edit.setText("משימה")
     qtbot.keyClick(first.title_edit, Qt.Key.Key_Return)
@@ -374,7 +371,7 @@ def test_collapsed_panel_with_every_filter_has_only_hebrew_and_digits(
     qtbot, ctx, panel, data, latin_leftovers
 ):
     ctx.filters.set(
-        project_id=data.alpha, subject_id=data.proteins, subtopic_id=data.expression, month=3, year=2026,
+        involved_id=data.dana, subject_id=data.proteins, subtopic_id=data.expression, month=3, year=2026,
         date_from="2026-01-01", text="תא", title="משימה",
     )  # fmt: skip
     panel.toggle_button.click()

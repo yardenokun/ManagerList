@@ -112,12 +112,12 @@ def test_no_slice_without_tasks(counts):
 
 def test_percentages_of_a_distribution_add_up_to_100():
     rows = [
-        logic.TaskRow(id=i, title=f"משימה {i}", project_id=i % 13, project_name=f"פרויקט {i % 13}")
+        logic.TaskRow(id=i, title=f"משימה {i}", subject_id=i % 13, subject_name=f"נושא {i % 13}")
         for i in range(1, 200)
     ]
-    rows += [logic.TaskRow(id=1000 + i, title="ללא פרויקט") for i in range(7)]
-    slices = logic.distribution(rows, "project")
-    assert len(slices) == 10  # nine projects and the merged tail
+    rows += [logic.TaskRow(id=1000 + i, title="ללא נושא") for i in range(7)]
+    slices = logic.distribution(rows, "subject")
+    assert len(slices) == 10  # nine subjects and the merged tail
     assert sum(s.count for s in slices) == len(rows)
     assert sum(s.percent for s in slices) == pytest.approx(100.0)
     assert slices[-1].key == "others"
@@ -435,11 +435,11 @@ def test_the_total_is_what_the_caller_says(chart):
 def test_with_real_distribution_of_a_week(chart):
     rows = [
         logic.TaskRow(
-            id=i, title="משימה", project_id=1 + i % 3, project_name=f"פרויקט {1 + i % 3}"
+            id=i, title="משימה", subject_id=1 + i % 3, subject_name=f"נושא {1 + i % 3}"
         ).derive(date(2026, 12, 10))
         for i in range(1, 31)
     ]
-    slices = logic.distribution(rows, "project")
+    slices = logic.distribution(rows, "subject")
     chart.set_slices(slices, len(rows))
     assert [s.count for s in slices] == [10, 10, 10]
     assert slice_at_angle([s.count for s in slices], 60) == 0

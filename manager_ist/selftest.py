@@ -27,12 +27,10 @@ def _build_workspace(parent: str):
     ws = create_workspace(parent, "בדיקה עצמית")
     repo = ws.repo
     person = repo.add_person("דנה בדיקה")
-    project = repo.add_item("project", "פרויקט בדיקה")
     done = next(s["id"] for s in repo.list_items("status") if s["kind"] == "done")
     today = date.today().isoformat()
     steps = [{"title": "שלב ראשון", "done": True}, {"title": "שלב שני", "done": False}]
-    repo.save_task({"title": "משימה פתוחה", "responsible_id": person, "project_id": project,
-                    "current_due": "2000-01-01"}, [], steps)  # fmt: skip
+    repo.save_task({"title": "משימה פתוחה", "responsible_id": person, "current_due": "2000-01-01"}, [], steps)
     repo.save_task({"title": "משימה שהושלמה", "responsible_id": person, "status_id": done,
                     "completed_date": today}, [], [])  # fmt: skip
     return ws

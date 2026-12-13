@@ -109,21 +109,21 @@ def test_the_mouse_wheel_over_the_grouping_combo_does_not_change_it(page, demo_c
 
 
 def test_the_mouse_wheel_over_a_filter_combo_does_not_change_the_filter(page, demo_ctx):
-    combo = page.filter_panel.combos["project_id"]
-    assert not combo.hasFocus() and demo_ctx.filters.value.project_id is None
+    combo = page.filter_panel.combos["involved_id"]
+    assert not combo.hasFocus() and demo_ctx.filters.value.involved_id is None
     wheel_down(combo)
-    assert demo_ctx.filters.value.project_id is None
+    assert demo_ctx.filters.value.involved_id is None
     assert demo_ctx.filters.value.active_count() == 0
 
 
-def test_tab_visits_the_task_name_box_between_the_project_and_the_status_filter(page):
+def test_tab_visits_the_task_name_box_between_the_subtopic_and_the_status_filter(page):
     """The filter panel is the top of the dashboard: its name box is a Tab stop of its own, in the order it is
-    shown (project, task name, status), before the grouping selector of the chart."""
+    shown (subtopic, task name, status), before the grouping selector of the chart."""
     stops = tab_stops(page)
     combos, title = page.filter_panel.combos, page.filter_panel.title_edit
     position = {id(w): i for i, w in enumerate(stops)}
     assert title in stops
-    assert position[id(combos["project_id"])] + 1 == position[id(title)] == position[id(combos["status_id"])] - 1
+    assert position[id(combos["subtopic_id"])] + 1 == position[id(title)] == position[id(combos["status_id"])] - 1
     assert position[id(title)] < position[id(page.group_combo)]
 
 
@@ -208,7 +208,7 @@ def test_a_redraw_while_the_task_dialog_is_open_does_not_destroy_the_clicked_ite
 
     def fake_dialog(opened_id=None, parent=None):
         data = demo_ctx.repo.get_task(opened_id)
-        data["notes"] = "הערה חדשה"
+        data["description"] = "תיאור חדש"
         demo_ctx.repo.save_task(
             data,
             data["participants"],

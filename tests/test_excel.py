@@ -32,8 +32,8 @@ def line(**fields) -> list:
     return [fields.get(key) for key, _ in excel.IMPORT_FIELDS]
 
 
-def check(repo, *rows, project_name=None):
-    return excel.validate_rows(repo, MAPPING, list(rows), project_name)
+def check(repo, *rows):
+    return excel.validate_rows(repo, MAPPING, list(rows))
 
 
 def make_book(path: Path, sheets: dict[str, list[list]]) -> Path:
@@ -61,11 +61,10 @@ def status_id(repo, kind: str) -> int:
 
 @pytest.fixture
 def seeded(ws):
-    """A workspace with people, a subject with a subtopic, a project and three tasks (one archived)."""
+    """A workspace with people, a subject with a subtopic and three tasks (one archived)."""
     repo = ws.repo
     ids = {
         "subject": repo.add_item("subject", "אופטיקה"),
-        "project": repo.add_item("project", "פרויקט אורון", folder="D:\\Oron"),
         "dana": repo.add_person("דנה אלון"),
         "yoav": repo.add_person("יואב ברק"),
         "gil": repo.add_person("גיל שחר"),
@@ -75,16 +74,13 @@ def seeded(ws):
         repo,
         "יישור קרן בשולחן",
         description="תיאור\nבשתי שורות",
-        notes="הערה",
         folder="D:\\Oron\\t1",
         subject_id=ids["subject"],
         subtopic_id=ids["subtopic"],
-        project_id=ids["project"],
         responsible_id=ids["dana"],
         issuer_id=ids["yoav"],
         enterer_id=ids["gil"],
         priority_id=repo.list_items("priority")[0]["id"],
-        received_date="2026-11-01",
         start_date="2026-11-02",
         current_due="2026-12-05",
         participants=[ids["yoav"]],
@@ -116,11 +112,25 @@ def test_export_layout(seeded, tmp_path):
     sheet = book["משימות"]
     assert sheet.sheet_view.rightToLeft and book["סיכום"].sheet_view.rightToLeft
     assert [c.value for c in sheet[1]] == [header for _, header in excel.TASK_COLUMNS]
-    assert len(excel.TASK_COLUMNS) == 24
+    assert len(excel.TASK_COLUMNS) == 21
     assert all(c.font.bold and c.fill.fgColor.rgb not in (None, "00000000") for c in sheet[1])
     assert sheet.freeze_panes == "A2"
-    assert sheet.auto_filter.ref == f"A1:X{1 + 3}"
+    assert sheet.auto_filter.ref == f"A1:U{1 + 3}"
     assert sheet.column_dimensions["B"].width > sheet.column_dimensions["A"].width  # title is wider than the number
+
+
+def test_the_due_date_header_is_the_new_one_and_the_removed_columns_are_gone(seeded, tmp_path):
+    ws, _ = seeded
+    headers = [header for _, header in excel.TASK_COLUMNS]
+    assert 'מועד יעד (תג"ב)' in headers and "מועד יעד נוכחי" not in headers
+    assert dict(excel.TASK_COLUMNS)["current_due"] == logic.DUE_LABEL
+    removed = {"project": "פרויקט", "received": "תאריך קבלה", "notes": "הערות"}
+    assert not set(removed) & {key for key, _ in excel.TASK_COLUMNS}
+    assert not set(removed.values()) & set(headers) and not set(removed) & {k for k, _ in excel.IMPORT_FIELDS}
+    assert not set(removed) & set(export_all(ws.repo)[0])
+    path = tmp_path / "out.xlsx"
+    excel.write_tasks_workbook(path, export_all(ws.repo))
+    assert [c.value for c in load_workbook(path)["משימות"][1]] == headers
 
 
 def test_the_organisation_columns_are_not_exported_or_imported(seeded, tmp_path):
@@ -174,7 +184,7 @@ def test_export_cells_are_typed(seeded, tmp_path):
     assert cell("תת־נושא").value == "יישור קרן"
     assert cell("שלבי ביצוע").value == "✓ הכנה\nביצוע"  # (the cross-cutting folder of t1 is not a step)
     assert cell("התקדמות").value == 0.5 and cell("התקדמות").number_format == "0%"
-    for header, expected in (("תאריך קבלה", date(2026, 11, 1)), ("מועד יעד נוכחי", date(2026, 12, 5))):
+    for header, expected in (("תאריך התחלה", date(2026, 11, 2)), (logic.DUE_LABEL, date(2026, 12, 5))):
         assert cell(header).is_date and cell(header).number_format == "dd/mm/yyyy"
         assert cell(header).value == datetime(expected.year, expected.month, expected.day)
     assert cell("תאריך השלמה").value is None
@@ -240,7 +250,7 @@ def test_export_asks_the_database_a_fixed_number_of_times_not_once_per_task(ws):
     statements.clear()
     export_all(repo, tasks(repo)[:3])
     ws.conn.set_trace_callback(None)
-    assert few == len(statements) and few <= 5  # the people list and the two bulk reads, whatever the task count
+    assert few == len(statements) and few <= 5  # warn days, the rows, their participants, the people list, the steps
 
 
 def test_export_deadline_state_is_a_label(seeded):
@@ -280,7 +290,6 @@ def test_text_that_looks_like_a_formula_stays_text(ws, tmp_path):
             repo,
             evil,
             description=evil,
-            notes=evil,
             folder=evil,
             responsible_id=person,
             steps=[{"title": evil, "done": False}],
@@ -292,7 +301,7 @@ def test_text_that_looks_like_a_formula_stays_text(ws, tmp_path):
     sheet = load_workbook(path)["משימות"]
     col = {c.value: c.column for c in sheet[1]}
     for row, evil in enumerate(EVIL, start=2):
-        for header in ("שם המשימה", "תיאור", "הערות", "תיקייה"):
+        for header in ("שם המשימה", "תיאור", "תיקייה"):
             cell = sheet.cell(row, col[header])
             assert (cell.value, cell.data_type) == (evil, "s")
         assert sheet.cell(row, col["אחראי משימה"]).value == "=SUM(1)"
@@ -537,12 +546,44 @@ def test_read_workbook_does_not_expand_xml_entities(tmp_path):
 
 
 def test_auto_map_matches_our_headers_in_any_order_with_extras_and_gaps():
-    headers = ["הערות", "משהו אחר", "שם המשימה", "  סטטוס ", "מועד יעד נוכחי", "אחראי משימה"]
+    headers = ["הערות", "משהו אחר", "שם המשימה", "  סטטוס ", logic.DUE_LABEL, "אחראי משימה"]
     mapping = excel.auto_map(headers)
-    assert mapping["notes"] == 0 and mapping["title"] == 2 and mapping["status"] == 3
+    assert mapping["title"] == 2 and mapping["status"] == 3
     assert mapping["current_due"] == 4 and mapping["responsible"] == 5
     assert mapping["description"] is None and mapping["folder"] is None
     assert set(mapping) == {key for key, _ in excel.IMPORT_FIELDS}
+    assert 0 not in mapping.values()  # the notes column left the program: nothing is mapped to it
+
+
+@pytest.mark.parametrize(
+    "header",
+    ['מועד יעד (תג"ב)', "מועד יעד נוכחי", "  מועד  יעד נוכחי ", 'מועד יעד (תג״ב)', "\u200fמועד יעד (תג\"ב)\u200f", 'מועד יעד (תגב)'],
+)
+def test_the_new_and_the_old_due_date_header_both_find_their_column(header):
+    assert excel.auto_map(["שם המשימה", header])["current_due"] == 1
+
+
+def test_a_file_of_an_old_version_imports_and_ignores_the_columns_that_left(ws, tmp_path):
+    path = make_book(
+        tmp_path / "old.xlsx",
+        {
+            "משימות": [
+                ["מספר משימה", "שם המשימה", "פרויקט", "תאריך קבלה", "מועד יעד נוכחי", "הערות", "סטטוס"],
+                [7, "משימה מגרסה ישנה", "פרויקט שנעלם", "01/11/2026", "05/12/2026", "הערה ישנה", "בתהליך"],
+            ]
+        },
+    )
+    headers, rows = excel.read_workbook(path)["משימות"]
+    mapping = excel.auto_map(headers)
+    assert mapping["title"] == 1 and mapping["current_due"] == 4 and mapping["status"] == 6
+    assert sorted(v for v in mapping.values() if v is not None) == [1, 4, 6]  # the three old columns are not mapped
+    [result] = excel.validate_rows(ws.repo, mapping, rows)
+    assert result.status == "ok" and result.messages == [] and result.creates == []
+    assert excel.commit_import(ws.repo, [result]).created_tasks == 1
+    [row] = tasks(ws.repo)
+    assert (row.title, row.current_due, row.status_name) == ("משימה מגרסה ישנה", "2026-12-05", "בתהליך")
+    assert ws.repo.list_items("subject") == [] and ws.repo.get_task(row.id)["notes"] == ""
+    assert ws.repo.get_task(row.id)["project_id"] is None and ws.repo.get_task(row.id)["received_date"] is None
 
 
 def test_auto_map_ignores_the_columns_the_application_computes():
@@ -551,7 +592,7 @@ def test_auto_map_ignores_the_columns_the_application_computes():
 
 
 def test_auto_map_normalises_but_does_not_guess():
-    mapping = excel.auto_map(["תת-נושא", "שם  המשימה", "הערות", "שם משימה", "תאריך התחלה", "תאריך התחלה"])
+    mapping = excel.auto_map(["תת-נושא", "שם  המשימה", "פרויקט", "שם משימה", "תאריך התחלה", "תאריך התחלה"])
     assert mapping["subtopic"] == 0  # a plain hyphen instead of the Hebrew maqaf
     assert mapping["title"] == 1  # double space
     assert mapping["start"] == 4  # a repeated header: the first column wins
@@ -583,7 +624,7 @@ def test_a_valid_row_has_no_messages(ws):
 
 
 def test_title_is_required(ws):
-    results = check(ws.repo, line(description="בלי שם"), line(title="   ", notes="x"), line(title=7))
+    results = check(ws.repo, line(description="בלי שם"), line(title="   ", description="x"), line(title=7))
     assert [r.status for r in results] == ["error", "error", "ok"]
     assert results[0].messages == ["שם המשימה חסר"]
     assert results[2].values["title"] == "7"  # a number in the title column is text
@@ -592,7 +633,6 @@ def test_title_is_required(ws):
 def test_dates_accept_excel_iso_and_local_forms_and_refuse_the_rest(ws):
     good = line(
         title="א",
-        received=datetime(2026, 1, 2),
         start="2026-01-03",
         original_due="04/01/2026",
         current_due="5.1.2026",
@@ -600,19 +640,19 @@ def test_dates_accept_excel_iso_and_local_forms_and_refuse_the_rest(ws):
     )
     [ok] = check(ws.repo, good)
     assert ok.status == "ok"
-    assert [ok.values[k] for k in ("received", "start", "original_due", "current_due", "completed")] == [
-        "2026-01-02", "2026-01-03", "2026-01-04", "2026-01-05", "2026-01-06",
+    assert [ok.values[k] for k in ("start", "original_due", "current_due", "completed")] == [
+        "2026-01-03", "2026-01-04", "2026-01-05", "2026-01-06",
     ]  # fmt: skip
     bad = check(
         ws.repo,
         line(title="א", start="31/02/2026"),
         line(title="ב", current_due="מחר"),
-        line(title="ג", received=45000),  # a bare number is not guessed to be an Excel serial date
+        line(title="ג", original_due=45000),  # a bare number is not guessed to be an Excel serial date
         line(title="ד", completed="2026-13-01", original_due="x"),
     )
     assert [r.status for r in bad] == ["error"] * 4
     assert "תאריך התחלה" in bad[0].messages[0] and "31/02/2026" in bad[0].messages[0]
-    assert "מועד יעד נוכחי" in bad[1].messages[0]
+    assert logic.DUE_LABEL in bad[1].messages[0]
     assert len(bad[3].messages) == 2  # every problem of a row is listed
 
 
@@ -667,7 +707,6 @@ def test_lookups_that_do_not_exist_are_created_and_listed(ws):
         title="א",
         type="סוג חדש",
         subject="נושא חדש",
-        project="פרויקט חדש",
         issuer="דנה אלון",  # exists
         enterer="מזין חדש",
         responsible="איש חדש",
@@ -681,38 +720,36 @@ def test_lookups_that_do_not_exist_are_created_and_listed(ws):
     assert created == {
         "task_type": ["סוג חדש"],
         "subject": ["נושא חדש"],
-        "project": ["פרויקט חדש"],
         "person": ["מזין חדש", "איש חדש", "איש חדש", "עוד אחד", "שלישי"],
     }
     assert excel.planned_lookups([result])["person"] == ["מזין חדש", "איש חדש", "עוד אחד", "שלישי"]  # once each
-    assert [repo.list_items(t) for t in ("subject", "project")] == [[], []]  # validating wrote nothing
+    assert repo.list_items("subject") == [] and repo.list_items("task_type")[-1]["name"] != "סוג חדש"  # nothing written
     assert [p["name"] for p in repo.list_people()] == ["דנה אלון"]
 
 
 def test_names_match_existing_items_after_normalisation(ws):
     repo = ws.repo
-    repo.add_item("project", "פרויקט  חומרים")
+    repo.add_item("subject", "נושא  חומרים")
     repo.add_person("דורון")
-    [result] = check(repo, line(title="א", project="פרויקט חומרים ", responsible="דורון"))
+    [result] = check(repo, line(title="א", subject="נושא חומרים ", responsible="דורון"))
     assert result.creates == []
 
 
 def test_archived_items_cannot_be_used(ws):
     repo = ws.repo
-    for table, name in (("task_type", "סוג ישן"), ("subject", "נושא ישן"), ("project", "פרויקט ישן")):
+    for table, name in (("task_type", "סוג ישן"), ("subject", "נושא ישן")):
         repo.set_archived(table, repo.add_item(table, name), True)
     repo.set_person_archived(repo.add_person("איש ישן"), True)
     repo.set_archived("priority", repo.list_items("priority")[0]["id"], True)
     rows = [
         line(title="א", type="סוג ישן"),
         line(title="ב", subject="נושא ישן"),
-        line(title="ג", project="פרויקט ישן"),
-        line(title="ד", responsible="איש ישן"),
-        line(title="ה", participants="איש ישן"),
-        line(title="ו", priority="מיידי"),
+        line(title="ג", responsible="איש ישן"),
+        line(title="ד", participants="איש ישן"),
+        line(title="ה", priority="מיידי"),
     ]
     results = check(repo, *rows)
-    assert [r.status for r in results] == ["error"] * 6
+    assert [r.status for r in results] == ["error"] * 5
     assert all("בארכיון" in r.messages[0] for r in results)
 
 
@@ -850,17 +887,14 @@ def test_commit_creates_the_tasks_and_what_they_need(ws):
         line(
             title="משימה מלאה",
             description="תיאור",
-            notes="הערות",
             folder="D:\\x",
             type="ביקורת",
             subject="אופטיקה",
             subtopic="יישור",
-            project="פרויקט א",
             issuer="דנה אלון",
             enterer="נועה",
             responsible="יואב",
             participants="נועה; דנה אלון",
-            received="01/11/2026",
             start="2026-11-02",
             original_due="2026-12-01",
             current_due=datetime(2026, 12, 20),
@@ -877,19 +911,16 @@ def test_commit_creates_the_tasks_and_what_they_need(ws):
         "person": {"יואב", "נועה"},
         "subject": {"אופטיקה"},
         "subtopic": {"אופטיקה / יישור"},
-        "project": {"פרויקט א"},
     }
     assert {t: set(n) for t, n in excel.planned_lookups(results).items()} == {
         t: set(n) for t, n in summary.created_lookups.items() if t != "task_type"
     }
     full, empty = tasks(repo)
-    assert (full.title, full.description, full.notes, full.folder) == ("משימה מלאה", "תיאור", "הערות", "D:\\x")
+    assert (full.title, full.description, full.folder) == ("משימה מלאה", "תיאור", "D:\\x")
     assert (full.type_name, full.subject_name, full.subtopic_name) == ("ביקורת", "אופטיקה", "יישור")
-    assert (full.project_name, full.issuer_name, full.responsible_name) == ("פרויקט א", "דנה אלון", "יואב")
+    assert (full.issuer_name, full.responsible_name) == ("דנה אלון", "יואב")
     assert full.enterer_name == "נועה" and empty.enterer_name == ""
-    assert (full.received_date, full.start_date, full.original_due, full.current_due) == (
-        "2026-11-01", "2026-11-02", "2026-12-01", "2026-12-20",
-    )  # fmt: skip
+    assert (full.start_date, full.original_due, full.current_due) == ("2026-11-02", "2026-12-01", "2026-12-20")
     assert (full.priority_name, full.status_name, full.steps_done, full.steps_total) == ("גבוה", "בתהליך", 1, 2)
     task = repo.get_task(full.id)
     assert sorted(p["name"] for p in repo.list_people() if p["id"] in task["participants"]) == ["דנה אלון", "נועה"]
@@ -903,7 +934,7 @@ def test_commit_never_changes_existing_tasks(seeded):
     before = tasks(ws.repo)
     steps_before = ws.repo.get_task(ids["t1"])
     rows = [
-        line(title="יישור קרן בשולחן", responsible="דנה אלון", current_due="05/12/2026", notes="אחר"),  # duplicate
+        line(title="יישור קרן בשולחן", responsible="דנה אלון", current_due="05/12/2026", description="אחר"),  # duplicate
         line(title="חדשה"),
     ]
     summary = excel.commit_import(ws.repo, check(ws.repo, *rows), duplicates="skip")
@@ -947,7 +978,7 @@ def test_commit_is_one_atomic_transaction(ws):
     types_before = [t["name"] for t in repo.list_items("task_type")]
     rows = [
         line(title="א", type="סוג חדש", responsible="איש חדש", subject="נושא", subtopic="תת"),
-        line(title="ב", project="פרויקט חדש"),
+        line(title="ב", subject="נושא שני"),
         line(title="ג"),
     ]
     results = check(repo, *rows)
@@ -955,7 +986,7 @@ def test_commit_is_one_atomic_transaction(ws):
     with pytest.raises(UserError):
         excel.commit_import(repo, results)
     assert tasks(repo) == []
-    assert [repo.list_items(t) for t in ("subject", "project")] == [[], []]
+    assert repo.list_items("subject") == []
     assert [t["name"] for t in repo.list_items("task_type")] == types_before
     assert repo.list_people() == [] and repo.list_subtopics() == []
     assert not repo.conn.in_transaction and changes == [] and repo.dirty is False
@@ -1003,9 +1034,9 @@ def comparable(repo):
         people = {p["id"]: p["name"] for p in repo.list_people(include_archived=True)}
         rows.append(
             (
-                t.title, t.description, t.notes, t.folder, t.type_name, t.subject_name, t.subtopic_name,
-                t.project_name, t.issuer_name, t.enterer_name, t.responsible_name, t.priority_name, t.status_name,
-                t.received_date, t.start_date, t.original_due, t.current_due, t.completed_date,
+                t.title, t.description, t.folder, t.type_name, t.subject_name, t.subtopic_name,
+                t.issuer_name, t.enterer_name, t.responsible_name, t.priority_name, t.status_name,
+                t.start_date, t.original_due, t.current_due, t.completed_date,
                 sorted(people[i] for i in task["participants"]),
                 [(s["title"], s["done"]) for s in task["steps"] if s["kind"] == "step"],  # folders are not exported
             )
@@ -1058,116 +1089,18 @@ def test_the_refreshed_workbook_cannot_bring_archived_tasks_back(seeded):
     assert excel.commit_import(ws.repo, results).created_tasks == 0
 
 
-# ------------------------------------------------------------------------------------------------ project template
+# ------------------------------------------------------------------------------------------------ the project import is gone
+
+
+def test_there_is_no_project_import_or_project_template_any_more():
+    for name in ("write_project_template", "project_info", "_template_columns"):
+        assert not hasattr(excel, name), name
+    assert "project_folder" not in excel.commit_import.__code__.co_varnames
+    assert "project_name" not in excel.validate_rows.__code__.co_varnames
 
 
 def sheet_headers(book, name):
     return [c.value for c in book[name][1]]
-
-
-def test_template_layout(tmp_path):
-    path = tmp_path / "template.xlsx"
-    excel.write_project_template(path)
-    book = load_workbook(path)
-    assert book.sheetnames == ["הוראות", "פרויקט", "משימות"]
-    assert all(book[name].sheet_view.rightToLeft for name in book.sheetnames)
-    assert sheet_headers(book, "פרויקט") == ["שם הפרויקט", "תיקייה"]
-    task_headers = sheet_headers(book, "משימות")
-    assert task_headers == [h for k, h in excel.IMPORT_FIELDS if k != "project"]
-    assert "מספר משימה" not in task_headers and "פרויקט" not in task_headers
-    assert book["משימות"].freeze_panes == "A2" and book["משימות"].max_row == 1
-    assert book["פרויקט"].max_row == 1  # no example data that could be imported by accident
-
-
-def test_template_instructions_are_complete(tmp_path):
-    path = tmp_path / "template.xlsx"
-    excel.write_project_template(path, statuses=["חדש", "=מסוכן"], priorities=["P1", "P2"])
-    sheet = load_workbook(path)["הוראות"]
-    text = "\n".join(str(c.value) for c in sheet["A"] if c.value)
-    for expected in ("חדש", "=מסוכן", "P1, P2", "שם הפרויקט".replace("שם ", ""), "Alt+Enter", "כפילות", "אישור"):
-        assert expected in text
-    for _, header in excel.IMPORT_FIELDS:
-        if header != "פרויקט":
-            assert header in text  # every column is explained
-    assert all(c.data_type == "s" for c in sheet["A"] if c.value)  # no formula in the instructions
-
-
-def test_template_defaults_list_the_standard_statuses_and_priorities(tmp_path):
-    path = tmp_path / "template.xlsx"
-    excel.write_project_template(path)
-    text = "\n".join(str(c.value) for c in load_workbook(path)["הוראות"]["A"] if c.value)
-    for name in ("טרם החל", "בתהליך", "הושלם", "בוטל", "ממתין לאישור", "מיידי", "גבוה", "בינוני", "נמוך", "ללא דחיפות"):
-        assert name in text
-
-
-def filled_template(tmp_path, project="פרויקט נחל", folder="D:\\Nahal", task_rows=()):
-    path = tmp_path / "filled.xlsx"
-    excel.write_project_template(path)
-    book = load_workbook(path)
-    book["פרויקט"].append([project, folder])
-    headers = sheet_headers(book, "משימות")
-    for task in task_rows:
-        book["משימות"].append([task.get(h) for h in headers])
-    book.save(path)
-    return path
-
-
-def import_project(repo, path, duplicates="skip"):
-    sheets = excel.read_workbook(path)
-    name, folder = excel.project_info(sheets)
-    headers, rows = sheets["משימות"]
-    results = excel.validate_rows(repo, excel.auto_map(headers), rows, project_name=name)
-    return results, excel.commit_import(repo, results, duplicates, project_folder=folder)
-
-
-def test_a_filled_template_loads_back_through_the_project_import(ws, tmp_path):
-    path = filled_template(
-        tmp_path,
-        task_rows=[
-            {"שם המשימה": "הקמת מעבדה", "אחראי משימה": "דנה", "מועד יעד נוכחי": datetime(2026, 12, 31), "סטטוס": "בתהליך"},
-            {"שם המשימה": "רכישת ציוד", "שלבי ביצוע": "✓ הצעת מחיר\nהזמנה", "פרויקט": "מתעלמים"},
-        ],
-    )  # fmt: skip
-    results, summary = import_project(ws.repo, path)
-    assert [r.status for r in results] == ["ok", "ok"] and summary.created_tasks == 2
-    assert summary.created_lookups["project"] == ["פרויקט נחל"]
-    [project] = ws.repo.list_items("project")
-    assert (project["name"], project["folder"]) == ("פרויקט נחל", "D:\\Nahal")
-    assert {t.project_name for t in tasks(ws.repo)} == {"פרויקט נחל"}  # also when the sheet names another one
-    assert [t.steps_total for t in tasks(ws.repo)] == [0, 2]
-
-
-def test_an_existing_project_is_matched_by_name_and_left_alone(seeded, tmp_path):
-    ws, ids = seeded
-    path = filled_template(tmp_path, project="פרויקט  אורון", folder="D:\\Other", task_rows=[{"שם המשימה": "חדשה"}])
-    _, summary = import_project(ws.repo, path)
-    assert "project" not in summary.created_lookups
-    assert [p["folder"] for p in ws.repo.list_items("project")] == ["D:\\Oron"]
-    assert tasks(ws.repo)[-1].project_id == ids["project"]
-
-
-def test_importing_the_same_project_file_twice_flags_every_task(ws, tmp_path):
-    path = filled_template(tmp_path, task_rows=[{"שם המשימה": "א"}, {"שם המשימה": "ב"}])
-    import_project(ws.repo, path)
-    results, summary = import_project(ws.repo, path)
-    assert [r.status for r in results] == ["duplicate", "duplicate"] and summary.created_tasks == 0
-
-
-def test_project_info_refuses_files_that_are_not_templates(tmp_path):
-    other = make_book(tmp_path / "other.xlsx", {"משימות": [["שם המשימה"]]})
-    with pytest.raises(UserError, match="תבנית"):
-        excel.project_info(excel.read_workbook(other))
-    nameless = filled_template(tmp_path, project="  ")
-    with pytest.raises(UserError, match="שם הפרויקט"):
-        excel.project_info(excel.read_workbook(nameless))
-
-
-def test_project_info_reads_name_and_folder_by_header(tmp_path):
-    path = make_book(
-        tmp_path / "p.xlsx",
-        {"פרויקט": [["תיקייה", "שם הפרויקט"], ["D:\\x", " פרויקט   א "]], "משימות": [["שם המשימה"]]},
-    )
-    assert excel.project_info(excel.read_workbook(path)) == ("פרויקט א", "D:\\x")
 
 
 # ------------------------------------------------------------------------------------------------ tasks template
@@ -1181,9 +1114,9 @@ def test_tasks_template_has_one_column_per_imported_field_in_order(tmp_path):
     assert all(book[name].sheet_view.rightToLeft for name in book.sheetnames)
     assert sheet_headers(book, "משימות") == HEADERS
     assert HEADERS == [
-        "שם המשימה", "תיאור", "סוג משימה", "נושא", "תת־נושא", "פרויקט", "נותן המשימה", "מזין המשימה", "אחראי משימה",
-        "משתתפים נוספים", "תאריך קבלה", "תאריך התחלה", "מועד יעד מקורי", "מועד יעד נוכחי", "תאריך השלמה",
-        "עדיפות", "סטטוס", "שלבי ביצוע", "הערות", "תיקייה",
+        "שם המשימה", "תיאור", "סוג משימה", "נושא", "תת־נושא", "נותן המשימה", "מזין המשימה", "אחראי משימה",
+        "משתתפים נוספים", "תאריך התחלה", "מועד יעד מקורי", 'מועד יעד (תג"ב)', "תאריך השלמה",
+        "עדיפות", "סטטוס", "שלבי ביצוע", "תיקייה",
     ]  # fmt: skip
     sheet = book["משימות"]
     assert sheet.freeze_panes == "A2" and sheet.max_row == 1  # no example row that could be imported by accident
@@ -1197,12 +1130,14 @@ def test_tasks_template_instructions_explain_every_column_and_rule(tmp_path):
     sheet = load_workbook(path)["הוראות"]
     text = "\n".join(str(c.value) for c in sheet["A"] if c.value)
     for header in HEADERS:
-        assert header in text  # every column is explained, the project included
+        assert header in text  # every column is explained
     for expected in (
         "חדש, =מסוכן", "P1, P2", "Alt+Enter", "31/12/2026", "✓", "(;)", "אישור", "תצוגה מקדימה", "כפילות", "ארכיון",
         "לעולם אינו משנה או מוחק", "הוספת משימה", "העלאת רשימת משימות מקובץ Excel", "תת־נושא: חייב להופיע יחד עם נושא",
     ):  # fmt: skip
         assert expected in text, expected
+    assert "מועד יעד נוכחי" in text and "פרויקט, תאריך קבלה והערות" in text  # what an old file may still say
+    assert text.count(logic.DUE_LABEL) >= 3 and "מועד יעד נוכחי" not in text.replace("״מועד יעד נוכחי״", "")
     assert all(c.data_type == "s" for c in sheet["A"] if c.value)  # no formula in the instructions
 
 
@@ -1219,16 +1154,6 @@ def test_a_workspace_without_priorities_says_so_instead_of_listing_the_defaults(
     excel.write_tasks_template(path, statuses=["חדש"], priorities=[])
     text = "\n".join(str(c.value) for c in load_workbook(path)["הוראות"]["A"] if c.value)
     assert "אין עדיפויות פעילות" in text and "מיידי" not in text and "• סטטוס: חדש." in text
-
-
-def test_both_templates_share_the_rules_of_the_lists(tmp_path):
-    excel.write_project_template(tmp_path / "p.xlsx", ["חדש"], ["P1"])
-    excel.write_tasks_template(tmp_path / "t.xlsx", ["חדש"], ["P1"])
-    texts = [
-        [str(c.value) for c in load_workbook(tmp_path / name)["הוראות"]["A"] if c.value] for name in ("p.xlsx", "t.xlsx")
-    ]
-    for line in ("• סטטוס: חדש.", "• עדיפות: P1."):
-        assert all(any(t.startswith(line) for t in lines) for lines in texts), line
 
 
 def test_tasks_template_in_a_missing_folder_is_a_hebrew_error(tmp_path):
@@ -1254,11 +1179,11 @@ def test_a_filled_tasks_template_loads_back_through_the_import(ws, tmp_path):
         [
             {
                 "שם המשימה": "הקמת סביבת בדיקה", "תיאור": "שורה א\nשורה ב", "סוג משימה": "סוג חדש לגמרי",
-                "נושא": "אופטיקה", "תת־נושא": "יישור", "פרויקט": "פרויקט נחל", "נותן המשימה": "דנה אלון",
+                "נושא": "אופטיקה", "תת־נושא": "יישור", "נותן המשימה": "דנה אלון",
                 "מזין המשימה": "נועה לוי", "אחראי משימה": "יואב ברק", "משתתפים נוספים": "נועה לוי; דנה אלון",
-                "תאריך קבלה": datetime(2026, 11, 1), "תאריך התחלה": "02/11/2026", "מועד יעד מקורי": "2026-12-01",
-                "מועד יעד נוכחי": datetime(2026, 12, 20), "תאריך השלמה": None, "עדיפות": "גבוה", "סטטוס": "בתהליך",
-                "שלבי ביצוע": "✓ שלב ראשון\nשלב שני", "הערות": "הערה", "תיקייה": "D:\\Nahal\\בדיקות",
+                "תאריך התחלה": "02/11/2026", "מועד יעד מקורי": "2026-12-01",
+                logic.DUE_LABEL: datetime(2026, 12, 20), "תאריך השלמה": None, "עדיפות": "גבוה", "סטטוס": "בתהליך",
+                "שלבי ביצוע": "✓ שלב ראשון\nשלב שני", "תיקייה": "D:\\Nahal\\בדיקות",
             },
             {"שם המשימה": "משימה בלי פרטים"},
             {"שם המשימה": "משימה עם סטטוס שלא קיים", "סטטוס": "לא קיים"},
@@ -1274,21 +1199,19 @@ def test_a_filled_tasks_template_loads_back_through_the_import(ws, tmp_path):
     assert "לא קיים" in results[2].messages[0] and "סטטוס" in results[2].messages[0]
     assert {t: set(n) for t, n in excel.planned_lookups(results).items()} == {
         "person": {"יואב ברק", "נועה לוי"}, "task_type": {"סוג חדש לגמרי"}, "subject": {"אופטיקה"},
-        "subtopic": {"אופטיקה / יישור"}, "project": {"פרויקט נחל"},
+        "subtopic": {"אופטיקה / יישור"},
     }  # fmt: skip
 
     summary = excel.commit_import(repo, results)
     assert (summary.created_tasks, summary.skipped_duplicates, summary.skipped_errors) == (2, 0, 1)
     full, plain = tasks(repo)
-    assert (full.title, full.description, full.notes, full.folder) == (
-        "הקמת סביבת בדיקה", "שורה א\nשורה ב", "הערה", "D:\\Nahal\\בדיקות",
+    assert (full.title, full.description, full.folder) == (
+        "הקמת סביבת בדיקה", "שורה א\nשורה ב", "D:\\Nahal\\בדיקות",
     )  # fmt: skip
-    assert (full.type_name, full.subject_name, full.subtopic_name, full.project_name) == (
-        "סוג חדש לגמרי", "אופטיקה", "יישור", "פרויקט נחל",
-    )  # fmt: skip
+    assert (full.type_name, full.subject_name, full.subtopic_name) == ("סוג חדש לגמרי", "אופטיקה", "יישור")
     assert (full.issuer_name, full.enterer_name, full.responsible_name) == ("דנה אלון", "נועה לוי", "יואב ברק")
-    assert (full.received_date, full.start_date, full.original_due, full.current_due, full.completed_date) == (
-        "2026-11-01", "2026-11-02", "2026-12-01", "2026-12-20", None,
+    assert (full.start_date, full.original_due, full.current_due, full.completed_date) == (
+        "2026-11-02", "2026-12-01", "2026-12-20", None,
     )  # fmt: skip  # Excel dates and text dates alike
     assert (full.priority_name, full.status_name, full.steps_done, full.steps_total) == ("גבוה", "בתהליך", 1, 2)
     task = repo.get_task(full.id)

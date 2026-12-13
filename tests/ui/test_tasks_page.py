@@ -471,25 +471,40 @@ def test_the_empty_archive_button_is_there_only_while_the_archive_is_shown(ctx, 
     assert page.empty_archive_button.isHidden()
 
 
-def test_deleting_for_good_asks_first_and_deletes_only_what_is_in_the_archive(ctx, three, qtbot, dialogs):
-    archive_all(ctx, three.plain, three.done)
+def test_deleting_asks_first_and_deletes_any_tasks_archived_or_not(ctx, three, qtbot, dialogs):
+    archive_all(ctx, three.plain)
     page = make_page(ctx, qtbot)
     dialogs.expect("ask", False, True)
-    page.delete_forever([three.plain, three.steps])  # "cancel"
+    page.delete([three.plain, three.steps])  # "cancel"
     assert stored_ids(ctx) == {three.steps, three.plain, three.done}
-    page.delete_forever([three.plain, three.steps])  # the task that is not archived is not part of it
-    assert stored_ids(ctx) == {three.steps, three.done}
+    page.delete([three.plain, three.steps])  # one archived task and one that is not
+    assert stored_ids(ctx) == {three.done}
     settle()
     text = dialogs.texts("ask")[1]
-    assert '"משימה בלי שלבים"' in text and "לצמיתות" in text and "אי אפשר לבטל" in text
+    assert "2 משימות" in text and "לצמיתות" in text and "אי אפשר לבטל" in text
     assert "קבצים ותיקיות בדיסק לא יימחקו" in text
+    assert "אפשר להעביר לארכיון במקום" in text  # one of them is not archived
     assert dialogs.calls[1][2] == {"yes": "מחיקה לצמיתות", "no": "ביטול"}  # the default answer is "cancel"
 
 
-def test_deleting_for_good_with_nothing_archived_asks_nothing(ctx, three, qtbot, dialogs):
+def test_deleting_one_task_names_it_and_deleting_archived_ones_does_not_suggest_the_archive(
+    ctx, three, qtbot, dialogs
+):
+    archive_all(ctx, three.plain, three.done)
     page = make_page(ctx, qtbot)
-    page.delete_forever([three.plain, three.steps])
-    page.delete_forever([])
+    dialogs.expect("ask", True, True)
+    page.delete([three.steps])
+    page.delete([three.plain, three.done])
+    one, two = dialogs.texts("ask")
+    assert '"משימה עם שלבים"' in one and "אפשר להעביר לארכיון במקום" in one
+    assert "2 משימות" in two and "אפשר להעביר לארכיון במקום" not in two
+    assert stored_ids(ctx) == set()
+
+
+def test_deleting_nothing_asks_nothing(ctx, three, qtbot, dialogs):
+    page = make_page(ctx, qtbot)
+    page.delete([])
+    page.delete([987654])  # not a task of this list
     assert dialogs.calls == [] and len(stored_ids(ctx)) == 3
 
 
@@ -517,10 +532,10 @@ def test_a_failed_delete_is_reported_and_nothing_is_lost(ctx, three, qtbot, dial
     def refuse(_ids):
         raise UserError("לא ניתן לשמור את השינויים")
 
-    monkeypatch.setattr(ctx.repo, "delete_archived_tasks", refuse)
+    monkeypatch.setattr(ctx.repo, "delete_tasks", refuse)
     dialogs.expect("ask", True)
     dialogs.expect("error")
-    page.delete_forever([three.plain])
+    page.delete([three.plain])
     assert dialogs.texts("error") == ["לא ניתן לשמור את השינויים"]
     assert three.plain in stored_ids(ctx)
 
@@ -531,7 +546,9 @@ def test_a_failed_delete_is_reported_and_nothing_is_lost(ctx, three, qtbot, dial
 def test_context_menu_of_one_task(ctx, three, qtbot, edits):
     page = make_page(ctx, qtbot)
     menu = page._build_menu([three.plain])
-    assert menu_texts(menu) == ["עריכה", "סימון כהושלמה", "העברה לארכיון", "פתיחת התיקייה המשויכת", "ייצוא ל־Excel..."]
+    assert menu_texts(menu) == [
+        "עריכה", "סימון כהושלמה", "העברה לארכיון", "מחיקה...", "פתיחת התיקייה המשויכת", "ייצוא ל־Excel...",
+    ]  # fmt: skip
     assert all(a.isEnabled() for a in menu.actions())  # it has a folder and is open
     action(menu, "עריכה").trigger()
     assert edits == [(three.plain, page)]
@@ -547,6 +564,7 @@ def test_context_menu_of_several_tasks(ctx, three, qtbot):
     menu = page._build_menu([three.steps, three.plain])
     assert not action(menu, "עריכה").isEnabled() and not action(menu, "פתיחת התיקייה המשויכת").isEnabled()
     assert action(menu, "סימון כהושלמה").isEnabled() and action(menu, "העברה לארכיון").isEnabled()
+    assert action(menu, "מחיקה...").isEnabled()  # any selection of tasks can be deleted, archived or not
 
 
 def test_context_menu_of_archived_tasks_offers_restore(ctx, three, qtbot, dialogs):
@@ -557,7 +575,7 @@ def test_context_menu_of_archived_tasks_offers_restore(ctx, three, qtbot, dialog
     page.archive_toggle.setChecked(True)
     menu = page._build_menu([three.done, three.plain])
     assert "שחזור מארכיון" in menu_texts(menu) and "העברה לארכיון" not in menu_texts(menu)
-    assert "מחיקה לצמיתות..." in menu_texts(menu)
+    assert "מחיקה..." in menu_texts(menu)
     dialogs.expect("ask", True)
     action(menu, "שחזור מארכיון").trigger()
     assert ctx.repo.get_task(three.done)["archived_at"] is None and ctx.repo.get_task(three.plain)["archived_at"] is None
@@ -565,21 +583,46 @@ def test_context_menu_of_archived_tasks_offers_restore(ctx, three, qtbot, dialog
     ctx.refresh()
     mixed = page._build_menu([three.done, three.steps])
     assert "העברה לארכיון" in menu_texts(mixed) and "שחזור מארכיון" not in menu_texts(mixed)
-    assert "מחיקה לצמיתות..." not in menu_texts(mixed)  # only a selection that is all in the archive can go
+    assert "מחיקה..." in menu_texts(mixed)  # a mixed selection can be deleted as well
     dialogs.expect("ask", True)
     action(mixed, "העברה לארכיון").trigger()  # only the task that is not archived yet is affected
     assert '"משימה עם שלבים"' in dialogs.texts("ask")[1]
     assert ctx.repo.get_task(three.steps)["archived_at"] is not None
 
 
-def test_context_menu_of_archived_tasks_deletes_them_for_good(ctx, three, qtbot, dialogs):
+def test_context_menu_deletes_archived_tasks_for_good(ctx, three, qtbot, dialogs):
     archive_all(ctx, three.done, three.plain)
     page = make_page(ctx, qtbot)
     page.archive_toggle.setChecked(True)
     dialogs.expect("ask", True)
-    action(page._build_menu([three.done, three.plain]), "מחיקה לצמיתות...").trigger()
+    action(page._build_menu([three.done, three.plain]), "מחיקה...").trigger()
     assert "2 משימות" in dialogs.texts("ask")[0]
     assert stored_ids(ctx) == {three.steps}
+
+
+def test_context_menu_deletes_tasks_that_are_not_archived_too(ctx, three, qtbot, dialogs):
+    page = make_page(ctx, qtbot)
+    dialogs.expect("ask", False, True)
+    action(page._build_menu([three.steps, three.plain]), "מחיקה...").trigger()  # "cancel"
+    assert stored_ids(ctx) == {three.steps, three.plain, three.done}
+    action(page._build_menu([three.steps, three.plain]), "מחיקה...").trigger()
+    assert stored_ids(ctx) == {three.done}
+    assert all(name == "ask" for name, _args, _kwargs in dialogs.calls)
+
+
+def test_the_folder_item_of_a_project_task_is_called_open_the_project_folder(ctx, three, qtbot, monkeypatch):
+    project_type = next(t["id"] for t in ctx.repo.list_items("task_type") if t["catalog"] == "engineering_project")
+    project = add_task(ctx, "פרויקט הנדסי", folder="D:\\Data\\פרויקט", type_id=project_type)
+    page = make_page(ctx, qtbot)
+    assert menu_texts(page._build_menu([project]))[4] == widgets.PROJECT_FOLDER_TEXT == "פתח תיקיית פרויקט"
+    assert action(page._build_menu([project]), widgets.PROJECT_FOLDER_TEXT).isEnabled()
+    assert "פתיחת התיקייה המשויכת" in menu_texts(page._build_menu([three.plain]))  # an ordinary task
+    assert widgets.PROJECT_FOLDER_TEXT not in menu_texts(page._build_menu([three.plain]))
+    assert widgets.PROJECT_FOLDER_TEXT not in menu_texts(page._build_menu([project, three.plain]))  # several tasks
+    opened = []
+    monkeypatch.setattr(widgets, "open_folder_in_explorer", lambda parent, path: opened.append(path))
+    action(page._build_menu([project]), widgets.PROJECT_FOLDER_TEXT).trigger()
+    assert opened == ["D:\\Data\\פרויקט"]
 
 
 def open_menus(page) -> list[QMenu]:

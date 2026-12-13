@@ -50,7 +50,7 @@ def tree(root: Path):
 def closed(tmp_path):
     """A valid workspace folder that is not open (so its files can be damaged)."""
     ws = create_workspace(str(tmp_path), "סביבה סגורה")
-    ws.repo.add_item("project", "פרויקט")
+    ws.repo.add_item("subject", "נושא")
     ws.close()
     return tmp_path / "סביבה סגורה"
 
@@ -294,6 +294,7 @@ HOSTILE_TABLES = [
     "task_step",
     "SUBJECT",
     "subject ",
+    "project",  # the project list was removed (P1): the table is still in the database, but no lookup
     "project\x00",
     "branch",  # the organisational lists were removed: they are not lookup tables any more
     "department",
@@ -340,10 +341,10 @@ def test_hostile_values_are_stored_as_plain_text(ws):
     person = repo.add_person(evil + "2")
     subject = repo.add_item("subject", evil + "3")
     repo.add_subtopic(subject, evil + "4")
-    repo.add_item("project", evil + "5", folder=evil)
+    repo.add_item("task_type", evil + "5")
     repo.set_setting("workspace_name", evil)
     task = repo.save_task(
-        {"title": evil, "description": evil, "notes": evil, "folder": evil, "responsible_id": person},
+        {"title": evil, "description": evil, "folder": evil, "responsible_id": person},
         [],
         [{"title": evil, "done": False}],
     )
@@ -351,7 +352,8 @@ def test_hostile_values_are_stored_as_plain_text(ws):
     assert got["title"] == evil and got["description"] == evil and got["steps"][0]["title"] == evil
     assert repo.list_people()[0]["name"] == evil + "2"
     assert repo.list_items("subject")[0]["name"] == evil + "3"
-    assert repo.list_items("project")[0]["folder"] == evil
+    assert evil + "5" in [t["name"] for t in repo.list_items("task_type")]
+    assert got["folder"] == evil
     assert repo.workspace_name() == evil
     tables = {r[0] for r in ws.conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert {"task", "person", "setting"} <= tables

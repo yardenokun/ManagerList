@@ -63,14 +63,14 @@ def focused_picture(qtbot, widget: QWidget):
 def test_reset_button_shows_the_keyboard_focus(panel, qtbot):
     """Guard: the harness works - a focused reset button looks different from an unfocused one."""
     focused = focused_picture(qtbot, panel.reset_button)
-    panel.combos["project_id"].setFocus(Qt.FocusReason.TabFocusReason)
+    panel.combos["involved_id"].setFocus(Qt.FocusReason.TabFocusReason)
     qtbot.waitUntil(lambda: not panel.reset_button.hasFocus(), timeout=2000)
     assert focused != panel.reset_button.grab().toImage()
 
 
 def test_combos_and_dates_show_the_keyboard_focus(panel, qtbot):
     """Guard: combos, the task-name box, date fields and the date clear buttons draw a focus border."""
-    for widget in (panel.combos["project_id"], panel.title_edit, panel.date_from.findChild(QDateEdit)):
+    for widget in (panel.combos["involved_id"], panel.title_edit, panel.date_from.findChild(QDateEdit)):
         focused = focused_picture(qtbot, widget)
         panel.reset_button.setFocus(Qt.FocusReason.TabFocusReason)
         qtbot.waitUntil(lambda: not widget.hasFocus(), timeout=2000)
@@ -177,7 +177,7 @@ def test_the_clear_buttons_of_the_dates_have_an_accessible_name(panel):
 
 def test_tab_walks_toggle_reset_fields_in_reading_order_and_each_clear_button_follows_its_date(panel):
     """Guard: Tab order = toggle, reset, the eleven combos and the task-name box in grid order (the name box
-    between project and status), then from-edit, from-clear, to-edit, to-clear (the clear button is left of its
+    between subtopic and status), then from-edit, from-clear, to-edit, to-clear (the clear button is left of its
     field in RTL, i.e. next in reading order)."""
     start, chain, widget = panel.toggle_button, [], panel.toggle_button
     while widget not in chain:
@@ -195,7 +195,7 @@ def test_tab_walks_toggle_reset_fields_in_reading_order_and_each_clear_button_fo
     assert named[2:14] == [
         *(
             combos[f]
-            for f in ("responsible_id", "issuer_id", "enterer_id", "type_id", "subject_id", "subtopic_id", "project_id")
+            for f in ("responsible_id", "involved_id", "issuer_id", "enterer_id", "type_id", "subject_id", "subtopic_id")
         ),
         panel.title_edit,
         *(combos[f] for f in ("status_id", "priority_id", "month", "year")),
@@ -237,16 +237,16 @@ def test_every_field_stays_inside_the_card_from_620_to_1920_px(qtbot, ctx):
 
 
 def test_a_selected_filter_value_that_does_not_fit_is_still_readable(qtbot, ctx):
-    """Screenshot 1366: a project box shows 'פרויקט חומרים מתקדמ' - hard-clipped mid-letter, no ellipsis - and an
+    """Screenshot 1366: a filter box shows a long name hard-clipped mid-letter, no ellipsis - and an
     archived marker '(בארכיון)' at the end of the text is the first thing to be cut off. The full value must
     then at least be available as a tooltip (or fit)."""
     ctx.set_today(TODAY)
-    name = "פרויקט אורון - מקור לייזר יציב וארוך מאוד"
-    project = ctx.repo.add_item("project", name)
-    ctx.repo.set_archived("project", project, True)
+    name = "אורון כהן - מקור לייזר יציב וארוך מאוד של מערכת חדשה"
+    person = ctx.repo.add_person(name)
+    ctx.repo.set_person_archived(person, True)
     panel = shown(FilterPanel(ctx), qtbot, 1134, 300)
-    ctx.filters.set(project_id=project)
-    combo = panel.combos["project_id"]
+    ctx.filters.set(involved_id=person)
+    combo = panel.combos["involved_id"]
     text = combo.currentText()
     assert text == name + " (בארכיון)"
     fits = combo.fontMetrics().horizontalAdvance(text) <= combo.width() - 40  # box minus padding and arrow

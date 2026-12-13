@@ -42,7 +42,7 @@ def _open_steps_text(count: int) -> str:
 
 class TasksPage(QWidget):
     """Search, filters and the table of tasks. Double click or Enter edits a task, the context menu (or the
-    menu key) offers the other actions, Delete archives. The page redraws itself when the data or the shared
+    menu key) offers the other actions, Delete archives (the menu's "מחיקה..." deletes for good). The page redraws itself when the data or the shared
     filters change (when it is next shown, if it is hidden at that moment) and keeps the selected tasks
     selected."""
 
@@ -273,10 +273,10 @@ class TasksPage(QWidget):
         except UserError as error:
             widgets.error(self, str(error))
 
-    def delete_forever(self, ids: list[int], whole_archive: bool = False) -> None:
-        """Deletes the archived tasks among `ids` for good, after a confirmation that says it cannot be undone.
-        Only the tasks and their steps go: the files and folders they point to are never touched."""
-        rows = [r for r in self._rows(ids) if r.archived]
+    def delete(self, ids: list[int], whole_archive: bool = False) -> None:
+        """Deletes the tasks among `ids` for good (archived or not), after a confirmation that says it cannot be
+        undone. Only the tasks and their steps go: the files and folders they point to are never touched."""
+        rows = self._rows(ids)
         if not rows:
             return
         if whole_archive:
@@ -290,16 +290,18 @@ class TasksPage(QWidget):
             "המחיקה כוללת את השלבים ואת מיקומי המסמכים של המשימות, ואי אפשר לבטל אותה.\n"
             "קבצים ותיקיות בדיסק לא יימחקו. אם צריך עותק, אפשר לייצא את המשימות ל־Excel לפני כן."
         )
+        if not all(r.archived for r in rows):
+            question += "\nאפשר להעביר לארכיון במקום למחוק: מהארכיון אפשר לשחזר."
         if not widgets.ask(self, question, yes="מחיקה לצמיתות", no="ביטול"):
             return
         try:
-            self.ctx.repo.delete_archived_tasks([r.id for r in rows])
+            self.ctx.repo.delete_tasks([r.id for r in rows])
         except UserError as error:
             widgets.error(self, str(error))
 
     def empty_archive(self) -> None:
         """Deletes every archived task for good (also the ones the filters hide), after a confirmation."""
-        self.delete_forever([r.id for r in self.ctx.tasks() if r.archived], whole_archive=True)
+        self.delete([r.id for r in self.ctx.tasks() if r.archived], whole_archive=True)
 
     def open_folder(self, task_id: int) -> None:
         """Opens the task's linked folder in Explorer (checked in a worker thread, never here)."""
@@ -335,10 +337,11 @@ class TasksPage(QWidget):
         else:
             archive = menu.addAction(icon("archive"), "העברה לארכיון")
         archive.triggered.connect(lambda: self.set_archived(ids, not all_archived))
-        if all_archived:
-            forever = menu.addAction(icon("trash"), "מחיקה לצמיתות...")
-            forever.triggered.connect(lambda: self.delete_forever(ids))
-        folder = menu.addAction(icon("folder-open"), "פתיחת התיקייה המשויכת")
+        delete = menu.addAction(icon("trash"), "מחיקה...")
+        delete.triggered.connect(lambda: self.delete(ids))
+        is_project = single and rows[0].type_id in self.ctx.repo.project_type_ids()
+        open_text = widgets.PROJECT_FOLDER_TEXT if is_project else "פתיחת התיקייה המשויכת"
+        folder = menu.addAction(icon("folder-open"), open_text)
         folder.setEnabled(single and bool(rows[0].folder.strip()))
         folder.triggered.connect(lambda: self.open_folder(ids[0]))
         export = menu.addAction(icon("file-export"), "ייצוא ל־Excel...")

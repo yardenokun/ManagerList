@@ -1,4 +1,4 @@
-"""Dialogs of the Excel features: export, workbook refresh, the two templates, the import wizard and the menu of
+"""Dialogs of the Excel features: export, workbook refresh, the template, the import wizard and the menu of
 the "הוספת משימה" buttons.
 
 Files are read and written in worker threads. `widgets.run_and_wait` waits for one with a busy cursor and the window
@@ -59,7 +59,6 @@ LOOKUP_PLURALS = {
     "task_type": "סוגי משימות",
     "subject": "נושאים",
     "subtopic": "תתי־נושאים",
-    "project": "פרויקטים",
 }
 
 
@@ -158,7 +157,7 @@ def _refresh(ctx: AppContext, parent, rows: list[dict], overwrite: bool) -> None
             default=2,
         )
         if choice == 0:
-            ImportWizard(ctx.repo, parent, project=False, path=str(ws.workbook_path)).exec()
+            ImportWizard(ctx.repo, parent, path=str(ws.workbook_path)).exec()
         elif choice == 1:
             _refresh(ctx, parent, rows, overwrite=True)
     except excel.WorkbookLocked:
@@ -171,29 +170,16 @@ def _refresh(ctx: AppContext, parent, rows: list[dict], overwrite: bool) -> None
         widgets.say(parent, f"חוברת העבודה רועננה:\n{ltr(ws.workbook_path)}")
 
 
-def _save_template(ctx: AppContext, parent, title: str, name: str, write) -> None:
-    """Ask where to save, then write a template with `write` (listing the statuses and priorities of the workspace)."""
-    path = widgets.pick_save_file(parent, title, EXCEL_FILTER, name)
+def save_tasks_template_dialog(ctx: AppContext, parent) -> None:
+    """Save the documented Excel template for a list of tasks (the file to fill in and upload), listing the statuses
+    and priorities of the workspace."""
+    path = widgets.pick_save_file(parent, "שמירת תבנית לרשימת משימות", EXCEL_FILTER, "תבנית רשימת משימות.xlsx")
     if not path:
         return
     statuses = [s["name"] for s in ctx.repo.list_items("status")]
     priorities = [p["name"] for p in ctx.repo.list_items("priority")]
-    if _write_file(parent, path, write, statuses, priorities):
+    if _write_file(parent, path, excel.write_tasks_template, statuses, priorities):
         widgets.say(parent, f"התבנית נשמרה:\n{ltr(path)}")
-
-
-def save_import_template_dialog(ctx: AppContext, parent) -> None:
-    """Save the documented Excel template for importing a project with its tasks."""
-    _save_template(
-        ctx, parent, "שמירת תבנית לייבוא פרויקט", "תבנית ייבוא פרויקט.xlsx", excel.write_project_template
-    )
-
-
-def save_tasks_template_dialog(ctx: AppContext, parent) -> None:
-    """Save the documented Excel template for a list of tasks (the file to fill in and upload)."""
-    _save_template(
-        ctx, parent, "שמירת תבנית לרשימת משימות", "תבנית רשימת משימות.xlsx", excel.write_tasks_template
-    )
 
 
 IMPORT_TASKS_TEXT = "העלאת רשימת משימות מקובץ Excel…"  # also the item of the "ייבוא" menu
@@ -217,22 +203,20 @@ def add_task_menu(ctx: AppContext, parent: QWidget, menu: QMenu) -> QMenu:
 class ImportWizard(QDialog):
     """Three steps: file and sheet, column mapping, preview and approval. Nothing is written before the last.
 
-    `project=True` imports a project template (sheets 'פרויקט' and 'משימות') instead of a task list. Reading
-    the file runs in a worker thread; checking and saving the rows run on the GUI thread.
+    Reading the file runs in a worker thread; checking and saving the rows run on the GUI thread.
     """
 
     PREVIEW_ROWS = 500
     STEPS = ("שלב 1 מתוך 3: בחירת הקובץ", "שלב 2 מתוך 3: התאמת העמודות", "שלב 3 מתוך 3: בדיקה ואישור")
 
-    def __init__(self, repo: Repo, parent: QWidget | None, project: bool, path: str):
+    def __init__(self, repo: Repo, parent: QWidget | None, path: str):
         super().__init__(parent)
-        self.repo, self.project, self.path = repo, project, path
+        self.repo, self.path = repo, path
         self.sheets: dict = {}  # sheet name -> (headers, rows) of the chosen file
         self.mapping: dict[str, int | None] = {}
         self.results: list[excel.RowResult] = []
         self.to_import = 0
-        self.project_name = self.project_folder = ""
-        self.setWindowTitle("ייבוא פרויקט מ־Excel" if project else "ייבוא משימות מ־Excel")
+        self.setWindowTitle("ייבוא משימות מ־Excel")
         self.setWindowFlags(  # minimize, maximize and close buttons, freely resizable (DESIGN section 7)
             Qt.WindowType.Window
             | Qt.WindowType.WindowTitleHint
@@ -283,9 +267,6 @@ class ImportWizard(QDialog):
         choose.clicked.connect(self.choose_file)
         self.sheet_combo = QComboBox()
         self.sheet_combo.setMinimumWidth(260)
-        self.file_info = QLabel()
-        self.file_info.setWordWrap(True)
-        self.file_info.setTextFormat(Qt.TextFormat.PlainText)
         hint = QLabel(
             "השורה הראשונה בגיליון צריכה להכיל את שמות העמודות. לפני שמשהו נשמר תוצג תצוגה מקדימה, "
             "והייבוא יתבצע רק לאחר אישור שלכם."
@@ -301,13 +282,11 @@ class ImportWizard(QDialog):
         sheet_layout.addWidget(QLabel("גיליון:"))
         sheet_layout.addWidget(self.sheet_combo)
         sheet_layout.addStretch(1)
-        self.sheet_row.setVisible(not self.project)
         layout = QVBoxLayout(page)
         layout.setSpacing(12)
         layout.addWidget(hint)
         layout.addLayout(file_row)
         layout.addWidget(self.sheet_row)
-        layout.addWidget(self.file_info)
         layout.addStretch(1)
         return page
 
@@ -319,7 +298,7 @@ class ImportWizard(QDialog):
         )
         hint.setObjectName("muted")
         hint.setWordWrap(True)
-        fields = [f for f in excel.IMPORT_FIELDS if not (self.project and f[0] == "project")]
+        fields = excel.IMPORT_FIELDS
         self.combos: dict[str, QComboBox] = {}
         grid = QGridLayout()
         grid.setHorizontalSpacing(12)
@@ -395,14 +374,12 @@ class ImportWizard(QDialog):
             self.load_file(path)
 
     def load_file(self, path: str) -> None:
-        """Read the workbook (worker thread) and show its sheets, or the project it holds, on the first page."""
+        """Read the workbook (worker thread) and show its sheets on the first page."""
         self.path = path
         self.file_label.setText(path)
         self.sheets = {}
         try:
             sheets = widgets.run_and_wait(self, excel.read_workbook, path)
-            if self.project:
-                self.project_name, self.project_folder = excel.project_info(sheets)
         except (UserError, OSError) as e:
             _fail(self, e)
         else:
@@ -411,15 +388,10 @@ class ImportWizard(QDialog):
         self.sheet_combo.addItems(list(self.sheets))
         if excel.TASKS_SHEET in self.sheets:
             self.sheet_combo.setCurrentText(excel.TASKS_SHEET)
-        if self.project and self.sheets:
-            folder = ltr(self.project_folder) if self.project_folder else "לא צוינה"
-            self.file_info.setText(f"פרויקט: {self.project_name}\nתיקייה: {folder}")
-        else:
-            self.file_info.setText("")
         self.next_button.setEnabled(bool(self.sheets))
 
     def _sheet(self) -> tuple[list[str], list[list]]:
-        return self.sheets[excel.TASKS_SHEET if self.project else self.sheet_combo.currentText()]
+        return self.sheets[self.sheet_combo.currentText()]
 
     # ------------------------------------------------------------------ moving between the steps
 
@@ -466,7 +438,7 @@ class ImportWizard(QDialog):
         _, rows = self._sheet()
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            self.results = excel.validate_rows(self.repo, self.mapping, rows, self.project_name or None)
+            self.results = excel.validate_rows(self.repo, self.mapping, rows)
         finally:
             QApplication.restoreOverrideCursor()
         shown = sorted(self.results, key=lambda r: (r.status == "ok", r.row))[: self.PREVIEW_ROWS]  # problems first
@@ -500,8 +472,6 @@ class ImportWizard(QDialog):
             f"שורות בקובץ: {len(self.results)} (תקינות: {count['ok']}, כפילויות: {count['duplicate']}, "
             f"שגיאות: {count['error']})"
         ]
-        if self.project:
-            lines.insert(0, f"פרויקט: {self.project_name}")
         if count["error"]:
             lines.append("שורות עם שגיאה לא ייובאו. אפשר לתקן את הקובץ ולייבא שוב.")
         lines.append(f"ייובאו {_count_tasks(self.to_import)}." if self.to_import else "אין שורות שניתן לייבא.")
@@ -518,7 +488,7 @@ class ImportWizard(QDialog):
     def _import(self) -> None:
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            summary = excel.commit_import(self.repo, self.results, self._duplicates(), self.project_folder)
+            summary = excel.commit_import(self.repo, self.results, self._duplicates())
         except UserError as e:
             summary, failure = None, e
         finally:
@@ -541,11 +511,4 @@ def import_tasks_dialog(ctx: AppContext, parent) -> None:
     """Import tasks from an Excel list: file and sheet, column mapping, preview, approval, one transaction."""
     path = widgets.pick_open_file(parent, "בחירת קובץ Excel לייבוא משימות", EXCEL_FILTER)
     if path:
-        ImportWizard(ctx.repo, parent, project=False, path=path).exec()
-
-
-def import_project_dialog(ctx: AppContext, parent) -> None:
-    """Import a project and its tasks from the project template into the open workspace."""
-    path = widgets.pick_open_file(parent, "בחירת קובץ תבנית הפרויקט", EXCEL_FILTER)
-    if path:
-        ImportWizard(ctx.repo, parent, project=True, path=path).exec()
+        ImportWizard(ctx.repo, parent, path=path).exec()

@@ -46,7 +46,7 @@ manager_ist/
   db.py                       schema, create/connect/header check, default data
   repo.py                     class Repo: all SQL
   workspace.py                workspace folder, backups, recents, path warnings
-  excel.py                    xlsx export / workbook refresh / import parsing; the two templates (project, task list)
+  excel.py                    xlsx export / workbook refresh / import parsing; the task-list template
   ui/app.py                   QApplication setup (RTL, Hebrew Qt strings), light theme, icons
   ui/widgets.py               message boxes, file pickers, date field, LTR label, worker thread
   ui/context.py               AppContext (workspace, repo, shared filters, cached rows)
@@ -60,7 +60,7 @@ manager_ist/
   ui/folders_dialog.py        FoldersDialog: the preview shown before the folders of a task are made (section 10)
   ui/steps_editor.py          StepsEditor: the steps of the dialog (folders group, menu of the right button, documents)
   ui/stage_picker.py          StagePicker ("התאמת שלבים": ticked = in the task); the delegate that draws "?" on a row
-  ui/settings_page.py         SettingsPage (12 sections, behind an optional password lock screen)
+  ui/settings_page.py         SettingsPage (11 sections, behind an optional password lock screen)
   ui/settings_lists.py        the list editors the settings sections are made of
   ui/excel_ui.py              import wizard, export/refresh dialogs, the "הוספת משימה" menu (new task / upload a list / template)
   ui/probe_dialog.py          the "בדיקת תיקייה משותפת" dialog: runs probe.run in a worker thread (section 9)
@@ -137,7 +137,8 @@ folders is confirmed, the project folders the user points at (section 10).
 Pragmas on every connection: `foreign_keys=ON`, `journal_mode=DELETE` (no -wal files: friendlier to cloud/network
 folders), `synchronous=FULL`, `busy_timeout=5000`. Connections are used on the GUI thread only. Dates are ISO
 `YYYY-MM-DD` text guarded by `CHECK(x IS NULL OR date(x) IS x)`; timestamps `YYYY-MM-DDTHH:MM:SS` local time text.
-All tables are `STRICT`. Lookups are archived, never deleted (restricting foreign keys).
+All tables are `STRICT`. Restricting foreign keys; a lookup item in use is archived, and deleted only through `Repo.delete_item`
+(section 4).
 ```sql
 setting(key TEXT PRIMARY KEY, value TEXT NOT NULL)                 -- workspace_name, warn_days, urgency_rules (json list),
                                                                    -- urgent_limit, settings_lock (the PBKDF2 hash of the
@@ -147,13 +148,14 @@ setting(key TEXT PRIMARY KEY, value TEXT NOT NULL)                 -- workspace_
 subject, task_type, priority                                     -- (+ the extras below)
 task_type   (+ catalog TEXT NOT NULL DEFAULT '')                 -- key of a built-in catalog (catalog.CATALOGS), '' = none
 status      (+ kind TEXT NOT NULL CHECK(kind IN (<logic.STATUS_KINDS>)))
-project     (+ folder TEXT NOT NULL DEFAULT '')
+project     (+ folder TEXT NOT NULL DEFAULT '')   -- no longer used by the program (P1): the table stays, nothing reads or writes it
 subtopic    (+ subject_id INTEGER NOT NULL REFERENCES subject; UNIQUE(subject_id, name) instead of UNIQUE(name))
 person      (id, name NOT NULL UNIQUE, archived, sort)
 task_type_step(id, type_id REFERENCES task_type ON DELETE CASCADE, position INTEGER, title TEXT NOT NULL)
 task(id INTEGER PRIMARY KEY, title TEXT NOT NULL CHECK(trim(title)<>''), description TEXT NOT NULL DEFAULT '',
      notes TEXT NOT NULL DEFAULT '', folder TEXT NOT NULL DEFAULT '',
-     type_id, subject_id, subtopic_id, project_id,
+     type_id, subject_id, subtopic_id, project_id,   -- notes, project_id and received_date are hidden (P1): never on the form,
+                                                     -- never written by save_task (a saved task keeps what it has), not in Excel
      issuer_id,            -- who gave the task (a manager, a commander)
      enterer_id,           -- who put it into the system: its own field, not the issuer, never filled in automatically
                            -- ("save and add another" keeps it for the next task of the series, like the issuer)
@@ -218,7 +220,7 @@ change needs a version 5 entry in `_UPGRADES` and its own test, and nothing else
 flag the workbook stale). Writes use `with conn:` (commit/rollback). Validation problems raise
 `UserError("<Hebrew message>")` (a plain Exception subclass defined in repo.py; never a raw sqlite3 error for
 empty/duplicate names, bad dates, in-use items). Generic lookup tables are addressed by a whitelisted table name
-(`LOOKUPS = ("subject","task_type","priority","status","project")`); the SQL builds
+(`LOOKUPS = ("subject","task_type","priority","status")`); the SQL builds
 identifiers only from that tuple, values are always bound parameters.
 ```python
 # settings
@@ -226,7 +228,7 @@ get_setting(key, default=None) -> str | None;  set_setting(key, value: str)
 warn_days() -> int;  set_warn_days(n);  urgency_rules() -> list[str];  set_urgency_rules(list);  urgent_limit() -> int;  set_urgent_limit(n)
 workspace_name() -> str;  set_workspace_name(name)
 has_settings_password() -> bool;  settings_password_ok(password) -> bool;  set_settings_password(current, new)  # new "" removes it
-# lookups (rows are dicts: id, name, sort, archived, + extras: status.kind, project.folder, task_type.catalog)
+# lookups (rows are dicts: id, name, sort, archived, + extras: status.kind, task_type.catalog)
 list_items(table, include_archived=False) -> list[dict]
 add_item(table, name, **extras) -> int;  update_item(table, item_id, **fields);  set_archived(table, item_id, flag: bool)
 move_item(table, item_id, delta: int)            # -1 up / +1 down in the sort order
@@ -235,7 +237,9 @@ update_subtopic(item_id, **fields);  set_subtopic_archived(item_id, flag);  move
 list_people(include_archived=False) -> list[dict]   # id, name, archived
 add_person(name) -> int;  update_person(item_id, name);  set_person_archived(item_id, flag)
 type_steps(type_id) -> list[str];  set_type_steps(type_id, titles: list[str])   # replaces the default list
-usage_count(table, item_id) -> int               # tasks that reference it (UI warns before archiving)
+usage_count(table, item_id) -> int               # tasks that reference it (UI warns before archiving or deleting);
+                                                 # ValueError for a table that is not a list of tasks' values
+project_type_ids() -> set[int]                   # task types whose catalog is engineering_project ("פתח תיקיית פרויקט")
 # tasks
 all_tasks(today: date, warn_days: int | None = None) -> list[logic.TaskRow]   # every task incl. archived, derived fields set
 get_task(task_id) -> dict      # task columns + "participants": [person ids]
@@ -248,7 +252,11 @@ save_task(data: dict, participants: list[int], steps: list[dict]) -> int   # ins
 set_task_done(task_id)                    # status := first non-archived status of kind 'done'; completed_date := today if empty
 set_step_done(step_id, done: bool)        # a folder row is left as it is
 set_task_archived(task_id, flag: bool)
-delete_archived_tasks(task_ids: list[int]) -> int   # deletes for good the ARCHIVED ones among them (steps and document locations go too); returns how many
+delete_tasks(task_ids: list[int]) -> int   # deletes for good any tasks (archived or not; steps, documents and participants go too);
+                                           # one transaction; returns how many
+delete_item(table, item_id, replacement_id=None) -> int   # deletes a list item (subject, subtopic, priority, task type, status, person)
+                               # and returns how many tasks changed; see the rules below
+ensure_deletable(table, item_id) -> None  # UserError when delete_item would refuse for a reason that needs no answer
 find_task_ids(title, responsible_id, current_due) -> list[int]   # duplicate detection for the import
 ```
 `save_task` rules (all enforced here, in one place): title required (trimmed); ids that are not None must exist;
@@ -256,11 +264,18 @@ dates are normalised with `logic.iso` and must be valid; `original_due := curren
 current is set (editing the current deadline later never touches the original); `completed_date` is auto-filled with
 today when the status kind is `done` and the date is empty, and cleared when the status kind is not `done`;
 `created_at/updated_at` maintained; a participant equal to the responsible person is dropped; archived lookup items
-may be kept on an existing task but cannot be newly chosen (`UserError`). A task is never deleted at once: it is archived first, and only an archived task can
-be deleted for good (`delete_archived_tasks`, from the tasks page: the context menu of archived tasks, or "ריקון הארכיון..."
-beside "הצג ארכיון"; both ask first and say that it cannot be undone). No file or folder on the disk is ever deleted.
+may be kept on an existing task but cannot be newly chosen (`UserError`). Any task can be deleted for good (`delete_tasks`, from the tasks page: "מחיקה..." in the context menu of any
+selection, or "ריקון הארכיון..." beside "הצג ארכיון"; both ask first, say that it cannot be undone and, for tasks that are not
+archived, that the archive is the other way; the Delete key still only archives). No file or folder on the disk is ever deleted.
 Lookup rules: names are trimmed, non-empty, unique (duplicate -> `UserError("שם זה כבר קיים")`); an item in use can be
-archived (it stays on existing tasks) but never deleted; changing a status `kind` is allowed.
+archived (it stays on existing tasks); changing a status `kind` is allowed. Deleting a list item (`delete_item`, from the
+settings lists: the trash button or "מחיקה..." in the context menu, after a question with "ביטול" as the default): the last
+active status of a required kind (done, not started) cannot be deleted, as it cannot be archived (`ensure_deletable`); a status
+that tasks use needs a replacement (`replacement_id`: another active status; the tasks
+move to it, their completion date follows its kind) and the UI asks for it with `widgets.pick_one`; any other item that tasks
+use is simply emptied on them (the task stays, the field becomes empty); deleting a subject deletes its subtopics (tasks
+lose both) and a task type its default steps; deleting a person drops them from the participants of tasks and empties the issuer / enterer / responsible fields
+they held. Everything is one transaction.
 
 ## 5. `workspace.py`
 ```python
@@ -307,20 +322,20 @@ Network/sync paths: warn with a confirmation (default = cancel); never silently 
 - Import (tasks list): choose file and sheet -> column mapping (headers auto-matched by their Hebrew names, editable)
   -> **preview with per-row validation** (title required, dates parse, lookup names resolve) and **duplicate
   detection** (same normalised title + same responsible + same current due date as an existing task, or repeated in
-  the file) -> summary of what will be created (new people/types/subjects/projects are created from names
+  the file) -> summary of what will be created (new people/types/subjects are created from names
   after approval; an unknown *status* or *priority* name makes the row invalid) -> explicit approval -> one
   transaction. Duplicates default to "skip" with an explicit "import anyway" choice. Never updates or overwrites
   existing tasks.
-- Import project: a documented template (menu "ייבוא" > "שמירת תבנית לייבוא פרויקט..."): sheet **הוראות** (Hebrew instructions),
-  **פרויקט** (name, folder, description) and **משימות**. The same preview/validate/approve flow; the project is
-  created (or matched by name) and its tasks attached. It runs inside an open workspace (menu "ייבוא"). The launcher
-  has no import button: the owner dropped the spec's launcher item "ייבוא פרויקט" (2026-12-10).
+- There is no project import and no project template any more (P1; the project list is gone). The launcher has no import
+  button either: the owner dropped the spec's launcher item "ייבוא פרויקט" (2026-12-10).
 - Task-list template (`excel.write_tasks_template`, menu "ייבוא" > "הורדת תבנית לרשימת משימות…" and the
   "הוספת משימה" menu): sheet **הוראות** (Hebrew instructions: the status and priority names of the workspace, what is
   created automatically, what an error row and a duplicate mean, every column) and sheet **משימות** with only the header
   row, one column per field of `IMPORT_FIELDS` in this order: שם המשימה (the only mandatory one), תיאור, סוג משימה, נושא,
-  תת־נושא, פרויקט, נותן המשימה, מזין המשימה, אחראי משימה, משתתפים נוספים, תאריך קבלה, תאריך התחלה, מועד יעד מקורי, מועד
-  יעד נוכחי, תאריך השלמה, עדיפות, סטטוס, שלבי ביצוע, הערות, תיקייה. The import wizard selects the sheet "משימות" when the
+  תת־נושא, נותן המשימה, מזין המשימה, אחראי משימה, משתתפים נוספים, תאריך התחלה, מועד יעד מקורי, מועד יעד (תג"ב), תאריך
+  השלמה, עדיפות, סטטוס, שלבי ביצוע, תיקייה (`logic.DUE_LABEL` is the one name of the due date everywhere). A header of an
+  older file is still read: "מועד יעד נוכחי" is mapped by `excel._OLD_HEADERS`, and the columns פרויקט, תאריך קבלה and
+  הערות of an older file match nothing and are ignored (the template's instructions say so). The import wizard selects the sheet "משימות" when the
   workbook has one. The "הוספת משימה" button (header and tasks page) opens a menu: "משימה חדשה", "העלאת רשימת משימות
   מקובץ Excel…" (the import above), "הורדת תבנית לרשימת משימות…"; Ctrl+N still opens the dialog directly. The tasks page
   fills its menu on first use so that importing the page still does not load openpyxl.
@@ -420,6 +435,29 @@ Network/sync paths: warn with a confirmation (default = cancel); never silently 
   (and beyond). Only the small Qt message boxes and the native file dialogs are left as they are.
 - Every screen needs a quick screenshot review (render with the real theme at 1100x700 and 1366x768, open the PNG,
   look for clipping, wrong alignment, English leftovers, low contrast).
+- **The task form (P1, the owner's order).** `task_dialog.py` builds the form from small methods (`_create_fields`,
+  `_create_folder_controls`, `_create_people_controls`, then `_essentials`, `_description_tab`, `_people_tab`, `_dates_tab`,
+  `_steps_column`, `_save_buttons`; a field is placed with `_field(grid, row, column, key)`, a caption and widget with `_pair`):
+  name, type, subject, subtopic, responsible, due date (`logic.DUE_LABEL`, `מועד יעד (תג"ב)`), priority, status and folder are
+  always visible; the tabs hold the description, the people (issuer, enterer and additional participants, each with a "+") and
+  the dates. `REQUIRED` lists the fields marked "*": only the dialog refuses a save without them (`_missing_required`, which
+  names them and focuses the first), not `Repo.save_task`, so the Excel import is unaffected. Notes, project and received
+  date are not in the dialog and not in the repository's writable column lists, so an edit never erases them. The
+  folder button reads `widgets.PROJECT_FOLDER_TEXT` ("פתח תיקיית פרויקט") for a task whose type has the catalog
+  `engineering_project` (the tasks page asks `Repo.project_type_ids`) and "פתיחה" otherwise;
+  `widgets.open_folder_in_explorer` tells "no permission", "not found" and "the drive or server is not available" apart
+  (`widgets._failure_kind` reads the Win32 error number through `winfile.classify`, loaded only when a failure needs it)
+  and never raises. Tests that save a task from the dialog with only a title opt out of the rule through the autouse
+  fixture `only_the_title_is_required` in `tests/ui/conftest.py` (`REQUIRED = ("title",)`); a test of the rule itself asks for
+  the fixture `all_required`.
+- **Involved-person filter (P1).** `logic.TaskRow.participant_ids` (filled by `Repo.all_tasks` with one query) and
+  `logic.Filters.involved_id` ("אחראי או משתתף"): a task matches when the person is its responsible one or one of its additional
+  participants. It is a normal filter: on the tasks page and the dashboard, counted by `Filters.active_count`, cleared by the
+  reset button, and the donut groupings (`logic.GROUPINGS`, now eight: the project grouping is gone) do not change.
+- **Deleting in the lists (P1).** The settings lists have a trash button (icon only: a text button made the page wider than the
+  minimum window) and "מחיקה..." in the context menu; a status that tasks use asks which status to move them to (a combo box
+  made by `widgets.pick_one(parent, title, label, items, ok) -> int | None`). Every deletion asks first and the default is
+  "ביטול"; the text says how many tasks are affected and that the archive is the gentler way.
 
 ## 8. Quality bar for every module
 Tests for the happy path and for each refusal path, written with the module; no test depends on another module that

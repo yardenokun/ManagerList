@@ -1,14 +1,21 @@
 """TaskDialog: add a task or edit an existing one (spec section 12).
 
-What may be saved is decided by Repo.save_task; the dialog shows its UserError under the form and stays open.
-The dialog's own logic is convenience only: defaults, fields that fill themselves in, and the steps list with the
-documents of each step. The form (title, essentials, tabs) is on one side and the steps are always visible beside it,
-with a splitter between them that can be dragged. A new task starts with the steps of its type: the stages of its
-guide, or the default steps set in the settings.
+What may be saved is decided by Repo.save_task; the dialog shows its UserError under the form and stays open. The
+dialog's own logic is convenience only: the fields the owner made required (REQUIRED), defaults, fields that fill
+themselves in, and the steps list with the documents of each step. The form is on one side and the steps are always
+visible beside it, with a splitter between them that can be dragged. A new task starts with the steps of its type:
+the stages of its guide, or the default steps set in the settings.
+
+The form, in the owner's order. Always visible (`_essentials`): the name, the type, the subject, the subtopic, the
+responsible person, the due date (תג"ב), the priority, the status and the folder. In tabs below it: the description
+(`_description_tab`), the people (`_people_tab`: issuer, enterer, additional participants) and the dates
+(`_dates_tab`: start, original due, completion). The columns notes, project and received date are not on the form: the
+repository does not write them, so a task saved here keeps what it has stored.
 """
 
 from __future__ import annotations
 
+import html
 import ntpath
 import os
 from itertools import pairwise
@@ -36,7 +43,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from manager_ist import folders, formats, logic
+from manager_ist import catalog, folders, formats, logic
 from manager_ist.repo import UserError
 from manager_ist.ui import folders_dialog, widgets
 from manager_ist.ui.app import COLORS, DEADLINE_COLORS, icon
@@ -48,6 +55,7 @@ ARCHIVED = " (בארכיון)"
 SAVED = "המשימה נשמרה"
 SAVED_MS = 3000  # how long that message stays
 NO_CHOICE = "ללא"
+OPEN_TEXT = "פתיחה"  # the button that opens the folder (a task of the project type: widgets.PROJECT_FOLDER_TEXT)
 OTHER_PERSON = "אחר..."  # the last entry of the responsible list: opens a box to type a new person
 ADD_PERSON = "add-person"  # its item data (a person's data is an id)
 # How many of the folders found in a chosen folder the question lists. Besides them it has four lines (the heading,
@@ -59,7 +67,6 @@ LISTED = widgets.MAX_LINES - 5
 CHOICES = {
     "type_id": ("סוג משימה", "task_type"),
     "subject_id": ("נושא", "subject"),
-    "project_id": ("פרויקט", "project"),
     "issuer_id": ("נותן המשימה", "person"),
     "enterer_id": ("מזין המשימה", "person"),
     "responsible_id": ("אחראי משימה", "person"),
@@ -67,18 +74,19 @@ CHOICES = {
     "status_id": ("סטטוס", "status"),
 }
 DATES = {
-    "received_date": "תאריך קבלת המשימה",
     "start_date": "תאריך התחלה",
     "original_due": "מועד יעד מקורי",
-    "current_due": "מועד יעד נוכחי",
+    "current_due": logic.DUE_LABEL,
     "completed_date": "תאריך השלמה",
 }
-LABELS = {**{field: label for field, (label, _source) in CHOICES.items()}, **DATES, "subtopic_id": "תת־נושא"}
+LABELS = {
+    **{field: label for field, (label, _source) in CHOICES.items()}, **DATES, "subtopic_id": "תת־נושא", "title": "שם המשימה"
+}
+# The fields the owner made required (a star by the label). Saving without one of them is refused here, in the form
+# (not by the repository, so that the Excel import is not bound by it); a new task starts with a status chosen.
+REQUIRED = ("title", "type_id", "responsible_id", "priority_id", "status_id")
 # what "save and add another" keeps for the next task of the same series
-KEPT = (
-    "type_id", "subject_id", "subtopic_id", "project_id", "issuer_id", "enterer_id", "responsible_id",
-    "priority_id",
-)  # fmt: skip
+KEPT = ("type_id", "subject_id", "subtopic_id", "issuer_id", "enterer_id", "responsible_id", "priority_id")
 
 
 def _button(text: str, icon_name: str | None = None, primary: bool = False) -> QPushButton:
@@ -88,6 +96,11 @@ def _button(text: str, icon_name: str | None = None, primary: bool = False) -> Q
     if primary:
         button.setObjectName("primary")
     return button
+
+
+def _required_text(label: str) -> str:
+    """The label of a required field with a red star (rich text)."""
+    return f'{html.escape(label)} <span style="color:{COLORS["danger"]}">*</span>'
 
 
 def _inspect(workspace_folder, project: str, steps: list[dict], type_name: str) -> tuple[list, list, str]:
@@ -180,74 +193,17 @@ class TaskDialog(QDialog):
         widgets.fit_to_screen(self)
 
     def _build(self) -> None:
-        self.title = QLineEdit()
-        self.combos = {field: QComboBox() for field in (*CHOICES, "subtopic_id")}
-        self.dates = {field: NullableDateEdit() for field in DATES}
-        self.description = _text_box(70)
-        self.notes = _text_box(120)
-        self.folder = LtrLineEdit()
-        self.folder.setPlaceholderText("לא נבחרה תיקייה")
-        choices = QMenu(self)  # one button for the two ways of linking a folder
-        self.browse_action = choices.addAction(icon("folder"), "בחירת תיקייה קיימת…")
-        self.browse_action.triggered.connect(self._browse)
-        self.create_folder_action = choices.addAction(icon("folder-plus"), "תיקייה חדשה בשם המשימה…")
-        self.create_folder_action.triggered.connect(self._create_folder)
-        self.choose_button = _button(f"בחירה  {MENU_MARK}")
-        self.choose_button.setMenu(choices)
-        self.choose_button.setStyleSheet("QPushButton::menu-indicator { image: none; width: 0px; }")  # the menu mark shows it
-        self.choose_button.setToolTip("בחירת תיקייה קיימת, או תיקייה חדשה בשם המשימה")
-        self.choose_button.setAccessibleName("בחירת תיקייה")
-        self.open_button = _button("פתיחה", "folder-open")
-        self.open_button.setToolTip("פותח את התיקייה, או את התיקייה שבה נמצא המסמך")
-        self.open_button.clicked.connect(lambda: widgets.open_folder_in_explorer(self, self.folder.text().strip()))
-        self.make_folders = QCheckBox("יצירת תיקיות לפרויקט ולכל שלב")
-        self.make_folders.setToolTip(
-            "בשמירה תוצג תצוגה מקדימה: תיקייה למשימה ובה תיקייה לכל שלב (01_, 02_ ...), עם הסבר על השלב "
-            "ופורמטים מוכנים. קבצים קיימים לא נדרסים ושום דבר לא נמחק"
-        )
-        self.add_issuer_button = make_tool_button(
-            "plus", "הוספת נותן משימה חדש", lambda: self._add_person("issuer_id")
-        )
-        self.add_enterer_button = make_tool_button(
-            "plus", "הוספת מזין משימה חדש", lambda: self._add_person("enterer_id")
-        )  # two buttons that look alike: a screen reader must say which field each one adds to
-        self.participants = QListWidget()
-        self.participant_search = SearchBox(placeholder="חיפוש אדם...")
-        self.steps = StepsEditor()
-        self.steps.copy_action.triggered.connect(self._copy_default_steps)
-        self.due_note = QLabel()
-        self.due_note.setObjectName("muted")
-        for combo in self.combos.values():
-            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-            combo.setMinimumContentsLength(10)
-        self.combos["subtopic_id"].setToolTip("יש לבחור נושא כדי לבחור תת־נושא")
-        self.combos["issuer_id"].setToolTip("מי שנתן את המשימה, למשל מנהל או מפקד")
-        self.combos["enterer_id"].setToolTip(
-            "מי שהזין את המשימה למערכת. לא בהכרח נותן המשימה, וגם לא בהכרח מי שמבצע אותה"
-        )
-
+        self._create_fields()
+        self._create_folder_controls()
+        self._create_people_controls()
         self.tabs = QTabWidget()
-        self.tabs.addTab(self._details_tab(), "פרטים")
+        self.tabs.addTab(self._description_tab(), "תיאור")
         self.tabs.addTab(self._people_tab(), "אחריות")
         self.tabs.addTab(self._dates_tab(), "תאריכים")
-        self.tabs.addTab(self._notes_tab(), "הערות")
 
         self.message = QLabel()  # error (red), warning (amber) or "saved" (green); never takes extra room
         self.message.setWordWrap(True)
         self.message.setMinimumHeight(22)
-
-        self.save_button = _button("שמירה", "device-floppy", primary=True)
-        self.save_button.setToolTip("שמירה (Ctrl+Enter)")
-        self.save_more_button = _button("שמירה והוספת משימה נוספת", "copy-plus")
-        self.cancel_button = _button("ביטול")
-        self.save_button.clicked.connect(lambda: self._save(add_another=False))
-        self.save_more_button.clicked.connect(lambda: self._save(add_another=True))
-        self.cancel_button.clicked.connect(self.reject)
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)  # first in a right-to-left row = the right side: the buttons sit on the left
-        buttons.addWidget(self.save_button)
-        buttons.addWidget(self.save_more_button)
-        buttons.addWidget(self.cancel_button)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 12)
@@ -268,11 +224,69 @@ class TaskDialog(QDialog):
         self.splitter.setSizes([600, 400])
         layout.addWidget(self.splitter, 1)
         layout.addWidget(self.message)
-        layout.addLayout(buttons)
-        if self.task_id is not None:  # exists only for a new task (hidden after it is in the layout)
+        layout.addLayout(self._save_buttons())
+        if self.task_id is not None:  # the button exists only for a new task (hidden after it is in the layout)
             self.save_more_button.hide()
         self._set_tab_order()
         self._connect()
+
+    def _create_fields(self) -> None:
+        """The inputs of the fields of a task (the folder and the people have their own methods below)."""
+        self.title = QLineEdit()
+        self.title.setAccessibleName("שם המשימה")
+        self.combos = {field: QComboBox() for field in (*CHOICES, "subtopic_id")}
+        self.dates = {field: NullableDateEdit() for field in DATES}
+        self.description = _text_box(70)
+        self.steps = StepsEditor()
+        self.steps.copy_action.triggered.connect(self._copy_default_steps)
+        self.due_note = QLabel()
+        self.due_note.setObjectName("muted")
+        for combo in self.combos.values():
+            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(10)
+        self.combos["subtopic_id"].setToolTip("יש לבחור נושא כדי לבחור תת־נושא")
+        self.combos["issuer_id"].setToolTip("מי שנתן את המשימה, למשל מנהל או מפקד")
+        self.combos["enterer_id"].setToolTip(
+            "מי שהזין את המשימה למערכת. לא בהכרח נותן המשימה, וגם לא בהכרח מי שמבצע אותה"
+        )
+
+    def _create_folder_controls(self) -> None:
+        """The folder of the task: its path, the button that links one, the button that opens it, the folders box."""
+        self.folder = LtrLineEdit()
+        self.folder.setPlaceholderText("לא נבחרה תיקייה")
+        choices = QMenu(self)  # one button for the two ways of linking a folder
+        self.browse_action = choices.addAction(icon("folder"), "בחירת תיקייה קיימת…")
+        self.browse_action.triggered.connect(self._browse)
+        self.create_folder_action = choices.addAction(icon("folder-plus"), "תיקייה חדשה בשם המשימה…")
+        self.create_folder_action.triggered.connect(self._create_folder)
+        self.choose_button = _button(f"בחירה  {MENU_MARK}")
+        self.choose_button.setMenu(choices)
+        self.choose_button.setStyleSheet("QPushButton::menu-indicator { image: none; width: 0px; }")  # the menu mark shows it
+        self.choose_button.setToolTip("בחירת תיקייה קיימת, או תיקייה חדשה בשם המשימה")
+        self.choose_button.setAccessibleName("בחירת תיקייה")
+        self.open_button = _button(OPEN_TEXT, "folder-open")  # "פתח תיקיית פרויקט" for a task of the project type
+        self.open_button.setToolTip("פותח את התיקייה, או את התיקייה שבה נמצא המסמך")
+        self.open_button.clicked.connect(lambda: widgets.open_folder_in_explorer(self, self.folder.text().strip()))
+        self.make_folders = QCheckBox("יצירת תיקיות לפרויקט ולכל שלב")
+        self.make_folders.setToolTip(
+            "בשמירה תוצג תצוגה מקדימה: תיקייה למשימה ובה תיקייה לכל שלב (01_, 02_ ...), עם הסבר על השלב "
+            "ופורמטים מוכנים. קבצים קיימים לא נדרסים ושום דבר לא נמחק"
+        )
+
+    def _create_people_controls(self) -> None:
+        """The plus buttons that add a new person to a list, and the list of the additional participants. The three
+        buttons look alike: a screen reader must say which field each one adds to."""
+        self.add_issuer_button = make_tool_button(
+            "plus", "הוספת נותן משימה חדש", lambda: self._add_person("issuer_id")
+        )
+        self.add_enterer_button = make_tool_button(
+            "plus", "הוספת מזין משימה חדש", lambda: self._add_person("enterer_id")
+        )
+        self.add_participant_button = make_tool_button(
+            "plus", "הוספת משתתף נוסף חדש", lambda: self._add_person("participants")
+        )
+        self.participants = QListWidget()
+        self.participant_search = SearchBox(placeholder="חיפוש אדם...")
 
     @staticmethod
     def _grid(parent: QWidget | None = None) -> QGridLayout:
@@ -284,81 +298,89 @@ class TaskDialog(QDialog):
         return grid
 
     @staticmethod
-    def _pair(grid: QGridLayout, row: int, column: int, label: str, widget: QWidget, span: int = 1) -> None:
-        """A label with its input; column 0 is the right-most one in this right-to-left form."""
-        caption = QLabel(label)
+    def _pair(
+        grid: QGridLayout, row: int, column: int, label: str, widget: QWidget, span: int = 1, required: bool = False
+    ) -> None:
+        """A label with its input; column 0 is the right-most one in this right-to-left form. A required field has a
+        red star."""
+        caption = QLabel(_required_text(label) if required else label)
+        if required:
+            caption.setTextFormat(Qt.TextFormat.RichText)
+            widget.setAccessibleDescription("שדה חובה")
         caption.setBuddy(widget)
         top = isinstance(widget, QPlainTextEdit)  # the label of a multi-line box sits at its top
         grid.addWidget(caption, row, column, Qt.AlignmentFlag.AlignTop if top else Qt.AlignmentFlag.AlignVCenter)
         grid.addWidget(widget, row, column + 1, 1, span)
 
     def _field(self, grid: QGridLayout, row: int, column: int, field: str) -> None:
-        """A combo box or date field of the task, with its Hebrew label."""
-        self._pair(grid, row, column, LABELS[field], self.combos.get(field) or self.dates[field])
+        """A combo box or date field of the task, with its Hebrew label (and the star when it is required)."""
+        widget = self.combos.get(field) or self.dates[field]
+        self._pair(grid, row, column, LABELS[field], widget, required=field in REQUIRED)
 
     def _essentials(self) -> QGridLayout:
-        """What is always visible on the form side: title, type, responsible, current due date, priority, status,
-        folder."""
+        """What is always visible on the form side, in the owner's order, read from the right: the name; the type and
+        the subject; the subtopic and the responsible person; the due date and the priority; the status; the folder."""
         grid = self._grid()
-        self.title.setAccessibleName("שם המשימה")
-        title_label = QLabel(f'שם המשימה <span style="color:{COLORS["danger"]}">*</span>')
-        title_label.setTextFormat(Qt.TextFormat.RichText)
-        title_label.setBuddy(self.title)
-        grid.addWidget(title_label, 0, 0)
-        grid.addWidget(self.title, 0, 1, 1, 3)
+        self._pair(grid, 0, 0, LABELS["title"], self.title, span=3, required="title" in REQUIRED)
         self._field(grid, 1, 0, "type_id")
-        self._field(grid, 1, 2, "responsible_id")
-        self._field(grid, 2, 0, "current_due")
-        self._field(grid, 2, 2, "priority_id")
-        self._field(grid, 3, 0, "status_id")
-        grid.addWidget(self.due_note, 3, 2, 1, 2)
+        self._field(grid, 1, 2, "subject_id")
+        self._field(grid, 2, 0, "subtopic_id")
+        self._field(grid, 2, 2, "responsible_id")
+        self._field(grid, 3, 0, "current_due")
+        self._field(grid, 3, 2, "priority_id")
+        self._field(grid, 4, 0, "status_id")
+        grid.addWidget(self.due_note, 4, 2, 1, 2)
         caption = QLabel("תיקיית המשימה")
         caption.setBuddy(self.folder)
         folder_buttons = QHBoxLayout()  # under the path
         for widget in (self.choose_button, self.open_button, self.make_folders):
             folder_buttons.addWidget(widget)
         folder_buttons.addStretch(1)
-        grid.addWidget(caption, 4, 0)
-        grid.addWidget(self.folder, 4, 1, 1, 3)
-        grid.addLayout(folder_buttons, 5, 1, 1, 3)
+        grid.addWidget(caption, 5, 0)
+        grid.addWidget(self.folder, 5, 1, 1, 3)
+        grid.addLayout(folder_buttons, 6, 1, 1, 3)
         return grid
 
-    def _details_tab(self) -> QWidget:
+    def _description_tab(self) -> QWidget:
         page = QWidget()
         grid = self._grid(page)
         self._pair(grid, 0, 0, "תיאור המשימה", self.description, span=3)
-        self._field(grid, 1, 0, "subject_id")
-        self._field(grid, 1, 2, "subtopic_id")
-        self._field(grid, 2, 0, "project_id")
-        grid.setRowStretch(3, 1)
+        grid.setRowStretch(1, 1)
         return page
 
     def _people_tab(self) -> QWidget:
+        """The issuer and the enterer (a combo box and a plus button each), then the additional participants (a
+        search box and a plus button, the people below it)."""
         page = QWidget()
         grid = self._grid(page)
-        for row, (field, plus) in enumerate(
-            (("issuer_id", self.add_issuer_button), ("enterer_id", self.add_enterer_button))
-        ):  # the people with a plus button
-            caption = QLabel(LABELS[field])
-            caption.setBuddy(self.combos[field])
-            line = QHBoxLayout()
-            line.addWidget(self.combos[field], 1)
-            line.addWidget(plus)
-            grid.addWidget(caption, row, 0)
-            grid.addLayout(line, row, 1, 1, 3)
-        self._pair(grid, 2, 0, "משתתפים נוספים", self.participant_search, span=3)
+        self._person_line(grid, 0, LABELS["issuer_id"], self.combos["issuer_id"], self.add_issuer_button)
+        self._person_line(grid, 1, LABELS["enterer_id"], self.combos["enterer_id"], self.add_enterer_button)
+        self._person_line(grid, 2, "משתתפים נוספים", self.participant_search, self.add_participant_button)
         grid.addWidget(self.participants, 3, 0, 1, 4)
         grid.setRowStretch(3, 1)
         return page
 
+    @staticmethod
+    def _person_line(grid: QGridLayout, row: int, label: str, widget: QWidget, plus: QToolButton) -> None:
+        caption = QLabel(label)
+        caption.setBuddy(widget)
+        line = QHBoxLayout()
+        line.addWidget(widget, 1)
+        line.addWidget(plus)
+        grid.addWidget(caption, row, 0)
+        grid.addLayout(line, row, 1, 1, 3)
+
     def _dates_tab(self) -> QWidget:
+        """The dates that are not the due date: start, original due date, completion (set by the status)."""
         page = QWidget()
         grid = self._grid(page)
-        self._field(grid, 0, 0, "received_date")
-        self._field(grid, 0, 2, "start_date")
-        self._field(grid, 1, 0, "original_due")
-        self._field(grid, 1, 2, "completed_date")
-        hint = QLabel("מועד היעד המקורי נשמר כשמועד היעד הנוכחי מתעדכן. תאריך ההשלמה נקבע רק בסטטוס מסוג הושלם.")
+        self._field(grid, 0, 0, "start_date")
+        self._field(grid, 0, 2, "original_due")
+        self._field(grid, 1, 0, "completed_date")
+        hint = QLabel(
+            f"המועד המקורי נשמר כשמעדכנים את {logic.DUE_LABEL}. תאריך ההשלמה נקבע מעצמו כשהסטטוס הופך להושלם, "
+            "ונמחק כשהסטטוס חוזר."
+        )
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         grid.addWidget(hint, 2, 0, 1, 4)
@@ -373,24 +395,31 @@ class TaskDialog(QDialog):
         column.addWidget(self.steps)
         return side
 
-    def _notes_tab(self) -> QWidget:
-        page = QWidget()
-        grid = self._grid(page)
-        self._pair(grid, 0, 0, "הערות", self.notes, span=3)
-        grid.setRowStretch(1, 1)
-        return page
+    def _save_buttons(self) -> QHBoxLayout:
+        self.save_button = _button("שמירה", "device-floppy", primary=True)
+        self.save_button.setToolTip("שמירה (Ctrl+Enter)")
+        self.save_more_button = _button("שמירה והוספת משימה נוספת", "copy-plus")
+        self.cancel_button = _button("ביטול")
+        self.save_button.clicked.connect(lambda: self._save(add_another=False))
+        self.save_more_button.clicked.connect(lambda: self._save(add_another=True))
+        self.cancel_button.clicked.connect(self.reject)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)  # first in a right-to-left row = the right side: the buttons sit on the left
+        buttons.addWidget(self.save_button)
+        buttons.addWidget(self.save_more_button)
+        buttons.addWidget(self.cancel_button)
+        return buttons
 
     def _set_tab_order(self) -> None:
         """Tab visits the fields in reading order: right to left, top to bottom, tab by tab."""
         combos, dates, steps = self.combos, self.dates, self.steps
         order = [
-            self.title, combos["type_id"], combos["responsible_id"], dates["current_due"], combos["priority_id"],
-            combos["status_id"], self.folder, self.choose_button, self.open_button, self.make_folders, self.tabs,
-            self.description, combos["subject_id"], combos["subtopic_id"], combos["project_id"],
+            self.title, combos["type_id"], combos["subject_id"], combos["subtopic_id"], combos["responsible_id"],
+            dates["current_due"], combos["priority_id"], combos["status_id"], self.folder, self.choose_button,
+            self.open_button, self.make_folders, self.tabs, self.description,
             combos["issuer_id"], self.add_issuer_button, combos["enterer_id"], self.add_enterer_button,
-            self.participant_search, self.participants,
-            dates["received_date"], dates["start_date"], dates["original_due"], dates["completed_date"],
-            self.notes,
+            self.participant_search, self.add_participant_button, self.participants,
+            dates["start_date"], dates["original_due"], dates["completed_date"],
             steps.add_button, steps.pick_button, steps.list, steps.add_document_button, steps.documents,
             self.save_button, self.save_more_button, self.cancel_button,
         ]  # fmt: skip
@@ -410,8 +439,7 @@ class TaskDialog(QDialog):
             edit.changed.connect(self._edited)
         for text_edit in (self.title, self.folder):
             text_edit.textChanged.connect(self._edited)
-        for text_edit in (self.description, self.notes):
-            text_edit.textChanged.connect(self._edited)
+        self.description.textChanged.connect(self._edited)
         self.participants.itemChanged.connect(self._edited)
         self.steps.changed.connect(self._edited)
         self.folder.textChanged.connect(lambda text: self.open_button.setEnabled(bool(text.strip())))
@@ -424,8 +452,8 @@ class TaskDialog(QDialog):
         self.dates["original_due"].changed.connect(self._original_changed)
 
     def _new_task(self) -> dict:
-        """What a new task starts with: the first 'not started' status and today as the date it was received."""
-        return {"status_id": self._default_status(), "received_date": self.ctx.today().isoformat()}
+        """What a new task starts with: the first 'not started' status and nothing else."""
+        return {"status_id": self._default_status()}
 
     def _default_status(self) -> int | None:
         """The first active status of kind 'not started'."""
@@ -437,7 +465,6 @@ class TaskDialog(QDialog):
         self._quiet = True
         self.title.setText(task.get("title") or "")
         self.description.setPlainText(task.get("description") or "")
-        self.notes.setPlainText(task.get("notes") or "")
         self.folder.setText(task.get("folder") or "")
         self.make_folders.setChecked(False)  # making folders on disk is asked for again for every task
         self.open_button.setEnabled(bool(self.folder.text().strip()))
@@ -457,6 +484,7 @@ class TaskDialog(QDialog):
         self._quiet = False
         self._sync_status()
         self._show_catalog()
+        self._update_open_button()
         if self.task_id is None:
             self._auto_steps()
         self._update_due_note()
@@ -516,16 +544,19 @@ class TaskDialog(QDialog):
             self._filter_participants()
 
     def _add_person(self, field: str) -> None:
-        """Asks for the name of a new person (responsible: "אחר...", issuer and enterer: the plus button).
+        """Asks for the name of a new person (responsible: "אחר...", issuer, enterer and "participants": the plus
+        button). The person is chosen in that field (a participant is ticked).
 
         A name that exists already selects that person; a refusal (empty, archived) or a cancel keeps the choice."""
-        combo = self.combos[field]
-        keep = self._responsible if field == "responsible_id" else combo.currentData()
+        combo = self.combos.get(field)  # the additional participants have no combo box
+        keep = self._responsible if field == "responsible_id" else combo.currentData() if combo else None
         name = widgets.ask_text(self, "אדם חדש", "שם האדם:")
         person_id = self._person_named(name) if name else None
         self._refresh_people(field, keep if person_id is None else person_id)
         if person_id is not None:
             self._edited()
+            if field == "participants" and person_id == self._responsible:
+                self._show("האדם הזה הוא האחראי על המשימה, ולכן אינו נוסף כמשתתף", "warn")
 
     def _person_named(self, name: str) -> int | None:
         """The id of the person called `name` (added when there is none); None, with a message, when refused."""
@@ -543,7 +574,8 @@ class TaskDialog(QDialog):
             return None
 
     def _refresh_people(self, field: str, selected: int | None) -> None:
-        """Reloads every list of people: `field` shows `selected`, the other combo and the ticks keep their choice."""
+        """Reloads every list of people: `field` shows `selected` (for "participants": ticks him), the other combos
+        and the ticks keep their choice."""
         _data, ticked, _steps = self._collect()
         self._people = {p["id"]: p for p in self.repo.list_people(include_archived=True)}
         people = list(self._people.values())
@@ -551,6 +583,8 @@ class TaskDialog(QDialog):
             current = selected if name == field else self.combos[name].currentData()
             _set_items(self.combos[name], people, current, other=name == "responsible_id")
         self._responsible = self.combos["responsible_id"].currentData()
+        if field == "participants" and selected is not None and selected not in ticked:
+            ticked.append(selected)
         self._fill_participants(ticked)
 
     def _sync_status(self) -> None:
@@ -590,7 +624,7 @@ class TaskDialog(QDialog):
 
     def _warning(self) -> str:
         start, due = self.dates["start_date"].date_iso(), self.dates["current_due"].date_iso()
-        return "שימו לב: מועד היעד הנוכחי קודם לתאריך ההתחלה" if start and due and due < start else ""
+        return f"שימו לב: {logic.DUE_LABEL} קודם לתאריך ההתחלה" if start and due and due < start else ""
 
     def _type_steps(self) -> list[str]:
         type_id = self.combos["type_id"].currentData()
@@ -604,10 +638,16 @@ class TaskDialog(QDialog):
             self.steps.set_steps(guide_steps(key) if key else [{"title": title} for title in self._type_steps()])
 
     def _type_changed(self) -> None:
+        self._update_open_button()
         if not self._quiet:
             self._show_catalog()
             if self.task_id is None:
                 self._auto_steps()
+
+    def _update_open_button(self) -> None:
+        """The button that opens the folder of a task of the project type says "פתח תיקיית פרויקט"."""
+        is_project = self._types.get(self.combos["type_id"].currentData(), {}).get("catalog") == catalog.ENGINEERING
+        self.open_button.setText(widgets.PROJECT_FOLDER_TEXT if is_project else OPEN_TEXT)
 
     def _show_catalog(self) -> None:
         """A type with a guide offers its stages and folders ("התאמת שלבים"); the others their default steps (in the
@@ -735,12 +775,7 @@ class TaskDialog(QDialog):
         """The form as repo.save_task wants it: (task columns, additional participants, steps)."""
         data = {field: combo.currentData() for field, combo in self.combos.items()}
         data |= {field: edit.date_iso() for field, edit in self.dates.items()}
-        data |= {
-            "title": self.title.text(),
-            "description": self.description.toPlainText(),
-            "notes": self.notes.toPlainText(),
-            "folder": self.folder.text(),
-        }
+        data |= {"title": self.title.text(), "description": self.description.toPlainText(), "folder": self.folder.text()}
         if self.task_id is not None:
             data["id"] = self.task_id
         people = [
@@ -765,9 +800,26 @@ class TaskDialog(QDialog):
             return answer == 2
         return bool(self.folder.text().strip())
 
+    def _missing_required(self, data: dict) -> list[tuple[str, QWidget]]:
+        """The required fields (REQUIRED) that are empty, as (Hebrew label, its input) in the order of the form."""
+        missing = []
+        for field in REQUIRED:
+            if field == "title":
+                empty, widget = not data["title"].strip(), self.title
+            else:
+                empty, widget = data[field] is None, self.combos[field]
+            if empty:
+                missing.append((LABELS[field], widget))
+        return missing
+
     def _save(self, add_another: bool) -> None:
         self.steps.commit_edit()  # a step name still being typed is not lost
         data, participants, steps = self._collect()
+        missing = self._missing_required(data)
+        if any(widget is not self.title for _label, widget in missing):  # a missing name alone is the repository's to refuse
+            self._show("יש למלא את שדות החובה: " + ", ".join(label for label, _widget in missing), "error")
+            missing[0][1].setFocus()
+            return
         if self.make_folders.isChecked() and data["title"].strip():
             if not self._make_folders(data, steps):
                 return

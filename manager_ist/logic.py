@@ -46,6 +46,7 @@ DEADLINE_LABELS = {
     DEADLINE_OVERDUE: "באיחור",  # red
 }
 DEFAULT_WARN_DAYS = 3
+DUE_LABEL = 'מועד יעד (תג"ב)'  # the name of the current due date everywhere it is shown (the owner's wording)
 
 HEBREW_WEEKDAYS = ("שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת", "ראשון")  # indexed by date.weekday()
 
@@ -146,13 +147,12 @@ def progress(steps_done: int, steps_total: int, status_kind: str) -> int:
 # --------------------------------------------------------------------------------------------------
 
 
-# slots: 38 attributes are more than CPython shares keys for, so without slots every row carries a 1.6 KB dict
+# slots: 35 attributes are more than CPython shares keys for, so without slots every row carries a 1.6 KB dict
 @dataclass(slots=True)
 class TaskRow:
     id: int
     title: str
     description: str = ""
-    notes: str = ""
     folder: str = ""
     type_id: int | None = None
     type_name: str = ""
@@ -160,8 +160,6 @@ class TaskRow:
     subject_name: str = ""
     subtopic_id: int | None = None
     subtopic_name: str = ""
-    project_id: int | None = None
-    project_name: str = ""
     issuer_id: int | None = None
     issuer_name: str = ""
     enterer_id: int | None = None
@@ -175,7 +173,6 @@ class TaskRow:
     status_name: str = ""
     status_kind: str = "not_started"
     status_rank: int = 9999  # position in the status list
-    received_date: str | None = None
     start_date: str | None = None
     original_due: str | None = None
     current_due: str | None = None
@@ -184,6 +181,7 @@ class TaskRow:
     archived: bool = False
     steps_done: int = 0
     steps_total: int = 0
+    participant_ids: tuple[int, ...] = ()  # the additional participants (Repo.all_tasks fills it, not the main query)
     # derived by derive():
     progress: int = 0
     days_left: int | None = None
@@ -276,12 +274,12 @@ class Filters:
     """None = no restriction. Dates apply to the *current due date*; tasks without one never match a date filter."""
 
     responsible_id: int | None = None  # the primary responsible person only
+    involved_id: int | None = None  # the responsible person OR one of the additional participants
     issuer_id: int | None = None
     enterer_id: int | None = None
     type_id: int | None = None
     subject_id: int | None = None
     subtopic_id: int | None = None
-    project_id: int | None = None
     status_id: int | None = None
     priority_id: int | None = None
     year: int | None = None
@@ -292,13 +290,13 @@ class Filters:
     text: str = ""  # words that may be anywhere in the task (the search box in the header)
 
     _ID_FIELDS = (
-        "responsible_id", "issuer_id", "enterer_id", "type_id", "subject_id", "subtopic_id", "project_id",
-        "status_id", "priority_id",
-    )  # fmt: skip
+        "responsible_id", "issuer_id", "enterer_id", "type_id", "subject_id", "subtopic_id", "status_id",
+        "priority_id",
+    )  # fmt: skip  (each equals the same-named column of the task; `involved_id` is checked by itself)
 
     def active_count(self) -> int:
         """How many filters are set (year+month count as one, the date range as one)."""
-        n = sum(1 for f in self._ID_FIELDS if getattr(self, f) is not None)
+        n = sum(1 for f in (*self._ID_FIELDS, "involved_id") if getattr(self, f) is not None)
         n += 1 if (self.year is not None or self.month is not None) else 0
         n += 1 if (self.date_from or self.date_to) else 0
         n += 1 if self.title.strip() else 0
@@ -318,6 +316,8 @@ def apply_filters(rows: list[TaskRow], f: Filters, include_archived: bool = Fals
         if r.archived and not include_archived:
             continue
         if any(getattr(f, k) is not None and getattr(f, k) != getattr(r, k) for k in Filters._ID_FIELDS):
+            continue
+        if f.involved_id is not None and f.involved_id not in (r.responsible_id, *r.participant_ids):
             continue
         if title_words and not all(w in norm(r.title) for w in title_words):
             continue
@@ -343,9 +343,8 @@ def _text_matches(r: TaskRow, words: list[str]) -> bool:
     hay = norm(
         " ".join(
             (
-                str(r.id), r.title, r.description, r.notes, r.type_name, r.subject_name, r.subtopic_name,
-                r.project_name, r.issuer_name, r.enterer_name, r.responsible_name, r.status_name,
-                r.priority_name,
+                str(r.id), r.title, r.description, r.type_name, r.subject_name, r.subtopic_name,
+                r.issuer_name, r.enterer_name, r.responsible_name, r.status_name, r.priority_name,
             )
         )  # fmt: skip
     )
@@ -395,7 +394,6 @@ GROUPINGS = {
     "type": ("סוג משימה", "type_id", "type_name"),
     "subject": ("נושא", "subject_id", "subject_name"),
     "subtopic": ("תת־נושא", "subtopic_id", "subtopic_name"),
-    "project": ("פרויקט", "project_id", "project_name"),
     "status": ("סטטוס", "status_id", "status_name"),
     "priority": ("עדיפות", "priority_id", "priority_name"),
 }

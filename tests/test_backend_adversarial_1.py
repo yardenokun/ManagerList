@@ -180,7 +180,7 @@ def test_the_backup_just_made_is_never_deleted_by_its_own_retention_pass(ws):
     ws.backup_dir.mkdir(exist_ok=True)
     for i in range(10):
         (ws.backup_dir / f"workspace-30000101-00000{i}.db").write_bytes(b"x")
-    ws.repo.add_item("project", "שינוי")
+    ws.repo.add_item("subject", "שינוי")
     made = backup_now(ws)
     assert made.exists()
     assert len(list_backups(ws)) == 10
@@ -258,9 +258,9 @@ def test_a_date_with_a_real_time_part_is_still_accepted(repo, text):
     ],
 )
 def test_date_formats_and_month_ends_are_normalised(repo, given, stored):
-    tid = new_task(repo, current_due=given, received_date=given)
+    tid = new_task(repo, current_due=given, start_date=given)
     task = repo.get_task(tid)
-    assert task["current_due"] == stored and task["received_date"] == stored
+    assert task["current_due"] == stored and task["start_date"] == stored
 
 
 @pytest.mark.parametrize(
@@ -299,7 +299,7 @@ def test_a_failure_while_inserting_the_steps_leaves_no_task_behind(repo):
     assert repo.conn.execute("SELECT COUNT(*) FROM task_person").fetchone()[0] == 0
     assert repo.conn.execute("SELECT COUNT(*) FROM task_step").fetchone()[0] == 0
     assert notified == [] and not repo.conn.in_transaction
-    assert repo.add_item("project", "אחרי הכשל") > 0  # the connection is still usable
+    assert repo.add_item("subject", "אחרי הכשל") > 0  # the connection is still usable
 
 
 def test_a_failure_while_replacing_steps_keeps_the_old_task_exactly(repo):
@@ -324,12 +324,13 @@ def test_a_failure_while_replacing_default_steps_keeps_the_old_list(repo):
 def test_a_failure_inside_transaction_rolls_back_every_earlier_call(repo):
     notified = []
     repo.on_change = lambda: notified.append(1)
+    priorities = repo.list_items("priority", include_archived=True)
     with pytest.raises(UnicodeEncodeError), repo.transaction():
-        repo.add_item("project", "פרויקט")
+        repo.add_item("priority", "דחיפות חדשה")
         subject = repo.add_item("subject", "נושא")
         repo.add_subtopic(subject, "תת")
         new_task(repo, "משימה", steps=[{"title": BAD_TEXT}])
-    assert repo.list_items("project", include_archived=True) == []
+    assert repo.list_items("priority", include_archived=True) == priorities
     assert repo.list_items("subject", include_archived=True) == []
     assert repo.list_subtopics(include_archived=True) == []
     assert repo.all_tasks(date(2026, 1, 1)) == [] and notified == [] and not repo.dirty
@@ -370,13 +371,13 @@ def test_names_are_trimmed_before_the_duplicate_check(repo):
 
 
 def test_renaming_to_the_same_name_in_another_case_is_allowed(repo):
-    item = repo.add_item("project", "Lab")
-    repo.update_item("project", item, name="LAB")
-    assert repo.list_items("project")[0]["name"] == "LAB"
-    other = repo.add_item("project", "Other")
+    item = repo.add_item("subject", "Lab")
+    repo.update_item("subject", item, name="LAB")
+    assert repo.list_items("subject")[0]["name"] == "LAB"
+    other = repo.add_item("subject", "Other")
     with pytest.raises(UserError):
-        repo.update_item("project", other, name="lab")
-    assert repo.list_items("project")[1]["name"] == "Other"
+        repo.update_item("subject", other, name="lab")
+    assert repo.list_items("subject")[1]["name"] == "Other"
 
 
 def test_people_sort_hebrew_final_letters_niqqud_and_ties(repo):
@@ -431,12 +432,12 @@ def test_subtopics_are_moved_inside_their_own_subject_only(repo):
     assert [s["id"] for s in repo.list_subtopics(s2)] == b
 
 
-def test_very_long_titles_and_notes_round_trip(repo):
+def test_very_long_titles_and_descriptions_round_trip(repo):
     title = ("כותרת ארוכה מאוד " * 8000).strip()
-    notes = "הערה\n" * 50_000
-    tid = new_task(repo, title, notes=notes, description="\n")
+    description = "תיאור\n" * 50_000
+    tid = new_task(repo, title, description=description)
     task = repo.get_task(tid)
-    assert task["title"] == title and task["notes"] == notes and task["description"] == "\n"
+    assert task["title"] == title and task["description"] == description
     assert repo.all_tasks(date(2026, 1, 1))[0].title == title
 
 

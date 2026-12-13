@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import date, datetime
 
-from manager_ist import logic
+from manager_ist import catalog, logic
 
 
 class UserError(Exception):
@@ -21,17 +21,16 @@ class UserError(Exception):
 
 
 # Simple lists that share one table shape (id, name, sort, archived).
-LOOKUPS = ("subject", "task_type", "priority", "status", "project")
+LOOKUPS = ("subject", "task_type", "priority", "status")
 STEP_KINDS = ("step", "folder")  # a step of the work, or a cross-cutting folder of a catalog (not counted)
 SETTINGS_LOCK_KEY = "settings_lock"  # in the setting table: the hash of the settings password, never the password
-_EXTRAS = {"status": ("kind",), "project": ("folder",)}  # columns besides name/sort/archived
+_EXTRAS = {"status": ("kind",)}  # columns besides name/sort/archived
 
 # task column -> (table it points to, label for messages)
 _TASK_REFS = {
     "type_id": ("task_type", "סוג משימה"),
     "subject_id": ("subject", "נושא"),
     "subtopic_id": ("subtopic", "תת־נושא"),
-    "project_id": ("project", "פרויקט"),
     "issuer_id": ("person", "נותן המשימה"),
     "enterer_id": ("person", "מזין המשימה"),
     "responsible_id": ("person", "אחראי משימה"),
@@ -39,15 +38,33 @@ _TASK_REFS = {
     "status_id": ("status", "סטטוס"),
 }
 _TASK_DATES = {
-    "received_date": "תאריך קבלת המשימה",
     "start_date": "תאריך התחלה",
     "original_due": "מועד יעד מקורי",
-    "current_due": "מועד יעד נוכחי",
+    "current_due": logic.DUE_LABEL,
     "completed_date": "תאריך השלמה",
 }
-_TASK_TEXTS = ("description", "notes", "folder")
+# The columns notes, project_id and received_date left the program (2026-12-13) but stay in the database: they are in
+# none of these tables, so a task is saved without touching them (its stored values are kept, a new task gets none).
+_TASK_TEXTS = ("description", "folder")
 _REQUIRED_KINDS = ("done", "not_started")  # an active status of each of these kinds must always remain
 _USAGE_COLUMN = {table: col for col, (table, _) in _TASK_REFS.items() if table != "person"}
+# delete_item: which tasks use an item of a list (":id" is the item), and the task columns that lose it
+_USERS = {
+    "subject": "subject_id = :id",  # a task with a subtopic always has its subject too (_check_subtopic)
+    "subtopic": "subtopic_id = :id",
+    "task_type": "type_id = :id",
+    "priority": "priority_id = :id",
+    "status": "status_id = :id",
+    "person": "responsible_id = :id OR issuer_id = :id OR enterer_id = :id "
+    "OR id IN (SELECT task_id FROM task_person WHERE person_id = :id)",
+}
+_CLEARED = {
+    "subject": ("subject_id",),
+    "subtopic": ("subtopic_id",),
+    "task_type": ("type_id",),
+    "priority": ("priority_id",),
+    "person": ("responsible_id", "issuer_id", "enterer_id"),
+}
 # SQLite errors that mean "cannot write right now" (as opposed to a bug in a query)
 _CANNOT_WRITE = (
     "SQLITE_BUSY",
@@ -61,17 +78,16 @@ _CANNOT_WRITE = (
 # The columns are the stored fields of logic.TaskRow in the same order: all_tasks builds a row from a plain tuple
 # (a test keeps the two in step).
 _TASK_QUERY = """
-SELECT t.id, t.title, t.description, t.notes, t.folder,
+SELECT t.id, t.title, t.description, t.folder,
        t.type_id, COALESCE(ty.name, '') AS type_name,
        t.subject_id, COALESCE(su.name, '') AS subject_name,
        t.subtopic_id, COALESCE(sb.name, '') AS subtopic_name,
-       t.project_id, COALESCE(pr.name, '') AS project_name,
        t.issuer_id, COALESCE(iss.name, '') AS issuer_name,
        t.enterer_id, COALESCE(ent.name, '') AS enterer_name,
        t.responsible_id, COALESCE(res.name, '') AS responsible_name,
        t.priority_id, COALESCE(pi.name, '') AS priority_name, COALESCE(pi.sort, 9999) AS priority_rank,
        t.status_id, st.name AS status_name, st.kind AS status_kind, st.sort AS status_rank,
-       t.received_date, t.start_date, t.original_due, t.current_due, t.completed_date,
+       t.start_date, t.original_due, t.current_due, t.completed_date,
        t.created_at, t.archived_at IS NOT NULL AS archived,
        COALESCE(s.done, 0) AS steps_done, COALESCE(s.total, 0) AS steps_total
 FROM task t
@@ -79,7 +95,6 @@ JOIN status st ON st.id = t.status_id
 LEFT JOIN task_type ty ON ty.id = t.type_id
 LEFT JOIN subject su ON su.id = t.subject_id
 LEFT JOIN subtopic sb ON sb.id = t.subtopic_id
-LEFT JOIN project pr ON pr.id = t.project_id
 LEFT JOIN person iss ON iss.id = t.issuer_id
 LEFT JOIN person ent ON ent.id = t.enterer_id
 LEFT JOIN person res ON res.id = t.responsible_id
@@ -119,15 +134,13 @@ def _duplicate_name_is_user_error() -> Iterator[None]:
 
 
 def _extras(table: str, fields: dict) -> dict:
-    """Validated extra columns of a lookup table (status kind, project folder)."""
+    """Validated extra columns of a lookup table (the status kind)."""
     unknown = set(fields) - set(_EXTRAS.get(table, ()))
     if unknown:
         raise ValueError(f"unknown field for {table}: {sorted(unknown)}")
     values = dict(fields)
     if "kind" in values and values["kind"] not in logic.STATUS_KINDS:
         raise UserError("סוג הסטטוס אינו תקין")
-    if "folder" in values:
-        values["folder"] = str(values["folder"] or "").strip()
     return values
 
 
@@ -258,14 +271,13 @@ class Repo:
     # ----------------------------------------------------------------------------------------- lookups
 
     def list_items(self, table: str, include_archived: bool = False) -> list[dict]:
-        """Items in their sort order: id, name, sort, archived (+ kind for status, folder for project, catalog for
-        a task type)."""
+        """Items in their sort order: id, name, sort, archived (+ kind for a status, catalog for a task type)."""
         where = "" if include_archived else "WHERE archived = 0"
         sql = f"SELECT * FROM {_lookup_table(table)} {where} ORDER BY sort, id"
         return [dict(r) for r in self.conn.execute(sql)]
 
     def add_item(self, table: str, name: str, **extras) -> int:
-        """Append an item to the end of the list. A status needs `kind=`; a project may have `folder=`."""
+        """Append an item to the end of the list. A status needs `kind=`."""
         values = {"name": _clean_name(name), **_extras(_lookup_table(table), extras)}
         if table == "status" and "kind" not in values:
             raise UserError("יש לבחור את סוג הסטטוס")
@@ -279,7 +291,7 @@ class Repo:
             return self.conn.execute(sql, list(values.values())).lastrowid
 
     def update_item(self, table: str, item_id: int, **fields) -> None:
-        """Change name and/or the extra columns (status kind, project folder)."""
+        """Change name and/or the extra column (the status kind)."""
         values = _extras(_lookup_table(table), {k: v for k, v in fields.items() if k != "name"})
         if "name" in fields:
             values["name"] = _clean_name(fields["name"])
@@ -321,18 +333,16 @@ class Repo:
         """Move one step up (-1) or down (+1) among the items with the same archived state."""
         self._move(_lookup_table(table), item_id, delta)
 
+    def project_type_ids(self) -> set[int]:
+        """The task types that stand for a project: those that carry the engineering-project guide."""
+        rows = self.conn.execute("SELECT id FROM task_type WHERE catalog = ?", (catalog.ENGINEERING,))
+        return {r["id"] for r in rows}
+
     def usage_count(self, table: str, item_id: int) -> int:
         """How many tasks (archived ones included) use this item. Works for lookups, subtopics and people."""
-        if table == "person":
-            sql = (
-                "SELECT COUNT(*) FROM task WHERE responsible_id = :id OR issuer_id = :id OR enterer_id = :id "
-                "OR id IN (SELECT task_id FROM task_person WHERE person_id = :id)"
-            )
-            return self.conn.execute(sql, {"id": item_id}).fetchone()[0]
-        if table not in _USAGE_COLUMN:
+        if table not in _USERS:
             raise ValueError(f"no tasks refer to table: {table}")
-        column = _USAGE_COLUMN[table]
-        return self.conn.execute(f"SELECT COUNT(*) FROM task WHERE {column} = ?", (item_id,)).fetchone()[0]
+        return self.conn.execute(f"SELECT COUNT(*) FROM task WHERE {_USERS[table]}", {"id": item_id}).fetchone()[0]
 
     def usage_counts(self, table: str) -> dict[int, int]:
         """item id -> how many tasks (archived ones included) use it, for a whole list in one pass (the same
@@ -455,15 +465,18 @@ class Repo:
     # ----------------------------------------------------------------------------------------- reading tasks
 
     def all_tasks(self, today: date, warn_days: int | None = None) -> list[logic.TaskRow]:
-        """Every task (archived included) as a TaskRow with its derived fields set, from one query."""
+        """Every task (archived included) as a TaskRow with its derived fields set, from one query for the tasks and one
+        for their additional participants."""
         if warn_days is None:
             warn_days = self.warn_days()
+        participants = self.task_participants()
         rows = []
         cursor = self.conn.cursor()
         cursor.row_factory = None  # plain tuples: much faster than a dict per row
         for values in cursor.execute(_TASK_QUERY):
             row = logic.TaskRow(*values)
             row.archived = bool(row.archived)
+            row.participant_ids = tuple(participants.get(row.id, ()))
             rows.append(row.derive(today, warn_days))
         return rows
 
@@ -685,12 +698,70 @@ class Repo:
                 (now if flag else None, now, task_id),
             )
 
-    def delete_archived_tasks(self, task_ids: list[int]) -> int:
-        """Deletes for good the tasks among `task_ids` that are in the archive, with their steps and the
-        locations of their documents. A task that is not archived is never touched, and no file or folder on
-        the disk is. Returns how many tasks were deleted."""
+    # ----------------------------------------------------------------------------------------- deleting
+
+    def delete_tasks(self, task_ids: list[int]) -> int:
+        """Deletes for good the tasks among `task_ids`, archived or not, with their steps, the locations of their
+        documents and their participants. No file or folder on the disk is ever touched. Returns how many tasks were
+        deleted."""
         with self._write():
-            deleted = self.conn.executemany(
-                "DELETE FROM task WHERE id = ? AND archived_at IS NOT NULL", [(i,) for i in task_ids]
-            ).rowcount
+            deleted = self.conn.executemany("DELETE FROM task WHERE id = ?", [(i,) for i in task_ids]).rowcount
         return max(deleted, 0)
+
+    def delete_item(self, table: str, item_id: int, replacement_id: int | None = None) -> int:
+        """Deletes an item of a list for good: a subject, subtopic, priority, task type, status (the lookup tables) or
+        a "person". The tasks that use it lose it (the field becomes empty) and the item goes, in one transaction;
+        returns how many tasks were changed (`usage_count` before the call: ask the user with it).
+
+        A subject takes its subtopics with it, a task type its default steps (the formats copied for them stay on the
+        disk: only database rows go) and a person also leaves the participants of every task. A status is the one field
+        a task cannot be without: when tasks use it, `replacement_id` (another active status) is where they go, and
+        the status can never be the last active one of kind done or not started."""
+        self.ensure_deletable(table, item_id)
+        new_status = None
+        if table == "status" and self.usage_count("status", item_id):
+            new_status = self._replacement_status(item_id, replacement_id)
+        args = {"id": item_id, "now": _now()}
+        with self._write():
+            changed = self.conn.execute(
+                f"UPDATE task SET updated_at = :now WHERE {_USERS[table]}", args
+            ).rowcount  # every task that loses the item or moves to another status
+            if new_status is not None:
+                done = new_status["kind"] == "done"
+                self.conn.execute(  # as in update_item: a completion date exists exactly while the status is done
+                    "UPDATE task SET status_id = :new, completed_date = "
+                    "CASE WHEN :done THEN COALESCE(completed_date, :today) END WHERE status_id = :id",
+                    {**args, "new": new_status["id"], "done": done, "today": date.today().isoformat()},
+                )
+            if table == "subject":
+                self.conn.execute(
+                    "UPDATE task SET subtopic_id = NULL "
+                    "WHERE subtopic_id IN (SELECT id FROM subtopic WHERE subject_id = ?)", (item_id,)
+                )
+                self.conn.execute("DELETE FROM subtopic WHERE subject_id = ?", (item_id,))
+            if table == "person":
+                self.conn.execute("DELETE FROM task_person WHERE person_id = ?", (item_id,))
+            for column in _CLEARED.get(table, ()):
+                self.conn.execute(f"UPDATE task SET {column} = NULL WHERE {column} = ?", (item_id,))
+            self.conn.execute(f"DELETE FROM {table} WHERE id = ?", (item_id,))
+        return changed
+
+    def ensure_deletable(self, table: str, item_id: int) -> None:
+        """Raises UserError when `delete_item` would refuse the item whatever else is chosen: it does not exist, or it
+        is the last active status of kind done or not started. Lets a screen say so before it asks anything."""
+        if table not in (*LOOKUPS, "subtopic", "person"):
+            raise ValueError(f"not a list that can be deleted from: {table}")
+        self._require(table, item_id)
+        if table == "status":
+            self._keep_required_status(item_id, new_kind=None)
+
+    def _replacement_status(self, status_id: int, replacement_id: int | None) -> dict:
+        """The active status (a row of the table) that the tasks of a deleted status move to; UserError when none."""
+        if replacement_id is None:
+            raise UserError("הסטטוס בשימוש. יש לבחור סטטוס אחר שאליו יועברו המשימות")
+        found = self.conn.execute(
+            "SELECT id, kind FROM status WHERE id = ? AND archived = 0 AND id <> ?", (replacement_id, status_id)
+        ).fetchone()
+        if found is None:
+            raise UserError("הסטטוס שנבחר אינו פעיל או שאינו קיים. יש לבחור סטטוס אחר")
+        return dict(found)

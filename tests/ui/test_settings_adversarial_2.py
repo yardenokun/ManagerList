@@ -30,11 +30,10 @@ from manager_ist.ui.settings_page import SECTIONS, SettingsPage
 
 PAGE_AT_MIN_WINDOW = (890, 615)  # a 1100x680 window minus the 210 px sidebar and the 65 px header
 SECTION = {title: row for row, (title, _icon, _hint) in enumerate(SECTIONS)}
-PEOPLE, PROJECTS, TYPES, STEPS, SUBJECTS, STATUSES, PRIORITIES, URGENCY, WARNINGS, PATHS, DISPLAY, PASSWORD = (
+PEOPLE, TYPES, STEPS, SUBJECTS, STATUSES, PRIORITIES, URGENCY, WARNINGS, PATHS, DISPLAY, PASSWORD = (
     SECTION[title]
     for title in (
         "אנשים",
-        "פרויקטים",
         "סוגי משימות",
         "שלבי ברירת מחדל",
         "נושאים ותתי־נושאים",
@@ -131,9 +130,9 @@ def test_usage_text_is_not_cut_in_any_list(demo_ctx, qtbot, width, height):
 
 
 def test_every_section_row_is_covered_by_the_audits(demo_page):
-    """Guard: the audits below walk every section; the page has the twelve sections and none is skipped."""
-    assert len(SECTIONS) == 12 and demo_page.sections.count() == 12 and demo_page.stack.count() == 12
-    named = [PEOPLE, PROJECTS, TYPES, STEPS, SUBJECTS, STATUSES, PRIORITIES, URGENCY, WARNINGS, PATHS]
+    """Guard: the audits below walk every section; the page has the eleven sections and none is skipped."""
+    assert len(SECTIONS) == 11 and demo_page.sections.count() == 11 and demo_page.stack.count() == 11
+    named = [PEOPLE, TYPES, STEPS, SUBJECTS, STATUSES, PRIORITIES, URGENCY, WARNINGS, PATHS]
     named += [DISPLAY, PASSWORD]
     assert sorted(named) == [*ALL_SECTIONS]
 
@@ -154,24 +153,24 @@ def test_tab_visits_the_cell_widgets_of_a_row_before_the_toolbar_under_the_table
     assert inside and max(inside) < toolbar
 
 
-def test_tab_visits_the_folder_fields_of_the_project_rows_before_the_toolbar(demo_page, qtbot):
-    """Same probe on the projects list: the browse and open buttons of each row come after the checkbox."""
-    go(demo_page, PROJECTS, qtbot)
-    editor = demo_page.editors["project"]
+def test_tab_visits_the_delete_button_after_the_archive_button_and_before_the_checkbox(demo_page, qtbot):
+    """The delete button is a tab stop of every list, between 'to the archive' and 'show archived'."""
+    go(demo_page, SUBJECTS, qtbot)
+    editor = demo_page.editors["subject"]
+    editor.table.setCurrentCell(0, 0)
     stops = tab_stops(demo_page, editor.name_edit)
-    inside = [i for i, w in enumerate(stops) if editor.table.isAncestorOf(w)]
-    assert inside and max(inside) < stops.index(editor.show_archived)
+    assert stops.index(editor.archive_button) < stops.index(editor.delete_button) < stops.index(editor.show_archived)
 
 
 # ------------------------------------------------------------------------------------------------ accessibility
 
 
 def test_icon_only_buttons_have_an_accessible_name(demo_page, qtbot):
-    """The move up / move down buttons of every list and of the default steps, and the browse and open buttons
-    of the folder fields are icon-only QToolButtons whose tooltip is only an accessible DESCRIPTION: a screen
-    reader says 'button' (the dashboard and the task dialog set accessible names for their controls)."""
+    """The move up / move down and delete buttons of every list and of the default steps are icon-only
+    QToolButtons whose tooltip is only an accessible DESCRIPTION: a screen reader says 'button' (the dashboard
+    and the task dialog set accessible names for their controls)."""
     nameless = []
-    for row in (PEOPLE, PROJECTS, TYPES, STEPS, SUBJECTS, STATUSES, PRIORITIES):
+    for row in (PEOPLE, TYPES, STEPS, SUBJECTS, STATUSES, PRIORITIES):
         go(demo_page, row, qtbot)
         for button in demo_page.stack.currentWidget().findChildren(QToolButton):
             if button.isVisibleTo(demo_page) and not button.text() and not accessible_name(button):

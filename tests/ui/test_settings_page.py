@@ -29,7 +29,6 @@ from manager_ist.ui.task_table import COLUMNS
 
 TITLES = [
     "אנשים",
-    "פרויקטים",
     "סוגי משימות",
     "שלבי ברירת מחדל",
     "נושאים ותתי־נושאים",
@@ -43,7 +42,7 @@ TITLES = [
 ]
 EMPTY_NAME = "השם הוא שדה חובה"
 DUPLICATE = "שם זה כבר קיים"
-SIMPLE_LISTS = ["project", "task_type", "priority", "subject"]
+SIMPLE_LISTS = ["task_type", "priority", "subject"]
 
 
 @pytest.fixture
@@ -99,9 +98,9 @@ def type_id(repo, name):
 
 
 def test_every_section_loads_in_order(page):
-    assert len(TITLES) == 12
+    assert len(TITLES) == 11 and "פרויקטים" not in TITLES  # the projects list left the program
     assert [page.sections.item(i).text() for i in range(page.sections.count())] == TITLES
-    assert page.stack.count() == 12 and [title for title, _icon, _hint in settings_page.SECTIONS] == TITLES
+    assert page.stack.count() == 11 and "project" not in page.editors and [title for title, _icon, _hint in settings_page.SECTIONS] == TITLES
     for row, title in enumerate(TITLES):
         page.sections.setCurrentRow(row)
         assert page.title_label.text() == title
@@ -137,17 +136,17 @@ def test_demo_data_fills_every_section(demo_ctx, qtbot):
     page.resize(1100, 680)
     page.show()
     assert len(names(page.editors["person"])) == len(demo_ctx.repo.list_people())
-    assert names(page.editors["project"]) == [p["name"] for p in demo_ctx.repo.list_items("project")]
+    assert names(page.editors["subject"]) == [p["name"] for p in demo_ctx.repo.list_items("subject")]
     for row in range(page.sections.count()):
         page.sections.setCurrentRow(row)
         assert page.stack.currentWidget().isVisible()
 
 
 def test_page_redraws_when_the_data_changes_elsewhere(page, ctx, qtbot):
-    editor = page.editors["project"]
-    ctx.repo.add_item("project", "פרויקט שנוסף מחוץ למסך")
+    editor = page.editors["subject"]
+    ctx.repo.add_item("subject", "נושא שנוסף מחוץ למסך")
     settle(qtbot)
-    assert names(editor) == ["פרויקט שנוסף מחוץ למסך"]
+    assert names(editor) == ["נושא שנוסף מחוץ למסך"]
     ctx.repo.add_person("אדם חדש")
     ctx.refresh()
     assert names(page.editors["person"]) == ["אדם חדש"]
@@ -256,8 +255,9 @@ def test_empty_and_duplicate_names_are_refused(page, ctx, qtbot, table):
 
 
 def test_move_buttons_follow_the_selection(page, qtbot):
-    editor = page.editors["project"]
+    editor = page.editors["subject"]
     assert not editor.up_button.isEnabled() and not editor.archive_button.isEnabled()
+    assert not editor.delete_button.isEnabled()
     for name in ("א", "ב", "ג"):
         add(editor, qtbot, name)
     pick(editor, "א")
@@ -278,7 +278,7 @@ def test_selection_is_kept_when_the_page_refreshes(page, ctx, qtbot):
 
 
 def test_typed_text_survives_a_refresh(page, ctx):
-    editor = page.editors["project"]
+    editor = page.editors["subject"]
     editor.name_edit.setText("עוד לא נשמר")
     ctx.refresh()
     assert editor.name_edit.text() == "עוד לא נשמר"
@@ -403,53 +403,6 @@ def test_people_can_be_renamed_and_archived(page, ctx, qtbot, dialogs):
     assert "בשימוש במשימה אחת" in dialogs.texts("ask")[0]
     assert [p["name"] for p in repo.list_people()] == ["גלית"]
     assert repo.get_task(1)["responsible_id"] == person
-
-
-# ------------------------------------------------------------------------------------------------ projects
-
-
-def test_project_folder_is_typed_browsed_and_opened_on_request(page, ctx, qtbot, dialogs, monkeypatch):
-    opened = []
-    monkeypatch.setattr(widgets, "open_folder_in_explorer", lambda parent, path: opened.append(path))
-    repo = ctx.repo
-    editor = page.editors["project"]
-    field = editor.inputs["folder"]
-    assert not field.open_button.isEnabled()  # nothing to open yet
-
-    field.edit.setText(r"D:\מחקר\Proj A")
-    add(editor, qtbot, "פרויקט אלפא")
-    assert repo.list_items("project")[0]["folder"] == r"D:\מחקר\Proj A"
-    assert field.text() == ""  # ready for the next project
-
-    add(editor, qtbot, "פרויקט בטא")  # a project without a folder
-    assert opened == []  # reading and drawing the page never opens a folder
-
-    row = names(editor).index("פרויקט בטא")
-    cell = editor.table.cellWidget(row, 1)
-    assert not cell.open_button.isEnabled()
-    dialogs.expect("pick_folder", r"E:\Data\Beta")
-    cell.browse_button.click()
-    settle(qtbot)
-    assert dialogs.calls[0][0] == "pick_folder"
-    assert [p["folder"] for p in repo.list_items("project")] == [r"D:\מחקר\Proj A", r"E:\Data\Beta"]
-
-    cell = editor.table.cellWidget(row, 1)
-    cell.edit.setText(r"  F:\Typed\Path  ")
-    cell.edit.editingFinished.emit()
-    settle(qtbot)
-    assert repo.list_items("project")[1]["folder"] == r"F:\Typed\Path"  # trimmed
-
-    editor.table.cellWidget(row, 1).open_button.click()
-    assert opened == [r"F:\Typed\Path"]
-
-
-def test_cancelling_the_folder_picker_changes_nothing(page, ctx, qtbot, dialogs):
-    editor = page.editors["project"]
-    add(editor, qtbot, "פרויקט")
-    dialogs.expect("pick_folder", None)
-    editor.table.cellWidget(0, 1).browse_button.click()
-    settle(qtbot)
-    assert ctx.repo.list_items("project")[0]["folder"] == ""
 
 
 # ------------------------------------------------------------------------------------------------ default steps
@@ -931,7 +884,7 @@ def test_workbook_state_and_refresh_button(page, ctx, qtbot, monkeypatch):
     assert paths.workbook_status.text().startswith("חוברת העבודה מעודכנת")
     assert "10/12/2026 14:30" in paths.workbook_status.text()
 
-    ctx.repo.add_item("project", "שינוי כלשהו")  # any change makes the workbook out of date again
+    ctx.repo.add_item("subject", "שינוי כלשהו")  # any change makes the workbook out of date again
     settle(qtbot)
     assert paths.workbook_status.text().startswith("חוברת העבודה לא מעודכנת")
 
@@ -1025,8 +978,9 @@ def test_display_columns_default_to_the_table_defaults(page):
     assert {key for key, box in display.checks.items() if box.isChecked()} == {c[0] for c in COLUMNS if c[2]}
     assert display.group_combo.currentData() == "status"
     assert list(logic.GROUPINGS) == [
-        "responsible", "issuer", "enterer", "type", "subject", "subtopic", "project", "status", "priority"
+        "responsible", "issuer", "enterer", "type", "subject", "subtopic", "status", "priority"
     ]  # fmt: skip
+    assert not {"notes", "project", "received_date"} & set(display.checks)  # the columns that left the program
     assert [display.group_combo.itemText(i) for i in range(display.group_combo.count())] == [g[0] for g in logic.GROUPINGS.values()]
 
 
@@ -1056,7 +1010,7 @@ def test_display_preferences_are_written_to_workspace_json(page, ctx, qtbot):
 
 def test_a_removed_grouping_in_workspace_json_falls_back_to_the_default(ctx, qtbot):
     folder = ctx.workspace.folder
-    for old in ("branch", "department", "group"):  # the three organisational groupings no longer exist
+    for old in ("branch", "department", "group", "project"):  # these groupings no longer exist
         prefs = {"task_columns": ["id", "title"], "group_by": old}
         (folder / workspace.PREFS_NAME).write_text(json.dumps(prefs), encoding="utf-8")
         reopened = workspace.open_workspace(str(folder))
@@ -1095,8 +1049,8 @@ def test_display_settings_and_the_pages_stay_in_step(ctx):
 
     display.checks["type"].setChecked(True)  # settings -> tasks table
     assert "type" in tasks.table.visible_columns()
-    display.group_combo.setCurrentIndex(display.group_combo.findData("project"))  # settings -> chart
-    assert dashboard.group_combo.currentData() == "project"
+    display.group_combo.setCurrentIndex(display.group_combo.findData("subject"))  # settings -> chart
+    assert dashboard.group_combo.currentData() == "subject"
 
     tasks._column_actions["issuer"].setChecked(True)  # tasks-page menu -> settings, nothing is lost
     assert display.checks["issuer"].isChecked() and display.checks["type"].isChecked()
