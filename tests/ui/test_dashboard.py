@@ -209,7 +209,7 @@ def test_filter_change_updates_cards_donut_urgent_list_and_table_together(page, 
     assert_consistent(page, demo_ctx)
     everything = numbers(page)
     subject = subjects_with_tasks(demo_ctx)[0]
-    kinds = {s["kind"]: s["id"] for s in demo_ctx.repo.list_items("status")}
+    kinds = {s["kind"]: s["id"] for s in demo_ctx.repo.list_items("status") if not s["recurring"]}
     steps = [
         {"subject_id": subject},
         {"status_id": kinds["in_progress"]},
@@ -740,7 +740,7 @@ def test_saving_a_task_refreshes_every_part_of_the_page(page, demo_ctx, qtbot):
     repo = demo_ctx.repo
     before = {k: int(v) for k, v in numbers(page).items()}
     rows_before = page.table.model().rowCount()
-    kinds = {s["kind"]: s["id"] for s in repo.list_items("status")}
+    kinds = {s["kind"]: s["id"] for s in repo.list_items("status") if not s["recurring"]}
     critical = repo.list_items("priority")[0]["id"]
     task_id = repo.save_task(
         {
@@ -931,7 +931,7 @@ def fill(ws, count: int) -> None:
     repo = ws.repo
     subjects = [repo.add_item("subject", f"נושא {i}") for i in range(8)]
     people = [repo.add_person(f"עובד {i}") for i in range(40)]
-    statuses = [s["id"] for s in repo.list_items("status")]
+    statuses = [s["id"] for s in repo.list_items("status") if not s["recurring"]]
     priorities = [p["id"] for p in repo.list_items("priority")]
     today = date.today()
     with repo.transaction():

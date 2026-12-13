@@ -22,7 +22,7 @@ from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from manager_ist import APP_NAME, db, logic
+from manager_ist import APP_NAME, cycles, db, logic
 from manager_ist.repo import LOOKUPS, Repo, UserError
 from manager_ist.workspace import Workspace
 
@@ -37,6 +37,7 @@ if TYPE_CHECKING:
 TASKS_SHEET, SUMMARY_SHEET = "משימות", "סיכום"
 INSTRUCTIONS_SHEET = "הוראות"
 DONE_MARK = "✓"  # a step line that starts with it is a completed step
+DUE_WORD, DONE_WORD = "יעד", "בוצע"  # a step line may end with its dates: "(יעד 20/06/2026, בוצע 15/06/2026)"
 MAX_FILE_BYTES = 50 * 1024 * 1024
 MAX_UNPACKED_BYTES = 500 * 1024 * 1024  # what the xlsx may expand to (a zip bomb stays small on disk)
 MAX_ROWS = 50_000
@@ -48,8 +49,8 @@ TASK_COLUMNS = [
     ("subject", "נושא"), ("subtopic", "תת־נושא"), ("issuer", "נותן המשימה"),
     ("enterer", "מזין המשימה"), ("responsible", "אחראי משימה"), ("participants", "משתתפים נוספים"),
     ("start", "תאריך התחלה"), ("original_due", "מועד יעד מקורי"), ("current_due", logic.DUE_LABEL),
-    ("completed", "תאריך השלמה"), ("priority", "עדיפות"), ("status", "סטטוס"), ("progress", "התקדמות"),
-    ("steps", "שלבי ביצוע"), ("deadline", "מצב מועד יעד"), ("folder", "תיקייה"), ("archived", "בארכיון"),
+    ("completed", "תאריך השלמה"), ("priority", "עדיפות"), ("status", "סטטוס"), ("cycle", "כל כמה זמן"),
+    ("progress", "התקדמות"), ("steps", "שלבי ביצוע"), ("deadline", "מצב מועד יעד"), ("folder", "תיקייה"), ("archived", "בארכיון"),
 ]  # fmt: skip
 LABEL = dict(TASK_COLUMNS)
 _NOT_IMPORTED = ("id", "progress", "deadline", "archived")  # numbers and values the application computes
@@ -74,6 +75,7 @@ _MUST_EXIST = ("priority", "status")
 DEADLINE_STATE_LABELS = {**logic.DEADLINE_LABELS, logic.DEADLINE_CLOSED: "הושלמה או בוטלה"}
 _DEADLINE_ORDER = (logic.DEADLINE_OVERDUE, logic.DEADLINE_SOON, logic.DEADLINE_OK, logic.DEADLINE_NONE,
                    logic.DEADLINE_CLOSED)  # fmt: skip
+_STEP_DATES = re.compile(rf"\s*\((?:{DUE_WORD} ([^,()]+))?(?:,\s*)?(?:{DONE_WORD} ([^,()]+))?\)$")
 _WIDTHS = {"id": 10, "title": 36, "description": 40, "steps": 40, "folder": 30, "subtopic": 20, "current_due": 20}
 _WRAPPED = ("title", "description", "steps")
 _DATE_FORMAT = "dd/mm/yyyy"
@@ -105,13 +107,21 @@ def _set_text(cell, value: str) -> None:
     cell.data_type = "s"
 
 
+def _step_line(title: str, done: bool, due: str | None, done_on: str | None) -> str:
+    """A line of the steps cell: the title, with a tick before a done step and its dates after it."""
+    dates = [f"{DUE_WORD} {logic.fmt_date(due)}"] if due else []
+    if done and done_on:
+        dates.append(f"{DONE_WORD} {logic.fmt_date(done_on)}")
+    return (f"{DONE_MARK} " if done else "") + title + (f" ({', '.join(dates)})" if dates else "")
+
+
 def export_rows(repo: Repo, rows: list[logic.TaskRow]) -> list[dict]:
     """The rows as plain dicts keyed by TASK_COLUMNS, ready for write_tasks_workbook (GUI thread)."""
     people = {p["id"]: p["name"] for p in repo.list_people(include_archived=True)}
     work = repo.task_work_steps()  # one query, not one per task (the participants came with the rows)
     out = []
     for r in rows:
-        steps = [(f"{DONE_MARK} " if done else "") + title for title, done in work.get(r.id, [])]
+        steps = [_step_line(*step) for step in work.get(r.id, [])]
         out.append({
             "id": r.id, "title": r.title, "description": r.description, "type": r.type_name,
             "subject": r.subject_name, "subtopic": r.subtopic_name, "issuer": r.issuer_name,
@@ -120,7 +130,7 @@ def export_rows(repo: Repo, rows: list[logic.TaskRow]) -> list[dict]:
             "start": logic.parse_date(r.start_date),
             "original_due": logic.parse_date(r.original_due), "current_due": logic.parse_date(r.current_due),
             "completed": logic.parse_date(r.completed_date), "priority": r.priority_name,
-            "status": r.status_name, "progress": r.progress / 100, "steps": "\n".join(steps),
+            "status": r.status_name, "cycle": r.recurrence_text, "progress": r.progress / 100, "steps": "\n".join(steps),
             "deadline": DEADLINE_STATE_LABELS[r.deadline], "folder": r.folder,
             "archived": "כן" if r.archived else "",
         })  # fmt: skip
@@ -277,14 +287,17 @@ def _column_help() -> list[str]:
         f"תאריך התחלה, מועד יעד מקורי, {logic.DUE_LABEL}, תאריך השלמה: תאריך של Excel או 31/12/2026. "
         f"אם מועד היעד המקורי ריק יילקח {logic.DUE_LABEL}; אם תאריך ההשלמה ריק בסטטוס הושלם יירשם תאריך הייבוא.",
         "עדיפות, סטטוס: רק שמות מהרשימות שלמעלה.",
-        "שלבי ביצוע: שלב בכל שורה בתוך התא (Alt+Enter). שלב שהושלם מתחיל ב־✓ ורווח.",
+        "כל כמה זמן: רק למשימה בסטטוס מחזורי, ובה חובה: כל יום, כל שבוע, כל חודש, כל 3 ימים, כל 2 שבועות, "
+        "כל 6 חודשים (מספר בין 1 ל־3650).",
+        "שלבי ביצוע: שלב בכל שורה בתוך התא (Alt+Enter). שלב שהושלם מתחיל ב־✓ ורווח. בסוף השורה אפשר לכתוב "
+        "תאריכים בסוגריים: (יעד 20/06/2026) או (יעד 20/06/2026, בוצע 15/06/2026); תאריך ביצוע רק לשלב שהושלם.",
         "תיאור: טקסט חופשי. תיקייה: נתיב מלא של תיקייה המשויכת למשימה.",
     ]
 
 
 def _list_rules(statuses: list[str] | None, priorities: list[str] | None) -> list[str]:
     """The rules about the lists of the workspace. `statuses` and `priorities` default to those of a new workspace."""
-    statuses = list(logic.KIND_LABELS.values()) if statuses is None else statuses
+    statuses = [*logic.KIND_LABELS.values(), db.RECURRING_STATUS] if statuses is None else statuses
     priorities = list(db.DEFAULT_PRIORITIES) if priorities is None else priorities
     priority_rule = (
         f"• עדיפות: {', '.join(priorities)}. תא ריק משמעותו ללא עדיפות. שם אחר יסמן את השורה כשגויה."
@@ -472,8 +485,8 @@ class _Lookups:
         self.created: dict[str, list[str]] = {}
         self.items = {table: _by_name(repo.list_items(table, include_archived=True)) for table in LOOKUPS}
         self.items["person"] = _by_name(repo.list_people(include_archived=True))
-        statuses = repo.list_items("status")
-        self.default_status = next((s["id"] for s in statuses if s["kind"] == "not_started"), None)
+        self.default = next((s for s in repo.list_items("status") if s["kind"] == "not_started"), None)
+        self.default_status = self.default["id"] if self.default else None
         self.subject_names = {s["id"]: s["name"] for s in repo.list_items("subject", include_archived=True)}
         self.subtopics = {
             (logic.norm(self.subject_names[s["subject_id"]]), logic.norm(s["name"])): s
@@ -522,14 +535,30 @@ def _split_names(text: str) -> list[str]:
     return list(names.values())
 
 
-def _parse_steps(text: str) -> list[dict]:
+def _parse_steps(text: str, problems: list[str]) -> list[dict]:
+    """The steps of the cell: a line each, a tick before a done step, dates at its end (see `_step_line`). A date
+    that is not one, or a done date on a step that is not done, is a problem of the row."""
     steps = []
     for line in text.splitlines():
         line = line.strip()
         done = line.startswith(DONE_MARK)
         title = line[len(DONE_MARK) :].strip() if done else line
-        if title:
-            steps.append({"title": title, "done": done})
+        written = _STEP_DATES.search(title)
+        if written and (written[1] or written[2]):
+            title = title[: written.start()].strip()
+        else:
+            written = None
+        if not title:
+            continue
+        days = [None, None]
+        for place, label in ((1, DUE_WORD), (2, DONE_WORD)):
+            if written and written[place]:
+                days[place - 1] = logic.iso(written[place].strip())
+                if days[place - 1] is None:
+                    problems.append(f'שלב "{title}": {label} {written[place].strip()} אינו תאריך תקין (למשל 31/12/2026)')
+        if days[1] and not done:
+            problems.append(f'שלב "{title}": תאריך ביצוע בלי ✓ בתחילת השורה')
+        steps.append({"title": title, "done": done, "due_date": days[0], "done_date": days[1]})
     return steps
 
 
@@ -569,11 +598,29 @@ def _check_row(known: _Lookups, mapping: dict, cells: list, number: int) -> RowR
     values["participants"] = _split_names(_text(cell("participants")))
     for name in values["participants"]:
         use("participants", "person", name)
-    values["steps"] = _parse_steps(_text(cell("steps")))
+    values["steps"] = _parse_steps(_text(cell("steps")), problems)
+    _check_cycle(known, result, _text(cell("cycle")))
     _check_subtopic(known, result, " ".join(_text(cell("subtopic")).split()), use)
     if problems:
         result.status = "error"
     return result
+
+
+def _check_cycle(known: _Lookups, result: RowResult, text: str) -> None:
+    """"כל כמה זמן" belongs to a recurring status: it is needed there, and it is a mistake anywhere else (the cell
+    is not dropped without a word)."""
+    values, problems = result.values, result.messages
+    status = known.find("status", values["status"]) if values["status"] else known.default
+    recurring = bool(status and status["recurring"])
+    values["cycle"] = " ".join(text.split())
+    cycle = cycles.parse_text(text) if text else None
+    values["recurrence_every"], values["recurrence_unit"] = cycle or (None, None)
+    if text and cycle is None:
+        problems.append(f'{LABEL["cycle"]}: "{values["cycle"]}" אינו תקין (למשל: כל שבוע, כל 2 חודשים)')
+    elif recurring and cycle is None:
+        problems.append(f'הסטטוס "{status["name"]}" הוא מחזורי, ולכן חובה למלא "{LABEL["cycle"]}"')
+    elif cycle is not None and not recurring:
+        problems.append(f'{LABEL["cycle"]}: אפשר למלא רק למשימה בסטטוס מחזורי')
 
 
 def _check_subtopic(known: _Lookups, result: RowResult, name: str, use) -> None:
@@ -672,6 +719,7 @@ def _task_record(known: _Lookups, v: dict) -> tuple[dict, list[int], list[dict]]
         else:
             data[column] = known.ensure(table, v[key])
     data["subtopic_id"] = known.ensure_subtopic(v["subject"], v["subtopic"]) if v["subtopic"] else None
+    data["recurrence_every"], data["recurrence_unit"] = v["recurrence_every"], v["recurrence_unit"]
     if not v["status"]:
         data["status_id"] = known.default_status  # None: the repository picks the first active status
     return data, [known.ensure("person", name) for name in v["participants"]], v["steps"]

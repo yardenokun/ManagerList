@@ -56,6 +56,12 @@ def step_texts(dlg) -> list[str]:
     return [dlg.steps.list.item(i).text() for i in range(dlg.steps.list.count())]
 
 
+def step_dict(title: str, **fields) -> dict:
+    """A step as StepsEditor.steps() gives it: a plain step with nothing but what `fields` sets."""
+    return {"title": title, "done": False, "documents": [], "kind": "step", "ref": "", "due_date": None,
+            "done_date": None, **fields}  # fmt: skip
+
+
 def tick_step(dlg, row: int, done: bool = True) -> None:
     dlg.steps.list.item(row).setCheckState(Qt.CheckState.Checked if done else Qt.CheckState.Unchecked)
 
@@ -113,7 +119,7 @@ def org(ctx) -> SimpleNamespace:
     o.media = r.add_subtopic(o.subject2, "מדיה")
     types = {t["name"]: t["id"] for t in r.list_items("task_type")}
     o.experiments, o.general = types["ניהול ניסויים"], types["משימה כללית"]
-    statuses = {s["kind"]: s["id"] for s in r.list_items("status")}
+    statuses = {s["kind"]: s["id"] for s in r.list_items("status") if not s["recurring"]}
     o.not_started, o.in_progress, o.done = statuses["not_started"], statuses["in_progress"], statuses["done"]
     o.high = next(p["id"] for p in r.list_items("priority") if p["name"] == "גבוה")
     return o
@@ -961,7 +967,7 @@ def test_a_step_emptied_by_the_user_is_ignored(ctx, org, qtbot):
     for title in ("א", "ב"):
         type_step(dlg.steps, title)
     dlg.steps.list.item(0).setText("   ")
-    assert dlg.steps.steps() == [{"title": "ב", "done": False, "documents": [], "kind": "step", "ref": ""}]
+    assert dlg.steps.steps() == [step_dict("ב")]
     assert progress(dlg) == "הושלמו 0 מתוך 1 (0%)"
     dlg.title.setText("x")
     dlg.save_button.click()
@@ -1370,7 +1376,7 @@ def test_ticking_a_step_keeps_its_documents_and_both_are_saved(ctx, org, qtbot, 
     dlg = with_documents(ctx, qtbot, dialogs, A, B)
     dlg.title.setText("x")
     tick_step(dlg, 0)
-    assert dlg.steps.steps() == [{"title": "שלב", "done": True, "documents": [A, B], "kind": "step", "ref": ""}]
+    assert dlg.steps.steps() == [step_dict("שלב", done=True, documents=[A, B], done_date=TODAY.isoformat())]
     dlg.save_button.click()
     (step,) = ctx.repo.get_task(dlg.saved_ids[0])["steps"]
     assert (step["done"], step["documents"]) == (True, [A, B])

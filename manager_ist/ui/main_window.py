@@ -10,6 +10,7 @@ from PySide6.QtGui import QCloseEvent, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
+    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -25,7 +26,7 @@ from PySide6.QtWidgets import (
 
 from manager_ist import APP_NAME, logic
 from manager_ist.repo import UserError
-from manager_ist.ui import excel_ui, login_dialog, person_report
+from manager_ist.ui import excel_ui, login_dialog, person_report, today_dialog
 from manager_ist.ui.app import COLORS, icon, resource_path, theme_name, toggle_theme
 from manager_ist.ui.context import AppContext
 from manager_ist.ui.dashboard import DashboardPage
@@ -34,6 +35,7 @@ from manager_ist.ui.tasks_page import NO_MENU_ARROW_QSS, TasksPage
 from manager_ist.ui.widgets import MENU_MARK, SearchBox, error
 
 STALE_TEXT = "חוברת לא מעודכנת - רענון"
+TODAY_DELAY_MS = 1500  # "משימות להיום" opens this long after the window (the window is drawn and the user has seen it)
 CHIP_TEXT_WIDTH = 190  # pixels: a longer line of the user chip is cut with "…" (the tooltip has it whole)
 
 
@@ -69,6 +71,7 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+N"), self, activated=lambda: ctx.edit_task(None, self))
         QShortcut(QKeySequence("Ctrl+F"), self, activated=lambda: self.search.setFocus())
         self.show_page(0)
+        QTimer.singleShot(TODAY_DELAY_MS, self, self._show_today)
 
     def build(self) -> None:
         """Builds the sidebar, the header, the dashboard and the task page, in the colours of the current
@@ -257,6 +260,11 @@ class MainWindow(QMainWindow):
         self.show_page(page)
         self.theme_button.setFocus()  # the keyboard user is where they were: the same button, drawn again
 
+    def _show_today(self) -> None:
+        """"משימות להיום", once a day (a window that is closed meanwhile shows nothing)."""
+        if not self._closed:
+            today_dialog.open_once_a_day(self.ctx, self)
+
     def switch_user(self) -> None:
         """Back to the login: the pages are hidden while the code is asked, so nothing of the user who leaves stays
         in view. Giving up closes the workspace, as it does at its opening."""
@@ -309,6 +317,8 @@ class MainWindow(QMainWindow):
             return
         self._closed = True
         self.hide()  # first: a field that loses focus must not touch the connection that is about to close
+        for window in self.findChildren(QDialog, today_dialog.NAME):
+            window.close()  # it is not hidden with this window
         self.ctx.repo.on_change = None
         for timer in (*self.findChildren(QTimer), *self.ctx.findChildren(QTimer)):
             timer.stop()  # a redraw or a typed search still waiting must not read the database that is closing

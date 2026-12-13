@@ -197,19 +197,20 @@ with the permission recipe, is in [docs/PROBE_FOR_IT.md](docs/PROBE_FOR_IT.md).
 **Status: implemented in stage 1.0; NOT yet run against a real file server.** What was checked, and what was not, is in the
 table below.
 
-## Recurring tasks, dates of steps and the list for today (core of the owner's requests of 2026-12-13)
+## Recurring tasks, dates of steps and the list for today (the owner's requests of 2026-12-13)
 
-Rules and storage are in place and tested; the screens that use them are not wired yet (the task dialog, the steps editor, the
-status editor, the "למחזור הבא" button and the window shown when a workspace opens come in a later step).
-
-- **Recurring tasks:** a status can be flagged "recurring"; a task in it has "every N days / weeks / months". `Repo.advance_cycle`
-  ("למחזור הבא") moves the due date by one cycle, from the current due date; the program never does it by itself, so a cycle
-  nobody advanced shows as an overdue task. A month keeps its day (31 Jan -> 28 Feb -> 31 Mar). No history of cycles is kept.
-- **Dates of steps:** a due date and a done date (a day, no hour) for each step; ticking a step through `Repo.set_step_done`
-  sets the done date to today (or a given day), unticking clears it.
-- **The list for today:** every open task due today or earlier (or with an open step due then), filled up to 5 with the next most
-  urgent ones, in the order of "משימות דחופות"; shown once a day (switchable) and, if "me" is set, only for the tasks of that
-  person (responsible or participant). The three preferences are in `workspace.json`.
+- **Recurring tasks:** a new workspace has a status "מחזורי" (in the settings the kind "מחזורי" makes any status recurring). A task
+  in it has "כל כמה זמן" (N days / weeks / months) in the task window. "למחזור הבא" (a button in the task window and under the
+  tasks, and in the right-click menu) asks, then moves the due date by one cycle, from the current due date; the program never
+  does it by itself, so a cycle nobody advanced shows as an overdue task. A month keeps its day (31 Jan -> 28 Feb -> 31 Mar). No
+  history of cycles is kept. Excel has a column "כל כמה זמן".
+- **Dates of steps:** a due date and a done date (a day, no hour) for each step, under the list of steps in the task window and
+  at the end of the step's row; ticking a step sets the done date to today, unticking clears it. In Excel a step line may end
+  with `(יעד 01/12/2026, בוצע 02/12/2026)`.
+- **The list for today:** a window "משימות להיום" shown once a day (switchable in the window) a moment after a workspace opens:
+  every open task due today or earlier (or with an open step due then), filled up to 5 with the next most urgent ones, in the
+  order of "משימות דחופות". Without a login an "אני" field limits it to the tasks of one person (responsible or participant);
+  with a login it is that user. The three preferences are in `workspace.json`.
 
 ## Version 1.0.0: which file to use, antivirus and firewall
 

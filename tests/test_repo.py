@@ -139,8 +139,10 @@ def test_default_lists(repo):
         "מעוכב",
         "הושלם",
         "בוטל",
+        "מחזורי",
     ]
-    assert [s["kind"] for s in repo.list_items("status")] == list(logic.STATUS_KINDS)
+    assert [s["kind"] for s in repo.list_items("status")] == [*logic.STATUS_KINDS, "in_progress"]
+    assert [s["name"] for s in repo.list_items("status") if s["recurring"]] == ["מחזורי"]
     assert [p["name"] for p in repo.list_items("priority")] == ["מיידי", "גבוה", "בינוני", "נמוך", "ללא דחיפות"]
     types = repo.list_items("task_type")
     assert [t["name"] for t in types] == list(db.DEFAULT_TASK_TYPES) and [t["catalog"] for t in types].count("") == 11
@@ -689,7 +691,7 @@ def test_a_used_status_needs_another_active_status_to_move_its_tasks_to(repo):
     repo.set_archived("status", working, True)
     assert "סטטוס אחר" in errors(repo.delete_item, "status", waiting, working)  # an archived one
     repo.set_archived("status", working, False)
-    cycle = repo.add_item("status", "מחזורי", kind="in_progress", recurring=True)
+    cycle = next(s["id"] for s in repo.list_items("status") if s["recurring"])  # the seeded one
     assert "מחזורי" in errors(repo.delete_item, "status", waiting, cycle)  # the moved tasks would have no cycle
     assert [repo.get_task(i)["status_id"] for i in (a, b, c)] == [waiting, waiting, working]  # nothing changed
     assert waiting in [s["id"] for s in repo.list_items("status")]
@@ -1926,14 +1928,16 @@ def test_participants_and_work_steps_of_every_task_come_from_two_queries_and_mat
     assert len(statements) == 2
     assert participants == {first: sorted([people[1], people[2], people[3]]), third: [people[0]]}
     assert work == {
-        first: [("ראשון", True), ("שני", False), ("שלישי", True)],
-        third: [("ג", False), ("ד", False), ("ב", True)],
+        first: [("ראשון", True, None, None), ("שני", False, None, None), ("שלישי", True, None, None)],
+        third: [("ג", False, None, None), ("ד", False, None, None), ("ב", True, None, None)],
     }
     assert second not in participants and second not in work  # a task with none is simply absent
     for task_id in (first, second, third):
         task = repo.get_task(task_id)
         assert participants.get(task_id, []) == task["participants"]
-        assert work.get(task_id, []) == [(s["title"], s["done"]) for s in task["steps"] if s["kind"] == "step"]
+        assert work.get(task_id, []) == [
+            (s["title"], s["done"], s["due_date"], s["done_date"]) for s in task["steps"] if s["kind"] == "step"
+        ]
 
 
 def test_all_tasks_feeds_the_dashboard_numbers(repo):

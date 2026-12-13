@@ -596,7 +596,8 @@ def test_status_kind_is_chosen_and_changed(page, ctx, qtbot):
     repo = ctx.repo
     editor = page.editors["status"]
     kinds = [editor.inputs["kind"].itemText(i) for i in range(editor.inputs["kind"].count())]
-    assert kinds == list(logic.KIND_LABELS.values())
+    labels = list(logic.KIND_LABELS.values())
+    assert kinds == [*labels[:3], "מחזורי", *labels[3:]]  # the recurring kind follows "בתהליך"
     add(editor, qtbot, "בבדיקה", kind="waiting")
     assert [s["kind"] for s in repo.list_items("status") if s["name"] == "בבדיקה"] == ["waiting"]
     combo = kind_combo(editor, "בבדיקה")
@@ -613,7 +614,7 @@ def test_the_kind_column_is_as_wide_as_the_names_in_it(page, ctx, qtbot):
     editor.reload()
     qtbot.wait(20)  # the cell widgets get their size when the table lays out
     shown = {kind_combo(editor, name).currentText() for name in names(editor)}
-    assert shown == set(logic.KIND_LABELS.values())  # every kind is on show
+    assert shown == {*logic.KIND_LABELS.values(), "מחזורי"}  # every kind is on show, the recurring one too
     for row in range(editor.table.rowCount()):  # every combo of the column has the room of the widest name
         combo = editor.table.cellWidget(row, 1)
         assert combo.width() == editor.table.columnWidth(1) - 16  # the 8 px cell padding on both sides

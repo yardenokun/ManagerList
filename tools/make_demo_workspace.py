@@ -138,7 +138,7 @@ def _steps(rng: random.Random, kind: str, titles: list[str]) -> list[dict]:
 
 
 def _add_tasks(repo: Repo, rng: random.Random, today: date, people: list[int]) -> None:
-    status_ids = {s["kind"]: s["id"] for s in repo.list_items("status")}
+    status_ids = {s["kind"]: s["id"] for s in repo.list_items("status") if not s["recurring"]}
     type_ids = {t["name"]: t["id"] for t in repo.list_items("task_type")}
     priority_ids = [p["id"] for p in repo.list_items("priority")]
     warn_days = repo.warn_days()

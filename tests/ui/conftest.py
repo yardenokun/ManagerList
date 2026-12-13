@@ -149,6 +149,15 @@ def only_the_title_is_required(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def the_today_window_stays_closed(monkeypatch):
+    """The window "משימות להיום" opens by itself a moment after a main window does. It must not appear in the tests
+    that build one: the moment is put far away (a test of the window itself sets main_window.TODAY_DELAY_MS)."""
+    from manager_ist.ui import main_window  # not at the top: most UI tests never build the main window
+
+    monkeypatch.setattr(main_window, "TODAY_DELAY_MS", 10**9)
+
+
+@pytest.fixture(autouse=True)
 def windows_ignore_the_screen(monkeypatch):
     """The offscreen screen is 800x600: the real `widgets.fit_to_screen` would maximize or shrink almost every
     window and change the geometry that the tests of the dialogs expect. The tests of fit_to_screen itself

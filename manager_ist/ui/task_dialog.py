@@ -10,7 +10,9 @@ about making its folder with the ready formats (`type_folders`, `_make_type_fold
 same for an existing task.
 
 The form, in the owner's order. Always visible (`_essentials`): the name, the type, the subject, the subtopic, the
-responsible person, the due date (תג"ב), the priority, the status and the folder. In tabs below it: the description
+responsible person, the due date (תג"ב), the priority, the status and the folder; beside the status "כל כמה זמן" (a
+number and a unit) for a recurring status, in the place of the note about the original due date. The button "למחזור
+הבא" of a saved recurring task is at the other end of the row of the buttons from Save. In tabs below it: the description
 (`_description_tab`), the people (`_people_tab`: issuer, enterer, additional participants) and the dates
 (`_dates_tab`: start, original due, completion). The columns notes, project and received date are not on the form: the
 repository does not write them, so a task saved here keeps what it has stored.
@@ -38,6 +40,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QPlainTextEdit,
     QPushButton,
+    QSpinBox,
     QSplitter,
     QSplitterHandle,
     QTabWidget,
@@ -46,7 +49,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from manager_ist import catalog, folders, formats, logic
+from manager_ist import catalog, cycles, folders, formats, logic
 from manager_ist.repo import UserError
 from manager_ist.ui import folders_dialog, type_folders, widgets
 from manager_ist.ui.app import COLORS, DEADLINE_COLORS, icon
@@ -89,7 +92,14 @@ LABELS = {
 # (not by the repository, so that the Excel import is not bound by it); a new task starts with a status chosen.
 REQUIRED = ("title", "type_id", "responsible_id", "priority_id", "status_id")
 # what "save and add another" keeps for the next task of the same series
-KEPT = ("type_id", "subject_id", "subtopic_id", "issuer_id", "enterer_id", "responsible_id", "priority_id")
+KEPT = (
+    "type_id", "subject_id", "subtopic_id", "issuer_id", "enterer_id", "responsible_id", "priority_id",
+    "recurrence_every", "recurrence_unit",
+)  # fmt: skip
+CYCLE_LABEL = "כל כמה זמן"  # the cycle of a recurring task: a number and a unit
+# what the next-cycle button needs unchanged in the form: it moves the STORED due date
+NOT_SAVED_FOR_CYCLE = f"השינויים בסטטוס, ב{logic.DUE_LABEL} או ב{CYCLE_LABEL} לא נשמרו. יש לשמור לפני המעבר למחזור הבא"
+STORED_FOR_CYCLE = ("status_id", "current_due", "recurrence_every", "recurrence_unit")
 
 
 def _button(text: str, icon_name: str | None = None, primary: bool = False) -> QPushButton:
@@ -241,6 +251,7 @@ class TaskDialog(QDialog):
         self.dates = {field: NullableDateEdit() for field in DATES}
         self.description = _text_box(70)
         self.steps = StepsEditor()
+        self.steps.today = self.ctx.today  # a tick writes the day of the context (the pretend day of a demo)
         self.steps.copy_action.triggered.connect(self._copy_default_steps)
         self.steps.folder_requested.connect(self._type_folder_for)
         self.steps.type_rows = {row["id"]: row for type_id in self._types for row in self.repo.type_step_rows(type_id)}
@@ -248,6 +259,7 @@ class TaskDialog(QDialog):
         self.steps.workspace_folder = self.ctx.workspace.folder
         self.due_note = QLabel()
         self.due_note.setObjectName("muted")
+        self._create_cycle_controls()
         for combo in self.combos.values():
             combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(10)
@@ -256,6 +268,29 @@ class TaskDialog(QDialog):
         self.combos["enterer_id"].setToolTip(
             "מי שהזין את המשימה למערכת. לא בהכרח נותן המשימה, וגם לא בהכרח מי שמבצע אותה"
         )
+
+    def _create_cycle_controls(self) -> None:
+        """"כל כמה זמן" of a recurring task: a number (blank until typed: a recurring task needs one), a unit, and
+        the button "למחזור הבא"."""
+        self.cycle_every = QSpinBox()
+        self.cycle_every.setRange(0, cycles.MAX_EVERY)
+        self.cycle_every.setSpecialValueText(" ")  # 0 is shown as nothing: no cycle chosen yet
+        self.cycle_every.setAccessibleName(CYCLE_LABEL)
+        self.cycle_every.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.cycle_every.setMinimumWidth(90)
+        self.cycle_unit = QComboBox()
+        self.cycle_unit.setAccessibleName("יחידת הזמן")
+        self.cycle_unit.addItem("", None)
+        for unit in cycles.UNITS:
+            self.cycle_unit.addItem(cycles.UNIT_LABELS[unit], unit)
+        self.next_cycle_button = _button("למחזור הבא", "refresh")
+        self.next_cycle_button.setToolTip("מעביר את מועד היעד מחזור אחד קדימה, אחרי שאלה")
+        self.next_cycle_button.clicked.connect(self._next_cycle)
+        self.cycle_box = QWidget()
+        line = QHBoxLayout(self.cycle_box)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.addWidget(self.cycle_every)
+        line.addWidget(self.cycle_unit, 1)
 
     def _create_folder_controls(self) -> None:
         """The folder of the task: its path, the button that links one, the button that opens it, the folders box."""
@@ -307,9 +342,9 @@ class TaskDialog(QDialog):
     @staticmethod
     def _pair(
         grid: QGridLayout, row: int, column: int, label: str, widget: QWidget, span: int = 1, required: bool = False
-    ) -> None:
-        """A label with its input; column 0 is the right-most one in this right-to-left form. A required field has a
-        red star."""
+    ) -> QLabel:
+        """A label with its input (the label is returned); column 0 is the right-most one in this right-to-left
+        form. A required field has a red star."""
         caption = QLabel(_required_text(label) if required else label)
         if required:
             caption.setTextFormat(Qt.TextFormat.RichText)
@@ -318,6 +353,7 @@ class TaskDialog(QDialog):
         top = isinstance(widget, QPlainTextEdit)  # the label of a multi-line box sits at its top
         grid.addWidget(caption, row, column, Qt.AlignmentFlag.AlignTop if top else Qt.AlignmentFlag.AlignVCenter)
         grid.addWidget(widget, row, column + 1, 1, span)
+        return caption
 
     def _field(self, grid: QGridLayout, row: int, column: int, field: str) -> None:
         """A combo box or date field of the task, with its Hebrew label (and the star when it is required)."""
@@ -327,7 +363,7 @@ class TaskDialog(QDialog):
     def _essentials(self) -> QGridLayout:
         """What is always visible on the form side, in the owner's order, read from the right: the name; the type and
         the subject; the subtopic and the responsible person; the due date and the priority; the status; the folder."""
-        grid = self._grid()
+        grid = self.essentials = self._grid()
         self._pair(grid, 0, 0, LABELS["title"], self.title, span=3, required="title" in REQUIRED)
         self._field(grid, 1, 0, "type_id")
         self._field(grid, 1, 2, "subject_id")
@@ -337,6 +373,8 @@ class TaskDialog(QDialog):
         self._field(grid, 3, 2, "priority_id")
         self._field(grid, 4, 0, "status_id")
         grid.addWidget(self.due_note, 4, 2, 1, 2)
+        self.cycle_caption = self._pair(grid, 4, 2, CYCLE_LABEL, self.cycle_box, required=True)  # shown instead of the note
+        self.cycle_caption.setBuddy(self.cycle_every)
         caption = QLabel("תיקיית המשימה")
         caption.setBuddy(self.folder)
         folder_buttons = QHBoxLayout()  # under the path
@@ -411,7 +449,8 @@ class TaskDialog(QDialog):
         self.save_more_button.clicked.connect(lambda: self._save(add_another=True))
         self.cancel_button.clicked.connect(self.reject)
         buttons = QHBoxLayout()
-        buttons.addStretch(1)  # first in a right-to-left row = the right side: the buttons sit on the left
+        buttons.addWidget(self.next_cycle_button)  # first in a right-to-left row = the right side
+        buttons.addStretch(1)  # the buttons of saving sit on the left
         buttons.addWidget(self.save_button)
         buttons.addWidget(self.save_more_button)
         buttons.addWidget(self.cancel_button)
@@ -422,13 +461,13 @@ class TaskDialog(QDialog):
         combos, dates, steps = self.combos, self.dates, self.steps
         order = [
             self.title, combos["type_id"], combos["subject_id"], combos["subtopic_id"], combos["responsible_id"],
-            dates["current_due"], combos["priority_id"], combos["status_id"], self.folder, self.choose_button,
-            self.open_button, self.make_folders, self.tabs, self.description,
+            dates["current_due"], combos["priority_id"], combos["status_id"], self.cycle_every, self.cycle_unit,
+            self.folder, self.choose_button, self.open_button, self.make_folders, self.tabs, self.description,
             combos["issuer_id"], self.add_issuer_button, combos["enterer_id"], self.add_enterer_button,
             self.participant_search, self.add_participant_button, self.participants,
             dates["start_date"], dates["original_due"], dates["completed_date"],
             steps.add_button, steps.pick_button, steps.list, steps.add_document_button, steps.documents,
-            self.save_button, self.save_more_button, self.cancel_button,
+            self.next_cycle_button, self.save_button, self.save_more_button, self.cancel_button,
         ]  # fmt: skip
         chain = []
         for widget in order:
@@ -449,6 +488,8 @@ class TaskDialog(QDialog):
         self.description.textChanged.connect(self._edited)
         self.participants.itemChanged.connect(self._edited)
         self.steps.changed.connect(self._edited)
+        self.cycle_every.valueChanged.connect(self._edited)
+        self.cycle_unit.currentIndexChanged.connect(self._edited)
         self.folder.textChanged.connect(lambda text: self.open_button.setEnabled(bool(text.strip())))
         self.participant_search.textChanged.connect(self._filter_participants)
         self.combos["subject_id"].currentIndexChanged.connect(self._subject_changed)
@@ -485,6 +526,8 @@ class TaskDialog(QDialog):
         for field, edit in self.dates.items():
             edit.set_date_iso(task.get(field))
         self._fill_participants(task.get("participants", []))
+        self.cycle_every.setValue(task.get("recurrence_every") or 0)
+        self.cycle_unit.setCurrentIndex(max(0, self.cycle_unit.findData(task.get("recurrence_unit"))))
         self.steps.set_steps(task.get("steps", []))
         self.steps.touched = False
         self._original_follows = self.dates["original_due"].date_iso() is None
@@ -594,10 +637,20 @@ class TaskDialog(QDialog):
             ticked.append(selected)
         self._fill_participants(ticked)
 
+    def _is_recurring(self) -> bool:
+        return bool(self._statuses.get(self.combos["status_id"].currentData(), {}).get("recurring"))
+
     def _sync_status(self) -> None:
-        """The completion date exists only for a status of kind 'done' (and starts as today)."""
+        """The completion date exists only for a status of kind 'done' (and starts as today). "כל כמה זמן" is shown
+        for a recurring status."""
         if self._quiet:
             return
+        recurring = self._is_recurring()
+        self.cycle_caption.setVisible(recurring)
+        self.cycle_box.setVisible(recurring)
+        self.due_note.setVisible(not recurring)  # the cycle takes its place: the original due date is in the dates tab
+        self.next_cycle_button.setVisible(recurring and self.task_id is not None)
+        self.essentials.invalidate()  # a layout that was never shown does not notice a hidden row by itself
         kind = self._statuses.get(self.combos["status_id"].currentData(), {}).get("kind", "not_started")
         completed = self.dates["completed_date"]
         completed.setEnabled(kind == "done")
@@ -606,6 +659,23 @@ class TaskDialog(QDialog):
         elif completed.date_iso() is None:
             completed.set_date_iso(self.ctx.today().isoformat())
         self.steps.set_status_kind(kind)
+
+    def _next_cycle(self) -> None:
+        """"למחזור הבא": asks, then moves the saved task one cycle on and shows the new due date. It moves the STORED
+        task, so a form that differs from it must be saved first."""
+        self.steps.commit_edit()
+        data, stored = self._collect()[0], self.repo.get_task(self.task_id)
+        if any(data[field] != stored[field] for field in STORED_FOR_CYCLE):
+            self._show(NOT_SAVED_FOR_CYCLE, "error")
+            return
+        if self.ctx.next_cycle(self.task_id, self):
+            due = self.repo.get_task(self.task_id)["current_due"]
+            self._quiet = True  # the form follows the stored task: it is not an edit
+            self.dates["current_due"].set_date_iso(due)
+            self._quiet = False
+            self._initial[0]["current_due"] = due
+            self._update_due_note()
+            self._show("", "ok")
 
     def _due_changed(self) -> None:
         if self._quiet:
@@ -819,6 +889,9 @@ class TaskDialog(QDialog):
         data = {field: combo.currentData() for field, combo in self.combos.items()}
         data |= {field: edit.date_iso() for field, edit in self.dates.items()}
         data |= {"title": self.title.text(), "description": self.description.toPlainText(), "folder": self.folder.text()}
+        recurring = self._is_recurring()
+        data["recurrence_every"] = (self.cycle_every.value() or None) if recurring else None
+        data["recurrence_unit"] = self.cycle_unit.currentData() if recurring else None
         if self.task_id is not None:
             data["id"] = self.task_id
         people = [

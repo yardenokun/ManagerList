@@ -233,11 +233,21 @@ class FolderField(QWidget):
 @dataclass(frozen=True)
 class Column:
     """An extra column of a ListEditor: a combo box in every row. `key` is the repo field (also the keyword of add
-    and update); `choices(current)` gives [(text, value)]."""
+    and update); `choices(current)` gives [(text, value)]. A choice that is more than one repo field (the status
+    kind "recurring" is a kind AND a flag) says so with `read` (the choice of an item) and `write` (the fields of
+    a choice); both default to the field `key`."""
 
     key: str
     title: str
     choices: Callable[[object], list[tuple[str, object]]]
+    read: Callable[[dict], object] | None = None
+    write: Callable[[object], dict] | None = None
+
+    def value_of(self, item: dict) -> object:
+        return self.read(item) if self.read else item[self.key]
+
+    def fields_for(self, value: object) -> dict:
+        return self.write(value) if self.write else {self.key: value}
 
 
 def _operations(repo, table: str, scope: Callable[[], int | None] | None):
@@ -412,8 +422,9 @@ class ListEditor(QWidget):
         """The editor of one extra field of one row. It saves when the user changes it."""
         widget = QComboBox()
         widget.setAccessibleName(column.title)
-        _fill_combo(widget, column.choices(item[column.key]), item[column.key])
-        widget.currentIndexChanged.connect(lambda _index: self._extra_edited(item, column.key, widget))
+        value = column.value_of(item)
+        _fill_combo(widget, column.choices(value), value)
+        widget.currentIndexChanged.connect(lambda _index: self._extra_edited(item, column, widget))
         return widget
 
     def _fit_combo_columns(self) -> None:
@@ -456,7 +467,9 @@ class ListEditor(QWidget):
     # ---- editing --------------------------------------------------------------------------------------
 
     def _add_clicked(self) -> None:
-        extras = {key: widget.currentData() for key, widget in self.inputs.items()}
+        extras = {}
+        for column in self.columns:
+            extras |= column.fields_for(self.inputs[column.key].currentData())
         with self.error.guard():
             self._wanted = self._add(self.name_edit.text(), **extras)
             self.name_edit.clear()
@@ -470,13 +483,13 @@ class ListEditor(QWidget):
             self._wanted = item["id"]
             self._change(item["id"], name=cell.text())
 
-    def _extra_edited(self, item: dict, key: str, widget: QComboBox) -> None:
+    def _extra_edited(self, item: dict, column: Column, widget: QComboBox) -> None:
         value = widget.currentData()
-        if value == item[key]:
+        if value == column.value_of(item):
             return
         with self.error.guard(undo=self.reload):
             self._wanted = item["id"]
-            self._change(item["id"], **{key: value})
+            self._change(item["id"], **column.fields_for(value))
 
     def _archive_clicked(self) -> None:
         item = self.current_item()

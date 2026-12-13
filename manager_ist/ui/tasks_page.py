@@ -57,6 +57,8 @@ class TasksPage(QWidget):
         self.add_button.setAccessibleName("הוספת משימה")
         self.add_button.setStyleSheet(NO_MENU_ARROW_QSS)
         self.done_button = QPushButton(icon("circle-check"), "סימון כהושלמה")
+        self.cycle_button = QPushButton(icon("refresh"), "למחזור הבא")  # shown for one recurring task only
+        self.cycle_button.setToolTip("מעביר את מועד היעד מחזור אחד קדימה, אחרי שאלה")
         self.archive_button = QPushButton(icon("archive"), "העברה לארכיון")
         self.archive_toggle = QCheckBox("הצג ארכיון")
         self.empty_archive_button = QPushButton(icon("trash"), "ריקון הארכיון...")  # shown with the archive only
@@ -101,6 +103,7 @@ class TasksPage(QWidget):
         footer = QHBoxLayout()  # what can be done with the selected tasks, and how many tasks there are
         footer.setSpacing(8)
         footer.addWidget(self.done_button)
+        footer.addWidget(self.cycle_button)
         footer.addWidget(self.archive_button)
         footer.addStretch(1)
         footer.addWidget(self.count_label)
@@ -108,6 +111,7 @@ class TasksPage(QWidget):
 
         self.export_button.clicked.connect(self._export)
         self.done_button.clicked.connect(lambda: self.mark_done(self.table.selected_ids()))
+        self.cycle_button.clicked.connect(lambda: self.next_cycle(self.table.selected_ids()[0]))
         self.archive_button.clicked.connect(self._archive_selected)
         self.empty_archive_button.clicked.connect(self.empty_archive)
         self.table.selection_changed.connect(self._update_selection_buttons)
@@ -151,10 +155,14 @@ class TasksPage(QWidget):
         self._update_selection_buttons()
 
     def _update_selection_buttons(self) -> None:
-        """The two buttons next to 'add' act on the selected tasks (the context menu offers the same)."""
+        """The buttons under the table act on the selected tasks (the context menu offers the same); "למחזור הבא"
+        is shown when one recurring task is selected."""
         rows = self._rows(self.table.selected_ids())
         restoring = bool(rows) and all(r.archived for r in rows)
         self.done_button.setEnabled(any(r.is_open for r in rows))
+        recurring = rows[0] if len(rows) == 1 and rows[0].recurring else None
+        self.cycle_button.setVisible(recurring is not None)
+        self.cycle_button.setEnabled(recurring is not None and recurring.is_open and not recurring.archived)
         self.archive_button.setEnabled(bool(rows))
         self.archive_button.setText("שחזור מארכיון" if restoring else "העברה לארכיון")
         self.archive_button.setIcon(icon("restore" if restoring else "archive"))
@@ -227,6 +235,10 @@ class TasksPage(QWidget):
         from manager_ist.ui import mail_ui  # imported when needed; written as an import so that the build finds the module
         mail_ui.send_tasks_dialog(self.ctx, self, self._rows(ids))
 
+    def next_cycle(self, task_id: int) -> None:
+        """"למחזור הבא": asks, then moves the due date of the recurring task one cycle on."""
+        self.ctx.next_cycle(task_id, self)
+
     def mark_done(self, ids: list[int]) -> None:
         """Marks the open tasks among `ids` as completed; asks once what to do with unfinished steps."""
         rows = [r for r in self._rows(ids) if r.is_open]
@@ -250,7 +262,7 @@ class TasksPage(QWidget):
                 for row in rows:
                     if finish_steps and row.steps_done < row.steps_total:
                         for step in repo.get_task(row.id)["steps"]:
-                            repo.set_step_done(step["id"], True)
+                            repo.set_step_done(step["id"], True, self.ctx.today())
                     repo.set_task_done(row.id)
         except UserError as error:
             widgets.error(self, str(error))
@@ -337,6 +349,10 @@ class TasksPage(QWidget):
         done = menu.addAction(icon("circle-check"), "סימון כהושלמה")
         done.setEnabled(any(r.is_open for r in rows))
         done.triggered.connect(lambda: self.mark_done(ids))
+        if single and rows[0].recurring:
+            cycle = menu.addAction(icon("refresh"), "למחזור הבא")
+            cycle.setEnabled(rows[0].is_open and not rows[0].archived)
+            cycle.triggered.connect(lambda: self.next_cycle(ids[0]))
         if all_archived:
             archive = menu.addAction(icon("restore"), "שחזור מארכיון")
         else:

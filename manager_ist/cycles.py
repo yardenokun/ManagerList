@@ -7,12 +7,18 @@ the user presses "למחזור הבא" (Repo.advance_cycle), which moves the due
 from __future__ import annotations
 
 import calendar
+import re
 from datetime import date, timedelta
 
 UNITS = ("day", "week", "month")  # as stored in task.recurrence_unit
 UNIT_LABELS = {"day": "ימים", "week": "שבועות", "month": "חודשים"}  # what the user picks, after a number
 MAX_EVERY = 3650  # the database accepts 1..MAX_EVERY
 _SINGULAR = {"day": "יום", "week": "שבוע", "month": "חודש"}
+_DUAL = {"יומיים": "day", "שבועיים": "week", "חודשיים": "month"}  # "every two ..." has a word of its own
+_BY_SINGULAR = {word: unit for unit, word in _SINGULAR.items()}
+_BY_PLURAL = {word: unit for unit, word in UNIT_LABELS.items()}
+_MARKS = re.compile("[\u200e\u200f\u202a-\u202e\u2066-\u2069]")  # direction marks
+_TEXT = re.compile(r"(?:כל )?(?:([0-9]+) )?(\S+)")
 
 
 def recurrence_text(every: int | None, unit: str | None) -> str:
@@ -20,6 +26,23 @@ def recurrence_text(every: int | None, unit: str | None) -> str:
     if not every or unit not in UNITS:
         return ""
     return f"כל {_SINGULAR[unit]}" if every == 1 else f"כל {every} {UNIT_LABELS[unit]}"
+
+
+def parse_text(text: str) -> tuple[int, str] | None:
+    """(every, unit) of a cycle written the way `recurrence_text` writes it, or None when it is not one: 'כל 2
+    חודשים', 'כל שבוע', 'כל חודשיים', and without the 'כל'. A number says how many ('כל 1 חודש' is fine; 'חודשים'
+    alone is not); the number is 1..MAX_EVERY."""
+    match = _TEXT.fullmatch(" ".join(_MARKS.sub("", text).split()))
+    if match is None:
+        return None
+    number, word = match.groups()
+    if number is None:
+        if word in _DUAL:
+            return 2, _DUAL[word]
+        unit, every = _BY_SINGULAR.get(word), 1
+    else:
+        unit, every = _BY_PLURAL.get(word) or _BY_SINGULAR.get(word), int(number)  # "3 חודש" is understood too
+    return (every, unit) if unit is not None and 1 <= every <= MAX_EVERY else None
 
 
 def next_due(day: date, every: int, unit: str, series_day: int | None = None) -> date:

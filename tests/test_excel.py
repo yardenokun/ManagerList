@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import io
 import os
 import re
 import subprocess
@@ -112,10 +113,10 @@ def test_export_layout(seeded, tmp_path):
     sheet = book["משימות"]
     assert sheet.sheet_view.rightToLeft and book["סיכום"].sheet_view.rightToLeft
     assert [c.value for c in sheet[1]] == [header for _, header in excel.TASK_COLUMNS]
-    assert len(excel.TASK_COLUMNS) == 21
+    assert len(excel.TASK_COLUMNS) == 22
     assert all(c.font.bold and c.fill.fgColor.rgb not in (None, "00000000") for c in sheet[1])
     assert sheet.freeze_panes == "A2"
-    assert sheet.auto_filter.ref == f"A1:U{1 + 3}"
+    assert sheet.auto_filter.ref == f"A1:V{1 + 3}"
     assert sheet.column_dimensions["B"].width > sheet.column_dimensions["A"].width  # title is wider than the number
 
 
@@ -797,10 +798,11 @@ def test_participants_and_steps_are_parsed(ws):
         line(title="א", participants=" דנה ;יואב;;דנה\n  ", steps="✓ הכנה\n\n  ביצוע  \n✓סיכום\n✓ "),
     )
     assert result.values["participants"] == ["דנה", "יואב"]
+    undated = {"due_date": None, "done_date": None}
     assert result.values["steps"] == [
-        {"title": "הכנה", "done": True},
-        {"title": "ביצוע", "done": False},
-        {"title": "סיכום", "done": True},
+        {"title": "הכנה", "done": True, **undated},
+        {"title": "ביצוע", "done": False, **undated},
+        {"title": "סיכום", "done": True, **undated},
     ]
 
 
@@ -1116,7 +1118,7 @@ def test_tasks_template_has_one_column_per_imported_field_in_order(tmp_path):
     assert HEADERS == [
         "שם המשימה", "תיאור", "סוג משימה", "נושא", "תת־נושא", "נותן המשימה", "מזין המשימה", "אחראי משימה",
         "משתתפים נוספים", "תאריך התחלה", "מועד יעד מקורי", 'מועד יעד (תג"ב)', "תאריך השלמה",
-        "עדיפות", "סטטוס", "שלבי ביצוע", "תיקייה",
+        "עדיפות", "סטטוס", "כל כמה זמן", "שלבי ביצוע", "תיקייה",
     ]  # fmt: skip
     sheet = book["משימות"]
     assert sheet.freeze_panes == "A2" and sheet.max_row == 1  # no example row that could be imported by accident
@@ -1222,6 +1224,201 @@ def test_a_filled_tasks_template_loads_back_through_the_import(ws, tmp_path):
     again = excel.validate_rows(repo, mapping, rows)  # uploading the same file again changes nothing
     assert [r.status for r in again] == ["duplicate", "duplicate", "error"]
     assert excel.commit_import(repo, again).created_tasks == 0 and len(tasks(repo)) == 2
+
+
+# ------------------------------------------------------------------------------------------------ cycles and step dates
+
+
+def recurring_id(repo) -> int:
+    return next(s["id"] for s in repo.list_items("status") if s["recurring"])
+
+
+def recurring_task(repo, title="חיוב חודשי", every=2, unit="month", due="2026-12-20", **fields) -> int:
+    return add_task(
+        repo, title, status_id=recurring_id(repo), recurrence_every=every, recurrence_unit=unit, current_due=due,
+        **fields,
+    )  # fmt: skip
+
+
+def test_the_cycle_is_exported_as_words_for_a_recurring_task_only(ws):
+    repo = ws.repo
+    recurring_task(repo, every=2, unit="month")
+    recurring_task(repo, "שבועית", every=1, unit="week")
+    add_task(repo, "רגילה")
+    assert [r["cycle"] for r in export_all(repo)] == ["כל 2 חודשים", "כל שבוע", ""]
+    assert dict(excel.TASK_COLUMNS)["cycle"] == "כל כמה זמן" and "cycle" in dict(excel.IMPORT_FIELDS)
+
+
+def test_the_cycle_survives_an_export_and_an_import(ws, tmp_path):
+    repo = ws.repo
+    recurring_task(repo, every=2, unit="month", due="2026-12-20")
+    recurring_task(repo, "ימים", every=10, unit="day", due="2026-12-11")
+    add_task(repo, "רגילה", current_due="2026-12-12")
+    path = tmp_path / "cycles.xlsx"
+    excel.write_tasks_workbook(path, export_all(repo))
+    other = create_workspace(str(tmp_path), "יעד")
+    try:
+        headers, rows = excel.read_workbook(path)["משימות"]
+        results = excel.validate_rows(other.repo, excel.auto_map(headers), rows)
+        assert [r.status for r in results] == ["ok", "ok", "ok"]
+        excel.commit_import(other.repo, results)
+        got = [
+            (t.title, t.status_name, t.recurring, t.recurrence_every, t.recurrence_unit, t.recurrence_text)
+            for t in tasks(other.repo)
+        ]
+        assert got == [
+            ("חיוב חודשי", "מחזורי", True, 2, "month", "כל 2 חודשים"),
+            ("ימים", "מחזורי", True, 10, "day", "כל 10 ימים"),
+            ("רגילה", "טרם החל", False, None, None, ""),
+        ]
+    finally:
+        other.close()
+
+
+def test_a_recurring_status_needs_its_cycle_and_a_cycle_needs_a_recurring_status(ws):
+    repo = ws.repo
+    results = check(
+        repo,
+        line(title="תקינה", status="מחזורי", cycle="כל 2 חודשים"),
+        line(title="בלי מחזור", status="מחזורי"),
+        line(title="מחזור שגוי", status="מחזורי", cycle="מדי פעם"),
+        line(title="מחזור במשימה רגילה", status="בתהליך", cycle="כל שבוע"),
+        line(title="מחזור בלי סטטוס", cycle="כל שבוע"),  # the empty status is "טרם החל"
+        line(title="מחזור שגוי ברגילה", cycle="כל 0 ימים"),
+    )
+    assert [r.status for r in results] == ["ok", "error", "error", "error", "error", "error"]
+    assert results[0].values["recurrence_every"] == 2 and results[0].values["recurrence_unit"] == "month"
+    assert 'חובה למלא "כל כמה זמן"' in results[1].messages[0] and '"מחזורי"' in results[1].messages[0]
+    assert "מדי פעם" in results[2].messages[0] and "אינו תקין" in results[2].messages[0]
+    assert "רק למשימה בסטטוס מחזורי" in results[3].messages[0]
+    assert "רק למשימה בסטטוס מחזורי" in results[4].messages[0]
+    assert "אינו תקין" in results[5].messages[0]  # a cell that is not a cycle is said so, whatever the status
+    assert excel.commit_import(repo, results).created_tasks == 1  # the errors never reach the repository
+
+
+def test_a_recurring_default_status_makes_an_empty_status_cell_need_a_cycle(ws):
+    repo = ws.repo
+    first = next(s["id"] for s in repo.list_items("status") if s["kind"] == "not_started")
+    repo.update_item("status", first, recurring=True)  # the owner made "טרם החל" the recurring one
+    ok, missing = check(repo, line(title="א", cycle="כל חודש"), line(title="ב"))
+    assert (ok.status, missing.status) == ("ok", "error") and '"טרם החל"' in missing.messages[0]
+
+
+def test_a_cycle_can_be_written_the_way_people_write_it(ws):
+    repo = ws.repo
+    texts = ["כל יום", "כל שבועיים", "2 חודשים", "כל 3 שבועות", "כל 1 חודש"]
+    results = check(repo, *(line(title=f"מחזורית {i}", status="מחזורי", cycle=text) for i, text in enumerate(texts)))
+    assert [r.status for r in results] == ["ok"] * 5
+    assert [(r.values["recurrence_every"], r.values["recurrence_unit"]) for r in results] == [
+        (1, "day"), (2, "week"), (2, "month"), (3, "week"), (1, "month"),
+    ]  # fmt: skip
+
+
+def test_a_file_without_the_new_columns_still_imports(ws, tmp_path):
+    """A file of an earlier version: no cycle column, steps without dates."""
+    path = make_book(
+        tmp_path / "old.xlsx",
+        {"משימות": [["שם המשימה", "סטטוס", "שלבי ביצוע"], ["ישנה", "בתהליך", "✓ א\nב"], ["ישנה שנייה", None, None]]},
+    )
+    headers, rows = excel.read_workbook(path)["משימות"]
+    mapping = excel.auto_map(headers)
+    assert mapping["cycle"] is None
+    results = excel.validate_rows(ws.repo, mapping, rows)
+    assert [r.status for r in results] == ["ok", "ok"]
+    assert excel.commit_import(ws.repo, results).created_tasks == 2
+    (first, _second) = tasks(ws.repo)
+    steps = ws.repo.get_task(first.id)["steps"]
+    assert [(s["title"], s["done"], s["due_date"], s["done_date"]) for s in steps] == [
+        ("א", True, None, None), ("ב", False, None, None),
+    ]  # fmt: skip
+
+
+def test_a_file_that_names_the_recurring_status_without_a_cycle_gets_a_clear_row_error(ws, tmp_path):
+    path = make_book(tmp_path / "old2.xlsx", {"משימות": [["שם המשימה", "סטטוס"], ["חוזרת", "מחזורי"]]})
+    headers, rows = excel.read_workbook(path)["משימות"]
+    [result] = excel.validate_rows(ws.repo, excel.auto_map(headers), rows)
+    assert result.status == "error" and "כל כמה זמן" in result.messages[0]
+
+
+def dated_steps() -> list[dict]:
+    return [
+        {"title": "הכנה", "done": True, "due_date": "2026-12-01", "done_date": "2026-11-30"},
+        {"title": "ביצוע", "done": False, "due_date": "2026-12-15"},
+        {"title": "סיכום", "done": True, "done_date": "2026-12-08"},
+        {"title": "בלי תאריכים"},
+    ]
+
+
+def test_step_dates_are_written_after_the_title(ws):
+    task = add_task(ws.repo, "עם תאריכים", steps=dated_steps())
+    (row,) = export_all(ws.repo, [r for r in tasks(ws.repo) if r.id == task])
+    assert row["steps"].split("\n") == [
+        "✓ הכנה (יעד 01/12/2026, בוצע 30/11/2026)",
+        "ביצוע (יעד 15/12/2026)",
+        "✓ סיכום (בוצע 08/12/2026)",
+        "בלי תאריכים",
+    ]
+
+
+def test_step_dates_survive_an_export_and_an_import(ws, tmp_path):
+    add_task(ws.repo, "עם תאריכים", steps=dated_steps())
+    path = tmp_path / "dates.xlsx"
+    excel.write_tasks_workbook(path, export_all(ws.repo))
+    other = create_workspace(str(tmp_path), "יעד")
+    try:
+        headers, rows = excel.read_workbook(path)["משימות"]
+        results = excel.validate_rows(other.repo, excel.auto_map(headers), rows)
+        assert [r.status for r in results] == ["ok"]
+        excel.commit_import(other.repo, results)
+        (task,) = tasks(other.repo)
+        got = [(s["title"], s["done"], s["due_date"], s["done_date"]) for s in other.repo.get_task(task.id)["steps"]]
+        assert got == [
+            ("הכנה", True, "2026-12-01", "2026-11-30"), ("ביצוע", False, "2026-12-15", None),
+            ("סיכום", True, None, "2026-12-08"), ("בלי תאריכים", False, None, None),
+        ]  # fmt: skip
+        assert task.next_step_due == "2026-12-15"
+    finally:
+        other.close()
+
+
+def test_step_dates_are_read_from_the_end_of_a_line_and_only_there(ws):
+    steps = "✓ ראשון (יעד 1/12/2026, בוצע 2.12.2026)\nשני (ביום ראשון)\nשלישי (פנימי)\nרביעי (יעד 2026-12-24)"
+    [result] = check(ws.repo, line(title="א", steps=steps))
+    got = [(s["title"], s["done"], s["due_date"], s["done_date"]) for s in result.values["steps"]]
+    assert result.status == "ok", result.messages
+    assert got == [
+        ("ראשון", True, "2026-12-01", "2026-12-02"),
+        ("שני (ביום ראשון)", False, None, None),  # brackets that do not start with יעד or בוצע: part of the title
+        ("שלישי (פנימי)", False, None, None),
+        ("רביעי", False, "2026-12-24", None),
+    ]
+
+
+def test_a_step_date_that_is_not_a_date_is_a_problem_naming_the_step(ws):
+    steps = "ראשון (יעד 31/02/2026)\n✓ שני (יעד מחר)\nשלישי (בוצע 01/12/2026)"
+    [result] = check(ws.repo, line(title="א", steps=steps))
+    assert result.status == "error"
+    assert any('שלב "ראשון"' in m and "31/02/2026" in m for m in result.messages)
+    assert any('שלב "שני"' in m and "מחר" in m for m in result.messages)
+    assert any('שלב "שלישי"' in m and "תאריך ביצוע בלי ✓" in m for m in result.messages)
+    assert len(result.messages) == 3
+
+
+def test_the_workbook_for_an_attachment_carries_the_cycle_and_the_step_dates(ws):
+    recurring_task(ws.repo, steps=dated_steps())
+    data = excel.tasks_workbook_bytes(export_all(ws.repo))
+    sheet = load_workbook(io.BytesIO(data))["משימות"]
+    headers = [c.value for c in sheet[1]]
+    assert sheet.cell(2, headers.index("כל כמה זמן") + 1).value == "כל 2 חודשים"
+    assert "(יעד 15/12/2026)" in sheet.cell(2, headers.index("שלבי ביצוע") + 1).value
+
+
+def test_the_template_explains_the_cycle_and_the_step_dates(tmp_path):
+    path = tmp_path / "tasks.xlsx"
+    excel.write_tasks_template(path)
+    text = "\n".join(str(c.value) for c in load_workbook(path)["הוראות"]["A"] if c.value)
+    for expected in ("מחזורי", "כל כמה זמן", "כל 2 שבועות", "(יעד 20/06/2026, בוצע 15/06/2026)"):
+        assert expected in text, expected
 
 
 # ------------------------------------------------------------------------------------------------ no network

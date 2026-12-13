@@ -286,6 +286,7 @@ def _seed(conn: sqlite3.Connection, name: str) -> None:
             "INSERT INTO status (name, sort, kind) VALUES (?, ?, ?)",
             [(label, i, kind) for i, (kind, label) in enumerate(logic.KIND_LABELS.items(), 1)],
         )
+        conn.execute(*_recurring_status())
         conn.executemany(
             "INSERT INTO priority (name, sort) VALUES (?, ?)",
             [(p, i) for i, p in enumerate(DEFAULT_PRIORITIES, 1)],
@@ -310,6 +311,20 @@ def _seed(conn: sqlite3.Connection, name: str) -> None:
                 ("urgent_limit", str(logic.DEFAULT_URGENT_LIMIT)),
             ],
         )
+
+
+RECURRING_STATUS = "מחזורי"  # the status of a recurring task that every workspace has (the user may rename it)
+
+
+def _recurring_status() -> tuple[str, tuple[str, str]]:
+    """A statement that adds the status "מחזורי" (an open, recurring one) at the end of the list, unless a status of
+    that name exists."""
+    return (
+        "INSERT INTO status (name, sort, kind, recurring) "
+        "SELECT ?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM status), 'in_progress', 1 "
+        "WHERE NOT EXISTS (SELECT 1 FROM status WHERE name = ?)",
+        (RECURRING_STATUS, RECURRING_STATUS),
+    )
 
 
 def _add_type(name: str) -> tuple[str, tuple[str, str]]:
@@ -360,6 +375,7 @@ _UPGRADES = {
     ),
     6: (  # recurring tasks, dates of steps, the rank of task givers, the organisation, suggested steps with formats
         f"ALTER TABLE status ADD COLUMN {_STATUS_RECURRING}",
+        _recurring_status(),
         *(f"ALTER TABLE task ADD COLUMN {column}" for column in _TASK_RECURRENCE),
         *(f"ALTER TABLE task_step ADD COLUMN {column}" for column in (*_STEP_DATES, _STEP_TYPE_STEP)),
         _ORG_UNIT_TABLE,  # before the columns of person that point at it

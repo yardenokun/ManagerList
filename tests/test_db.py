@@ -89,7 +89,7 @@ def test_default_configuration_is_seeded(conn):
     statuses = [(r["name"], r["kind"], r["sort"]) for r in conn.execute("SELECT * FROM status ORDER BY sort")]
     assert statuses == [
         ("טרם החל", "not_started", 1), ("ממתין לאישור", "waiting", 2), ("בתהליך", "in_progress", 3),
-        ("מעוכב", "blocked", 4), ("הושלם", "done", 5), ("בוטל", "cancelled", 6),
+        ("מעוכב", "blocked", 4), ("הושלם", "done", 5), ("בוטל", "cancelled", 6), ("מחזורי", "in_progress", 7),
     ]  # fmt: skip
     priorities = [r["name"] for r in conn.execute("SELECT name FROM priority ORDER BY sort")]
     assert priorities == ["מיידי", "גבוה", "בינוני", "נמוך", "ללא דחיפות"]
@@ -675,13 +675,26 @@ def test_upgrading_version_5_gives_the_schema_of_a_new_one_and_keeps_every_row(m
         assert (row["title"], row["done"], row["due_date"], row["done_date"], row["type_step_id"]) == ("שלב", 1, None, None, None)
         row = old.execute("SELECT * FROM task_type_step").fetchone()
         assert (row["title"], row["mode"], row["folder_name"]) == ("שלב ברירת מחדל", "auto", "")
-        assert old.execute("SELECT COUNT(*) FROM status WHERE recurring = 1").fetchone()[0] == 0
+        recurring = old.execute("SELECT name, kind, sort FROM status WHERE recurring = 1").fetchall()
+        assert [tuple(r) for r in recurring] == [("מחזורי", "in_progress", 7)]  # the one recurring status of a new workspace
         assert old.execute("PRAGMA foreign_key_check").fetchall() == []
         assert old.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert db.upgrade(old) is False
     finally:
         old.close()
         new.close()
+
+
+def test_upgrading_does_not_add_a_recurring_status_when_the_name_is_taken(make_version_5):
+    old = db.connect(make_version_5)
+    try:
+        old.execute("INSERT INTO status (name, sort, kind) VALUES ('מחזורי', 9, 'blocked')")
+        old.commit()
+        db.upgrade(old)
+        rows = old.execute("SELECT kind, recurring FROM status WHERE name = 'מחזורי'").fetchall()
+        assert [tuple(r) for r in rows] == [("blocked", 0)]  # the owner's own status is left as it was
+    finally:
+        old.close()
 
 
 @pytest.mark.parametrize("made", ["new", "upgraded"])
