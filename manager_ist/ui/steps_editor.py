@@ -6,11 +6,18 @@ right mouse button, and Delete removes too; nothing is removed without a questio
 guide are listed after the steps in a group of their own that folds: they are never ticked and never counted in the
 progress. Under the list: the documents of the selected row. Only locations are kept: no file is read, copied or
 looked up (a path may lie on a share that is gone).
+
+A step made from a default step of the task type (settings) carries its id (`type_step_id`) from the form to
+`Repo.save_task`. "התאמת שלבים" of a type without a guide offers its default steps (the automatic ones are in a new
+task already, the suggested ones are ticked here), and the menu of such a step opens its folder or one of its formats
+and makes its folder with the formats (the form does that: `folder_requested`).
 """
 
 from __future__ import annotations
 
+import ntpath
 import os
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
@@ -29,8 +36,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from manager_ist import catalog, logic
-from manager_ist.ui import stage_picker, widgets
+from manager_ist import catalog, folders, logic, step_formats
+from manager_ist.ui import stage_picker, type_folders, widgets
 from manager_ist.ui.app import icon
 from manager_ist.ui.stage_picker import CHEVRON, HEADER, KIND, NOTE, REF, ROW_HEIGHT, EntryDelegate, header_item
 
@@ -39,6 +46,7 @@ if TYPE_CHECKING:
 
 DOCUMENTS = Qt.ItemDataRole.UserRole  # what a row carries besides its title: its documents and folders
 LOCATION = Qt.ItemDataRole.UserRole  # what a document item carries: the stored path (its text is for display)
+TYPE_STEP = Qt.ItemDataRole.UserRole + 6  # what a row made from a default step of the task type carries: its id
 FOLDERS = "תיקיות רוחביות"
 FOLDERS_NOTE = "לא נספרות בהתקדמות"
 NEW_STEP = "שלב חדש"
@@ -69,12 +77,18 @@ class StepsEditor(QWidget):
     """The steps of a task with their documents; see the module docstring."""
 
     changed = Signal()  # the user changed the steps or the documents of a step
+    folder_requested = Signal(int)  # "make the folder with the formats" of the step at this index of steps()
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.touched = False  # True once the user has changed the list by hand
         self.status_kind = "not_started"  # a task without steps has binary progress: it follows the status
         self.folders_open = False  # the group of cross-cutting folders starts folded
+        # What the form tells about the default steps of the task types (see the module docstring):
+        self.type_rows: dict[int, dict] = {}  # every default step of every type by id (`Repo.type_step_rows`)
+        self.offered: list[dict] = []  # the default steps of the chosen type, in order
+        self.task_folder: Callable[[], str] = lambda: ""  # the folder of the task as the form has it now
+        self.workspace_folder = ""  # the workspace folder: the formats library lies in it
 
         heading = QLabel("שלבי ביצוע")
         heading.setObjectName("subheading")
@@ -156,8 +170,8 @@ class StepsEditor(QWidget):
     # ------------------------------------------------------------------------------------------------ the rows
 
     def steps(self) -> list[dict]:
-        """[{"title", "done", "documents", "kind", "ref"}] in display order: the steps, then the cross-cutting folders
-        (blank titles left out)."""
+        """[{"title", "done", "documents", "kind", "ref"}] in display order: the steps, then the cross-cutting
+        folders (blank titles left out). A step made from a default step of the type also has "type_step_id"."""
         out = []
         for item in self._rows():
             if item.text().strip():
@@ -165,6 +179,8 @@ class StepsEditor(QWidget):
                 done = kind == "step" and item.checkState() == Qt.CheckState.Checked
                 out.append({"title": item.text().strip(), "done": done, "documents": self._documents_of(item),
                             "kind": kind, "ref": item.data(REF) or ""})  # fmt: skip
+                if item.data(TYPE_STEP) is not None:
+                    out[-1]["type_step_id"] = item.data(TYPE_STEP)
         return out
 
     def refs(self) -> set[str]:
@@ -178,8 +194,10 @@ class StepsEditor(QWidget):
         folders = [step for step in steps if step.get("kind") == "folder"]
         for step in steps:
             if step.get("kind") != "folder":
-                self.list.addItem(self._item(step["title"], step.get("done", False), step.get("documents", []),
-                                             "step", step.get("ref", "")))  # fmt: skip
+                item = self._item(step["title"], step.get("done", False), step.get("documents", []),
+                                  "step", step.get("ref", ""))  # fmt: skip
+                item.setData(TYPE_STEP, step.get("type_step_id"))
+                self.list.addItem(item)
         if folders:
             self.list.addItem(header_item(FOLDERS))
         for step in folders:
@@ -194,20 +212,50 @@ class StepsEditor(QWidget):
 
     def set_catalog(self, key: str) -> None:
         """The guide of the chosen task type ("" = none). Without one "התאמת שלבים" is greyed (it stays in its place)
-        and copying the default steps is open; with one it is the other way round."""
+        unless the type has suggested default steps (`set_offered`), and copying the default steps is open; with a
+        guide it is the other way round."""
         self.catalog_key = key
-        self.pick_button.setEnabled(bool(key))
-        self.pick_button.setToolTip("בחירת השלבים והתיקיות של המשימה מהמדריך של סוג המשימה" if key
-                                    else "זמין לסוג משימה עם מדריך שלבים, למשל ניהול פרויקט")  # fmt: skip
         self.copy_action.setEnabled(not key)
+        self._update_pick_button()
 
-    def append_missing(self, titles: list[str]) -> None:
-        """Adds the titles that are not among the steps yet (the default steps of the task type)."""
-        have = {logic.norm(step["title"]) for step in self.steps() if step["kind"] == "step"}
-        new = [title for title in titles if logic.norm(title) not in have]
-        for title in new:
-            self.list.insertItem(self._block("step")[1], self._item(title, False, [], "step", ""))
-        if new:
+    def set_offered(self, rows: list[dict]) -> None:
+        """The default steps of the chosen task type (`Repo.type_step_rows`), in order: "התאמת שלבים" of a type without
+        a guide offers them when some are suggested."""
+        self.offered = rows
+        self._update_pick_button()
+
+    def _update_pick_button(self) -> None:
+        suggested = any(row["mode"] == "suggested" for row in self.offered)
+        self.pick_button.setEnabled(bool(self.catalog_key) or suggested)
+        self.pick_button.setToolTip(
+            "בחירת השלבים והתיקיות של המשימה מהמדריך של סוג המשימה" if self.catalog_key
+            else "בחירת שלבי ברירת המחדל של סוג המשימה שיהיו במשימה" if suggested
+            else "זמין לסוג משימה עם מדריך שלבים, למשל ניהול פרויקט, או עם שלבי ברירת מחדל מוצעים"
+        )  # fmt: skip
+
+    def append_missing(self, rows: list[dict]) -> None:
+        """Adds the default steps of the task type (rows of `Repo.type_step_rows`) that the task does not have yet,
+        by the step they were made from or by the same title."""
+        steps = [step for step in self.steps() if step["kind"] == "step"]
+        ids = {step.get("type_step_id") for step in steps}
+        titles = {logic.norm(step["title"]) for step in steps}
+        self.add_type_steps([row for row in rows if row["id"] not in ids and logic.norm(row["title"]) not in titles])
+
+    def add_type_steps(self, rows: list[dict]) -> None:
+        """Adds default steps of the task type (rows of `Repo.type_step_rows`, in `self.offered`), each in its place
+        among the steps made from the same type: after the last one that comes before it in the type, else before the
+        first one that comes after it, else at the end. A step typed by hand keeps its place."""
+        order = {row["id"]: number for number, row in enumerate(self.offered)}
+        for row in rows:
+            first, end = self._block("step")
+            made = [(at, order[self.list.item(at).data(TYPE_STEP)]) for at in range(first, end)
+                    if self.list.item(at).data(TYPE_STEP) in order]  # fmt: skip
+            before = [at for at, number in made if number < order[row["id"]]]
+            after = [at for at, number in made if number > order[row["id"]]]
+            item = self._item(row["title"], False, [], "step", "")
+            item.setData(TYPE_STEP, row["id"])
+            self.list.insertItem(before[-1] + 1 if before else after[0] if after else end, item)
+        if rows:
             self._edited()
 
     def add_entries(self, entries: list[catalog.Entry]) -> list[QListWidgetItem]:
@@ -252,6 +300,9 @@ class StepsEditor(QWidget):
         """Opens "התאמת שלבים": what is ticked there is what the task has. What was unticked leaves the task after a
         question (answered "no": nothing changes); what was ticked anew is added where the guide puts it."""
         self.commit_edit()
+        if not self.catalog_key:
+            self._pick_type_steps()
+            return
         chosen = stage_picker.choose(self, self.catalog_key, self.refs())
         if chosen is None:
             return
@@ -264,6 +315,22 @@ class StepsEditor(QWidget):
             self._take(leaving)
         present = self.refs()
         self.add_entries([entry for entry in chosen if catalog.reference(self.catalog_key, entry) not in present])
+
+    def _pick_type_steps(self) -> None:
+        """"התאמת שלבים" of a type without a guide: what is ticked is what the task has of the default steps of its
+        type. What was unticked leaves the task after a question; what was ticked anew is added."""
+        present = {item.data(TYPE_STEP) for item in self._rows()} - {None}
+        chosen = stage_picker.choose_type_steps(self, self.offered, present)
+        if chosen is None:
+            return
+        wanted = {row["id"] for row in chosen}
+        mine = {row["id"] for row in self.offered}
+        leaving = [item for item in self._rows() if item.data(TYPE_STEP) in mine - wanted]
+        if leaving:
+            if not self._confirm_removal(leaving):
+                return
+            self._take(leaving)
+        self.add_type_steps([row for row in chosen if row["id"] not in present])
 
     def remove(self) -> None:
         """Takes the selected step or folder out of the task, after a question."""
@@ -377,8 +444,9 @@ class StepsEditor(QWidget):
             self.toggle_folders()
 
     def steps_menu(self, item: QListWidgetItem | None) -> QMenu:
-        """The menu of the right mouse button on a row: rename, move within its kind, remove, and copying the default
-        steps of the type (greyed for a type with a guide; below the rows it is offered only when it works)."""
+        """The menu of the right mouse button on a row: rename, move within its kind, remove, for a step made from a
+        default step of the type what hangs on it (`_type_actions`), and copying the default steps of the type (greyed
+        for a type with a guide; below the rows it is offered only when it works)."""
         menu = QMenu(self)
         on_row = item is not None and item.data(KIND) != HEADER
         if not on_row and not self.copy_action.isEnabled():
@@ -398,8 +466,39 @@ class StepsEditor(QWidget):
                 action.triggered.connect(slot)
             menu.insertSeparator(menu.actions()[-1])
             menu.addSeparator()
+            if self._type_actions(menu, item):
+                menu.addSeparator()
         menu.addAction(self.copy_action)
         return menu
+
+    def _type_actions(self, menu: QMenu, item: QListWidgetItem) -> bool:
+        """For a step made from a default step of the task type that has a folder name or formats: opens its folder
+        (when it is linked inside the folder of the task), opens a format (one action, or a list of them) and makes
+        its folder with the formats (`folder_requested`). Only what applies is added; True when something was."""
+        row = self.type_rows.get(item.data(TYPE_STEP))
+        if row is None or item.data(KIND) != "step" or not item.text().strip():
+            return False
+        before = len(menu.actions())
+        folder = type_folders.linked_folder(self._documents_of(item), row, self.task_folder())
+        if folder:
+            menu.addAction(icon("folder-open"), "פתיחת התיקייה").triggered.connect(
+                lambda: widgets.open_folder_in_explorer(self, folder)
+            )
+        files = [(ntpath.basename(f["rel_path"]), step_formats.format_path(self.workspace_folder, f["rel_path"]))
+                 for f in row["formats"]]  # fmt: skip
+        files = [(name, path) for name, path in files if path]
+        if len(files) == 1:
+            menu.addAction(icon("file"), "פתיחת הקובץ").triggered.connect(lambda: widgets.open_file(self, files[0][1]))
+        elif files:
+            submenu = menu.addMenu(icon("file"), "פתיחת קובץ")
+            for name, path in files:
+                submenu.addAction(widgets.ltr(name)).triggered.connect(lambda _c=False, p=path: widgets.open_file(self, p))
+        if folders.type_step_folder(row):
+            index = [r for r in self._rows() if r.text().strip()].index(item)
+            menu.addAction(icon("folder-plus"), "יצירת תיקייה עם הפורמטים...").triggered.connect(
+                lambda: self.folder_requested.emit(index)
+            )
+        return len(menu.actions()) > before
 
     def documents_menu(self, item: QListWidgetItem | None) -> QMenu:
         """The menu of the right mouse button on a document: open its folder, or unlink it."""

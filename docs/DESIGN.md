@@ -67,7 +67,9 @@ manager_ist/
   ui/task_dialog.py           TaskDialog (add / edit): form + tabs on one side, the steps with their documents always visible beside it
   ui/folders_dialog.py        FoldersDialog: the preview shown before the folders of a task are made (section 10)
   ui/steps_editor.py          StepsEditor: the steps of the dialog (folders group, menu of the right button, documents)
-  ui/stage_picker.py          StagePicker ("התאמת שלבים": ticked = in the task); the delegate that draws "?" on a row
+  ui/stage_picker.py          StagePicker ("התאמת שלבים": ticked = in the task); the delegate that draws "?" on a row; TypeStepPicker (the same for the default steps of a type)
+  ui/settings_steps.py        the section "שלבי ברירת מחדל": the steps of a task type, their mode, folder name and formats (section 10)
+  ui/type_folders.py          the question about the folders of the steps of a type, and its answer for `folders.plan_type_steps` (section 10)
   ui/settings_page.py         SettingsPage (13 sections, behind an optional password lock screen)
   ui/settings_org.py          the section "מבנה ארגוני ומשתמשים": the tree of units, the people with unit, role and code (section 11)
   ui/login_dialog.py          the login window, "שכחתי את הקוד", the window of the recovery key, `log_in(workspace, parent)` (section 11)
@@ -742,7 +744,7 @@ unless switched off: the three preferences live in workspace.json (`today_enable
 override `me_id`. A `me_id` that names a person who no longer exists simply matches no task.
 
 **Steps of a task type with folders and formats (owner's request of 2026-12-13, section 4 of `docs/OWNER_REQUESTS.md`;
-`step_formats.py`, `folders.plan_type_steps`, and the `type_step_*` methods of the repository; the screens come later).**
+`step_formats.py`, `folders.plan_type_steps`, and the `type_step_*` methods of the repository; the screens are described below).**
 A default step of a task type has a `mode` (`auto`: every new task of the type gets it, as before; `suggested`: it is only offered
 and the user picks), a `folder_name` ("" = none; at most 60 letters, a name Windows can use, otherwise a UserError) and attached
 formats: files and folders chosen on the owner's PC, which `step_formats.attach` COPIES into
@@ -771,6 +773,51 @@ library), `look()` shows the preview (`adds` are the files that would be added, 
 over the limits comes back in `Outcome.refused` as `name (reason)` and the rest is still copied; a file whose path would pass 259
 characters is an `error` of its item. A path from the database that is not a clean relative one (`logic.relative_path`: no
 drive, no root, no `..`, no `:`) is refused the same way and never read. These folders get no explanation file.
+
+**The screens of the type builder (`ui/settings_steps.py`, `ui/stage_picker.py`, `ui/type_folders.py`, the steps editor and the
+task dialog).**
+- *Settings, "שלבי ברירת מחדל" (`settings_steps.StepsSection`; it replaces the old class of `settings_lists.py`, the page still has
+  13 sections).* A chooser of the active task types, ending with "סוג חדש..." (`repo.add_item("task_type", name)`), a table
+  (number, step, "הוספה למשימה" = אוטומטי / מוצע, folder name, number of formats) and under it the formats of the selected
+  step. Every edit saves the whole list with `repo.set_type_step_rows`, which keeps the id of a step that is renamed or moved
+  (so its formats and the links of existing tasks stay); a blank title is a UserError. Removing a step asks first. "הוספת
+  פורמט..." (file / folder) picks with the native dialog, runs `step_formats.attach` in a worker thread (`widgets.run_and_wait`)
+  and writes the row (`repo.add_step_format`) on the GUI thread; "הסרת פורמט" asks first and removes the row only ("רק
+  הקישור ייעלם, הקובץ בתיקיית הפורמטים לא יימחק"). A format is opened with `step_formats.format_path` (a path that is not a
+  clean relative one is refused with a message) through `widgets.open_file` / `widgets.open_folder_in_explorer`.
+- *Picking the steps (`stage_picker.TypeStepPicker`, `choose_type_steps(parent, offered, present)`).* One window for the types
+  without a guide, in two groups ("שלבים אוטומטיים", "שלבים מוצעים"); a step is ticked when it is in the task already or, in a
+  new task, when it is automatic. The result is the ticked rows in the order of the type. The button "התאמת שלבים" of the steps
+  editor stays where it was and is enabled when the type has a guide OR any suggested step (`StepsEditor.set_offered`);
+  the guide flow is untouched. `StepsEditor.add_type_steps(rows)` puts a picked step after the last present step that
+  comes before it in the type, otherwise before the first that comes after it, otherwise at the end of the steps of the
+  type; steps typed by hand keep their place. The step dict carries `type_step_id` (item data `TYPE_STEP`) to `save_task`;
+  `steps()` and `set_steps` copy it and nothing else is rebuilt from a fixed list of keys. `append_missing(rows)` takes
+  type-step rows now (a step already there is recognised by `type_step_id` or by its normalised title) and the menu item
+  "העתק שלבי ברירת מחדל" copies only the AUTOMATIC ones.
+- *The folder question (`type_folders.py`, `TaskDialog._make_type_folders`).* Asked ONLY when a NEW task has a folder in its field
+  and a step that has a folder name or formats (`type_folders.owners`), and not for a step whose folder is linked already
+  (`linked_folder`: a document of the step is a folder directly inside the task folder with the offered name; stored text
+  only, nothing is looked up on the disk). With no task folder the program says nothing when the task is created; the menu
+  item "יצירת תיקייה עם הפורמטים..." of one step explains that the task needs a folder. The text is "ליצור תיקייה בנושא זה עם
+  הפורמטים והדוגמאות המוכנים?" (plural for several steps, which are listed with the name of the folder) with "תצוגה
+  מקדימה", "שינוי שם התיקייה..." (`widgets.ask_text`, the name goes through `logic.safe_folder_name`) and "לא עכשיו"; Esc is
+  "לא עכשיו" and the task is saved with no folders. The preview and the creation are the old ones
+  (`folders_dialog.review`, `folders.plan_type_steps`, the worker thread of `_review_and_create`), shared with the
+  checkbox flow; "חזרה לעריכה" in the preview keeps the dialog open. Order in `_save`: the checkbox flow, the choice of
+  the task's location, then this question, then `save_task`; so the question sees the final folder and the final steps.
+  The folder made is linked to its step like any other (`StepsEditor.link`).
+- *Decision: the old `folders.plan()` skips the steps of the type that have their own folder.* A step dict with a true
+  `own_folder` gets no numbered folder from `plan()` (it keeps its number, so the numbers and indexes of the others do not
+  move). The dialog sets it for the steps `type_folders.owners` returns, so a task with the checkbox "יצירת תיקיות לפרויקט
+  ולכל שלב" and a step with its own folder does not get the same files twice, in a numbered folder and in the step's folder;
+  the step's folder is made by the question that follows.
+- *Opening files (`widgets.open_file(parent, path)`).* Same worker-thread status check as `open_folder_in_explorer` (both are
+  `_open`): a file is opened by its default program (`os.startfile`), a folder is shown in Explorer, and a missing path, no
+  permission and an unreachable server have their own messages. A program or a script (`_PROGRAMS`: .exe .com .scr .msi .bat
+  .cmd .ps1 .vbs .vbe .js .jse .wsf .hta .lnk .jar .reg .cpl .dll) is NEVER started: its folder is shown instead. The same
+  file is offered in the menu of a step ("פתיחת הקובץ", "פתיחת התיקייה") and in the formats list of the settings. No new
+  process-spawning code (`packaging/build_check.py` still passes).
 ## 11. Organisation, users and login (`org.py`, `ui/login_dialog.py`, `ui/settings_org.py`)
 
 **What it is, and what it is not.** A tree of units (any depth; the owner's words: branch, section, team) and people placed in it

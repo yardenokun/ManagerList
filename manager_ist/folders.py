@@ -221,7 +221,9 @@ def plan(project_folder: str, steps: list[dict], type_name: str, library: str) -
     A step chosen from a guide gets its explanation file and takes formats from the canonical folder of its entry in
     the library, under the task type of ITS OWN guide (a renamed task type loses nothing), even when it was renamed.
     A step typed by hand takes formats from "<library>\\<type_name>\\<its title without the leading number>", so
-    renumbering never changes the folder it reads; `type_name` is the live name of the task type. Raises
+    renumbering never changes the folder it reads; `type_name` is the live name of the task type. A step with a true
+    "own_folder" (one made from a default step of its task type that has a folder name or formats: plan_type_steps
+    makes its folder) gets no item here, so that its formats are not copied twice; it still takes its number. Raises
     ValueError (Hebrew) when `project_folder` is blank or not a full path. The only disk access is the stat of each
     linked folder, which tells a folder from a file: call it in a worker thread, with look() and create()."""
     path = _project_path(project_folder)
@@ -229,6 +231,8 @@ def plan(project_folder: str, steps: list[dict], type_name: str, library: str) -
     linked_folders = [_linked_folder(path, step) for step in steps]
     numbers = number_steps(steps, linked_folders)
     for index, (step, number, linked) in enumerate(zip(steps, numbers, linked_folders, strict=True)):
+        if step.get("own_folder"):
+            continue
         ref = step.get("ref", "")
         found = catalog.entry(ref)
         folder = step.get("kind", "step") == "folder"

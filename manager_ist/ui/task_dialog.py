@@ -4,7 +4,10 @@ What may be saved is decided by Repo.save_task; the dialog shows its UserError u
 dialog's own logic is convenience only: the fields the owner made required (REQUIRED), defaults, fields that fill
 themselves in, and the steps list with the documents of each step. The form is on one side and the steps are always
 visible beside it, with a splitter between them that can be dragged. A new task starts with the steps of its type:
-the stages of its guide, or the default steps set in the settings.
+the stages of its guide, or the automatic default steps set in the settings (the suggested ones are picked in "התאמת
+שלבים"). On saving a NEW task that has a folder, a step of the type with a folder name or formats gets the question
+about making its folder with the ready formats (`type_folders`, `_make_type_folders`); the menu of a step asks the
+same for an existing task.
 
 The form, in the owner's order. Always visible (`_essentials`): the name, the type, the subject, the subtopic, the
 responsible person, the due date (תג"ב), the priority, the status and the folder. In tabs below it: the description
@@ -45,7 +48,7 @@ from PySide6.QtWidgets import (
 
 from manager_ist import catalog, folders, formats, logic
 from manager_ist.repo import UserError
-from manager_ist.ui import folders_dialog, widgets
+from manager_ist.ui import folders_dialog, type_folders, widgets
 from manager_ist.ui.app import COLORS, DEADLINE_COLORS, icon
 from manager_ist.ui.settings_lists import make_tool_button
 from manager_ist.ui.steps_editor import ROW_HEIGHT, StepsEditor, guide_steps
@@ -103,16 +106,16 @@ def _required_text(label: str) -> str:
     return f'{html.escape(label)} <span style="color:{COLORS["danger"]}">*</span>'
 
 
-def _inspect(workspace_folder, project: str, steps: list[dict], type_name: str) -> tuple[list, list, str]:
+def _inspect(workspace_folder, plan, *args) -> tuple[list, list, str]:
     """Worker thread: the formats library (made with its starter files the first time), the folders that would be
-    made for the task, what is on disk already, and the text of the library's failure ("" when it was made or was
-    there)."""
+    made for the task (`plan(*args, library)`: folders.plan or folders.plan_type_steps), what is on disk already, and
+    the text of the library's failure ("" when it was made or was there)."""
     failure = ""
     try:
         library = formats.ensure_library(workspace_folder)
     except OSError as exc:  # a workspace that cannot be written to: the folders are made without ready formats
         library, failure = formats.library_dir(workspace_folder), str(exc) or type(exc).__name__
-    items = folders.plan(project, steps, type_name, str(library))
+    items = plan(*args, str(library))
     return items, folders.look(items), failure
 
 
@@ -239,6 +242,10 @@ class TaskDialog(QDialog):
         self.description = _text_box(70)
         self.steps = StepsEditor()
         self.steps.copy_action.triggered.connect(self._copy_default_steps)
+        self.steps.folder_requested.connect(self._type_folder_for)
+        self.steps.type_rows = {row["id"]: row for type_id in self._types for row in self.repo.type_step_rows(type_id)}
+        self.steps.task_folder = lambda: self.folder.text().strip()
+        self.steps.workspace_folder = self.ctx.workspace.folder
         self.due_note = QLabel()
         self.due_note.setObjectName("muted")
         for combo in self.combos.values():
@@ -626,16 +633,18 @@ class TaskDialog(QDialog):
         start, due = self.dates["start_date"].date_iso(), self.dates["current_due"].date_iso()
         return f"שימו לב: {logic.DUE_LABEL} קודם לתאריך ההתחלה" if start and due and due < start else ""
 
-    def _type_steps(self) -> list[str]:
-        type_id = self.combos["type_id"].currentData()
-        return self.repo.type_steps(type_id) if type_id is not None else []
+    def _automatic_steps(self) -> list[dict]:
+        """The default steps of the chosen type that every new task gets (the suggested ones are only offered)."""
+        return [row for row in self.steps.offered if row["mode"] == "auto"]
 
     def _auto_steps(self) -> None:
         """A new task with an untouched step list gets the steps of its type: the stages of its guide, or the
-        default steps set in the settings."""
+        automatic default steps set in the settings (each knows the default step it was made from)."""
         if not self.steps.touched:
             key = self.steps.catalog_key
-            self.steps.set_steps(guide_steps(key) if key else [{"title": title} for title in self._type_steps()])
+            self.steps.set_steps(guide_steps(key) if key else [
+                {"title": row["title"], "type_step_id": row["id"]} for row in self._automatic_steps()
+            ])  # fmt: skip
 
     def _type_changed(self) -> None:
         self._update_open_button()
@@ -651,17 +660,22 @@ class TaskDialog(QDialog):
 
     def _show_catalog(self) -> None:
         """A type with a guide offers its stages and folders ("התאמת שלבים"); the others their default steps (in the
-        menu of the steps)."""
-        self.steps.set_catalog(self._types.get(self.combos["type_id"].currentData(), {}).get("catalog", ""))
+        menu of the steps, and "התאמת שלבים" too when some of them are only suggested)."""
+        type_id = self.combos["type_id"].currentData()
+        self.steps.set_catalog(self._types.get(type_id, {}).get("catalog", ""))
+        self.steps.set_offered(self.repo.type_step_rows(type_id) if type_id is not None else [])
 
     def _copy_default_steps(self) -> None:
-        """From the menu of the steps: adds the type's default steps that the task does not have yet."""
+        """From the menu of the steps: adds the automatic default steps of the type that the task does not have yet."""
         if self.combos["type_id"].currentData() is None:
             widgets.say(self, "יש לבחור סוג משימה כדי להעתיק את שלבי ברירת המחדל שלו")
-        elif not self._type_steps():
-            widgets.say(self, "לסוג המשימה שנבחר אין שלבי ברירת מחדל. אפשר להגדיר אותם בהגדרות")
+        elif not self._automatic_steps():
+            if self.steps.offered:  # only suggested ones: they are ticked in "התאמת שלבים"
+                widgets.say(self, 'כל שלבי ברירת המחדל של סוג המשימה מוצעים בלבד. אפשר לבחור אותם ב"התאמת שלבים"')
+            else:
+                widgets.say(self, "לסוג המשימה שנבחר אין שלבי ברירת מחדל. אפשר להגדיר אותם בהגדרות")
         else:
-            self.steps.append_missing(self._type_steps())
+            self.steps.append_missing(self._automatic_steps())
 
     def _browse(self) -> None:
         path = widgets.pick_folder(self, "בחירת תיקייה משויכת", self.folder.text().strip() or None)
@@ -734,11 +748,40 @@ class TaskDialog(QDialog):
                 return False
             project = os.path.join(parent, name)
         type_name = self._types.get(data["type_id"], {}).get("name", "")
+        own = {index for index, _row in type_folders.owners(steps, self.steps.type_rows)}  # asked about on their own
+        planned = [{**step, "own_folder": index in own} for index, step in enumerate(steps)]
+        return self._review_and_create(project, folders.plan, (project, planned, type_name), lambda index: index)
+
+    def _make_type_folders(self, picks: list[tuple[int, dict]]) -> bool:
+        """The question about the folders of steps made from default steps of the task type, then the same preview
+        and creation as for the numbered folders. `picks` is (index in the steps, default step), the task has a
+        folder. False = stay in the form; True = go on (made, or not now)."""
+        asked = type_folders.ask(self, picks)
+        if asked is None:
+            return True
+        project = self.folder.text().strip()
+        return self._review_and_create(
+            project, folders.plan_type_steps, (project, asked), lambda number: picks[number][0]
+        )
+
+    def _type_folder_for(self, index: int) -> None:
+        """From the menu of a step: makes its folder with its formats now. The task needs a folder first."""
+        if not self.folder.text().strip():
+            widgets.say(self, "כדי ליצור תיקייה עם הפורמטים צריכה להיות תיקייה למשימה. אפשר לבחור או ליצור אותה "
+                              "מתחת לשם המשימה, ואז לנסות שוב")  # fmt: skip
+            return
+        row = self.steps.type_rows.get(self.steps.steps()[index].get("type_step_id"))
+        if row is not None:
+            self._make_type_folders([(index, row)])
+
+    def _review_and_create(self, project: str, plan, args: tuple, step_at) -> bool:
+        """Shows what `plan(*args, library)` would make in `project` (the folders and the formats that come into
+        them), makes what the user ticks, and links each folder to its step (`step_at(item index)` = index in the
+        steps). False = stay in the form (the user went back, or something could not be made: the next try makes
+        only what is still missing)."""
         where = widgets.path_text(project)
         try:
-            items, looks, failure = widgets.run_and_wait(
-                self, _inspect, self.ctx.workspace.folder, project, steps, type_name
-            )
+            items, looks, failure = widgets.run_and_wait(self, _inspect, self.ctx.workspace.folder, plan, *args)
         except ValueError as reason:  # folders.plan: the Hebrew reason is what the user needs
             widgets.error(self, f"לא ניתן להכין את התיקיות.\n{reason}\n\n{where}")
             return False
@@ -758,7 +801,7 @@ class TaskDialog(QDialog):
             if outcome.ready and outcome.index < 0:
                 self.folder.setText(project)
             elif outcome.ready:
-                self.steps.link(outcome.index, [outcome.path])  # a folder that exists is linked even if a file failed
+                self.steps.link(step_at(outcome.index), [outcome.path])  # linked even if a file of it failed
         if failed := [outcome for outcome in outcomes if outcome.error]:
             if any(outcome.ready for outcome in outcomes):
                 text = "לא הכול נוצר. מה שנוצר קושר למשימה, ובלחיצה נוספת על שמירה ייווצר רק החסר.\n"
@@ -829,6 +872,11 @@ class TaskDialog(QDialog):
             self.folder.setFocus()
             return
         data, participants, steps = self._collect()  # the question may have linked a folder and its steps
+        picks = type_folders.candidates(steps, self.steps.type_rows, data["folder"]) if self.task_id is None else []
+        if picks and data["folder"].strip() and data["title"].strip():  # no folder: nothing is asked
+            if not self._make_type_folders(picks):
+                return
+            data, participants, steps = self._collect()  # the folders are linked in the form now
         try:
             task_id = self.repo.save_task(data, participants, steps)
         except UserError as error:

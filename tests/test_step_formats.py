@@ -699,3 +699,13 @@ def test_hebrew_and_unusual_names_make_the_whole_way(workspace, tmp_path):
     outcomes = folders.create(items, {-1, 0})
     assert all(o.ready and o.error == "" and o.refused == () for o in outcomes)
     assert (tmp_path / "משימה ✓" / "תיקייה ✓" / "תיקיית דוגמאות ✓" / "תת - תיקייה" / "קובץ (1) – עותק.docx").read_bytes() == b"x"
+
+
+def test_a_step_with_its_own_folder_gets_no_numbered_folder_but_keeps_its_number(tmp_path):
+    """The numbered folders of the checkbox leave out a step that asks for its folder itself, so that the formats of
+    that step are not copied twice; the numbers of the others are what they would be."""
+    steps = [{"title": "א"}, {"title": "ב", "own_folder": True}, {"title": "ג"}, {"title": "ד", "own_folder": False}]
+    items = folders.plan(str(tmp_path / "משימה"), steps, "סוג", "")
+    assert [(item.kind, item.index, item.name) for item in items] == [
+        ("project", -1, "משימה"), ("step", 0, "01_א"), ("step", 2, "03_ג"), ("step", 3, "04_ד"),
+    ]

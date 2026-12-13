@@ -298,19 +298,21 @@ def choose(parent, text: str, buttons: list[str], default: int = 0) -> int | Non
     return made.index(box.clickedButton()) if box.clickedButton() in made else None
 
 
-def ask_text(parent, title: str, label: str) -> str | None:
-    """Small box asking for one line of text. Returns it stripped, or None when cancelled (OK needs some text)."""
+def ask_text(parent, title: str, label: str, text: str = "") -> str | None:
+    """Small box asking for one line of text, which starts as `text`. Returns it stripped, or None when cancelled
+    (OK needs some text)."""
     box = QInputDialog(parent)
     box.setWindowTitle(title)
     box.setLabelText(label)
+    box.setTextValue(text)
     box.setOkButtonText("אישור")
     box.setCancelButtonText("ביטול")
     box.setWindowFlags(box.windowFlags() | Qt.WindowType.WindowMinMaxButtonsHint)
     box.setMinimumWidth(360)
     ok = box.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok)
     ok.setObjectName("primary")
-    ok.setEnabled(False)
-    box.textValueChanged.connect(lambda text: ok.setEnabled(bool(text.strip())))
+    ok.setEnabled(bool(text.strip()))
+    box.textValueChanged.connect(lambda value: ok.setEnabled(bool(value.strip())))
     if box.exec() != QDialog.DialogCode.Accepted:
         return None
     return box.textValue().strip() or None
@@ -550,6 +552,23 @@ def open_folder_in_explorer(parent, path: str) -> None:
     A path that cannot be opened gets a Hebrew message that tells the three causes apart (no permission, not found,
     the server or drive unavailable); any other failure is shown with its technical text; one that does not answer
     within 8 seconds gets a "still working" message and is not opened later. Nothing here raises."""
+    _open(parent, path, itself=False)
+
+
+def open_file(parent, path: str) -> None:
+    """Like `open_folder_in_explorer`, but a file is opened itself, with the program Windows has chosen for it (a
+    folder is shown in Explorer). Only for the copies of ready formats, which the program keeps in its own library:
+    a program or a script (`_PROGRAMS`) is never started, its folder is shown instead."""
+    _open(parent, path, itself=True)
+
+
+_PROGRAMS = (
+    ".exe", ".com", ".scr", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".hta", ".lnk",
+    ".jar", ".reg", ".cpl", ".dll",
+)  # what opening a file must never start
+
+
+def _open(parent, path: str, itself: bool) -> None:
     timer = QTimer(parent)
     timer.setSingleShot(True)
     gave_up = False
@@ -567,11 +586,13 @@ def open_folder_in_explorer(parent, path: str) -> None:
         if status in _OPEN_FAILURES:
             error(parent, _OPEN_FAILURES[status].format(path=ltr(path)))
         else:
-            folder = os.path.dirname(os.path.normpath(path)) if status == "file" else os.path.normpath(path)
+            target = os.path.normpath(path)
+            if status == "file" and not (itself and not target.lower().endswith(_PROGRAMS)):
+                target = os.path.dirname(target)  # a document: the folder that holds it
             try:
-                os.startfile(folder)  # noqa: S606 - a folder the user chose (or the one holding their document)
+                os.startfile(target)  # noqa: S606 - a folder the user chose, or a document of the formats library
             except OSError as exc:
-                error(parent, f"לא ניתן לפתוח את התיקייה:\n{ltr(folder)}", details=str(exc))
+                error(parent, f"לא ניתן לפתוח את התיקייה:\n{ltr(target)}", details=str(exc))
 
     def on_error(exc: Exception) -> None:
         timer.stop()

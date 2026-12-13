@@ -430,12 +430,12 @@ def test_the_preview_says_visibly_why_no_formats_are_offered(ctx, qtbot, dialogs
 
 def test_inspect_gives_the_text_of_a_library_failure_and_nothing_when_there_was_none(tmp_path, monkeypatch):
     project = str(tmp_path / "פרויקט")
-    items, looks, failure = task_dialog._inspect(str(tmp_path), project, [], "")
+    items, looks, failure = task_dialog._inspect(str(tmp_path), folders.plan, project, [], "")
     assert failure == "" and len(items) == len(looks) == 1 and (tmp_path / formats.LIBRARY_NAME).is_dir()
     refuse_the_library(monkeypatch, PermissionError(5, "Access is denied"))
-    assert task_dialog._inspect(str(tmp_path), project, [], "")[2] == "[Errno 5] Access is denied"
+    assert task_dialog._inspect(str(tmp_path), folders.plan, project, [], "")[2] == "[Errno 5] Access is denied"
     refuse_the_library(monkeypatch, OSError())  # an error without text must still count as a failure
-    assert task_dialog._inspect(str(tmp_path), project, [], "")[2] == "OSError"
+    assert task_dialog._inspect(str(tmp_path), folders.plan, project, [], "")[2] == "OSError"
 
 
 def test_the_disk_is_not_touched_until_the_preview_is_confirmed(ctx, qtbot, dialogs, preview, base, monkeypatch):
