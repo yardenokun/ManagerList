@@ -149,7 +149,7 @@ folders is confirmed, the project folders the user points at (section 10).
   what a behaviour heuristic sees), UPX or any packer (it raises detections), a code-signing certificate (none available; it is the
   usual real fix and the owner's to buy), and uploading anything to an online scanner.
 
-## 3. Database (`db.py`, user_version = 5, application_id = 0x52444D31)
+## 3. Database (`db.py`, user_version = 6, application_id = 0x52444D31)
 Pragmas on every connection: `foreign_keys=ON`, `journal_mode=DELETE` (no -wal files: friendlier to cloud/network
 folders), `synchronous=FULL`, `busy_timeout=5000`. Connections are used on the GUI thread only. Dates are ISO
 `YYYY-MM-DD` text guarded by `CHECK(x IS NULL OR date(x) IS x)`; timestamps `YYYY-MM-DDTHH:MM:SS` local time text.
@@ -163,11 +163,25 @@ setting(key TEXT PRIMARY KEY, value TEXT NOT NULL)                 -- workspace_
 -- archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)), CHECK(trim(name) <> '')
 subject, task_type, priority                                     -- (+ the extras below)
 task_type   (+ catalog TEXT NOT NULL DEFAULT '')                 -- key of a built-in catalog (catalog.CATALOGS), '' = none
-status      (+ kind TEXT NOT NULL CHECK(kind IN (<logic.STATUS_KINDS>)))
+status      (+ kind TEXT NOT NULL CHECK(kind IN (<logic.STATUS_KINDS>)),
+              recurring INTEGER NOT NULL DEFAULT 0 CHECK(recurring IN (0,1)))  -- the status of a recurring task
 project     (+ folder TEXT NOT NULL DEFAULT '')   -- no longer used by the program (P1): the table stays, nothing reads or writes it
 subtopic    (+ subject_id INTEGER NOT NULL REFERENCES subject; UNIQUE(subject_id, name) instead of UNIQUE(name))
-person      (id, name NOT NULL UNIQUE, archived, sort)
-task_type_step(id, type_id REFERENCES task_type ON DELETE CASCADE, position INTEGER, title TEXT NOT NULL)
+person      (id, name NOT NULL UNIQUE, archived, sort,
+             issuer_rank INTEGER CHECK(issuer_rank IS NULL OR issuer_rank >= 1),  -- 1 = the most senior task giver, ties allowed
+             unit_id REFERENCES org_unit,        -- the unit of a user of the workspace (section 11)
+             role TEXT CHECK(role IS NULL OR (role IN ('branch_head','section_head','team_head','member') AND unit_id IS NOT NULL)),
+             code_hash TEXT NOT NULL DEFAULT '' CHECK(code_hash = '' OR role IS NOT NULL))  -- never the code itself
+org_unit    (id, parent_id REFERENCES org_unit, name TEXT COLLATE NOCASE NOT NULL, root_folder TEXT NOT NULL DEFAULT '',
+             sort INTEGER NOT NULL, UNIQUE(parent_id, name))      -- the local organisational tree
+person_task_order(person_id REFERENCES person ON DELETE CASCADE, task_id REFERENCES task ON DELETE CASCADE,
+             position INTEGER NOT NULL, PRIMARY KEY(person_id, task_id))  -- the order a person gave his tasks in his report
+task_type_step(id, type_id REFERENCES task_type ON DELETE CASCADE, position INTEGER, title TEXT NOT NULL,
+               mode TEXT NOT NULL DEFAULT 'auto' CHECK(mode IN ('auto','suggested')),  -- added to every task / only offered
+               folder_name TEXT NOT NULL DEFAULT '')           -- the folder the step may get in the folder of the task
+type_step_format(id, type_step_id REFERENCES task_type_step ON DELETE CASCADE, position INTEGER NOT NULL,
+               rel_path TEXT NOT NULL CHECK(trim(rel_path) <> ''), UNIQUE(type_step_id, rel_path))
+                                                               -- a file or folder copied into the formats folder of the workspace
 task(id INTEGER PRIMARY KEY, title TEXT NOT NULL CHECK(trim(title)<>''), description TEXT NOT NULL DEFAULT '',
      notes TEXT NOT NULL DEFAULT '', folder TEXT NOT NULL DEFAULT '',
      type_id, subject_id, subtopic_id, project_id,   -- notes, project_id and received_date are hidden (P1): never on the form,
@@ -179,13 +193,18 @@ task(id INTEGER PRIMARY KEY, title TEXT NOT NULL CHECK(trim(title)<>''), descrip
      priority_id           -- all nullable FKs
      status_id INTEGER NOT NULL REFERENCES status,
      received_date, start_date, original_due, current_due, completed_date,   -- nullable ISO dates
+     recurrence_every INTEGER CHECK(NULL OR 1..3650), recurrence_unit TEXT CHECK(NULL OR 'day','week','month'),
+                           -- a recurring task comes back every N days/weeks/months: both set, or neither;
+                           -- the program never advances it by itself ("למחזור הבא" is the user's button)
      created_at TEXT NOT NULL, updated_at TEXT NOT NULL, archived_at TEXT)
 task_person(task_id REFERENCES task ON DELETE CASCADE, person_id REFERENCES person, PRIMARY KEY(task_id, person_id))
                                                                    -- additional participants (not the responsible one)
 task_step(id, task_id REFERENCES task ON DELETE CASCADE, position INTEGER NOT NULL, title TEXT NOT NULL,
           done INTEGER NOT NULL DEFAULT 0 CHECK(done IN (0,1)),
           kind TEXT NOT NULL DEFAULT 'step' CHECK(kind IN ('step','folder') AND (kind = 'step' OR done = 0)),
-          ref TEXT NOT NULL DEFAULT '')                          -- catalog entry "<catalog>/<code>", '' = typed by hand
+          ref TEXT NOT NULL DEFAULT '',                          -- catalog entry "<catalog>/<code>", '' = typed by hand
+          due_date, done_date CHECK(done_date IS NULL OR done = 1),  -- nullable ISO dates; ticking sets done_date to today
+          type_step_id REFERENCES task_type_step ON DELETE SET NULL)  -- the step of the task type it was made from
 step_document(id, step_id REFERENCES task_step ON DELETE CASCADE, position INTEGER NOT NULL,
               path TEXT NOT NULL CHECK(trim(path) <> ''))        -- the documents and folders linked to a step
 ```
@@ -197,8 +216,9 @@ A `folder` row is a cross-cutting folder of a catalog (a place for documents, no
 the progress, not exported to Excel and cannot be ticked. `ref` only names the catalog entry; its explanation is read
 from `catalog.py` when it is shown (never stored), so a renamed step keeps its "?"; showing the "?" writes nothing (the folders box of section 10 does the writing).
 Create indexes only where a query needs them (task.status_id, task.current_due, task_step.task_id, step_document.step_id).
-**Defaults seeded into every new workspace (configuration, not data):** 6 statuses (טרם החל / ממתין לאישור / בתהליך /
-מעוכב / הושלם / בוטל with kinds not_started / waiting / in_progress / blocked / done / cancelled), 5 priorities (מיידי,
+**Defaults seeded into every new workspace (configuration, not data):** 7 statuses (טרם החל / ממתין לאישור / בתהליך /
+מעוכב / הושלם / בוטל with kinds not_started / waiting / in_progress / blocked / done / cancelled, and מחזורי: in_progress,
+recurring), 5 priorities (מיידי,
 גבוה, בינוני, נמוך, ללא דחיפות), the 12 task types of the owner's list (2026-12-13: משימה כללית, ניהול פרויקט,
 ניהול ניסויים, בחינה, ביקורת, רכש, מכרז, אחזקה, מנהלה, משימה אישית, תיעוד ודוחות, קביעת פגישה; this replaces the 10
 starter types of spec §14) with the 6 default steps for ניהול ניסויים; ניהול פרויקט carries the catalog `engineering_project`
@@ -216,7 +236,13 @@ changes); version 3 -> 4 added `task_type.catalog`, `task_step.kind` and `task_s
 step) and the type of each catalog at the end of the list, or, when a type of that name already exists, gives that type
 the catalog; version 4 -> 5 adds the types of the owner's list that the workspace lacks, at the end (no type is renamed,
 moved, un-archived or removed, so "תחזוקה" stays next to the new "אחזקה"), and attaches the engineering guide to
-ניהול פרויקט (a version-4 workspace's פרויקט הנדסי keeps its guide too: its tasks and their steps are untouched). An `_UPGRADES` entry is a list of SQL strings or `(sql, params)` tuples, so names are bound parameters. `open_workspace` upgrades an older database in place through
+ניהול פרויקט (a version-4 workspace's פרויקט הנדסי keeps its guide too: its tasks and their steps are untouched); version
+5 -> 6 (2026-12-13) adds every column and table above that section 3 marks as new: `status.recurring`, `task.recurrence_*`,
+`task_step.due_date/done_date/type_step_id`, `person.issuer_rank/unit_id/role/code_hash`, `task_type_step.mode/folder_name`
+and the tables `org_unit`, `person_task_order`, `type_step_format` (all nullable or defaulted, so every old row stays valid;
+`SCHEMA` and `_UPGRADES[6]` share the same constants, so they cannot drift apart), and adds the status מחזורי (in_progress,
+recurring) at the end of the list if the name is free. A workspace that this version has upgraded is refused by an older
+exe (the version check above). An `_UPGRADES` entry is a list of SQL strings or `(sql, params)` tuples, so names are bound parameters. `open_workspace` upgrades an older database in place through
 `db.upgrade(conn, before)`: `BEGIN IMMEDIATE` first (a locked or write-protected file fails here, before anything is
 copied), the version is read inside that lock (an instance that lost a race finds the work done), then `before(version)`
 makes the copy `backups\old-v<old>-<time>.db` through a second connection (short name, because every file in `backups\`
@@ -229,7 +255,7 @@ refuses newer ones, so an older program never opens an upgraded workspace. The c
 life of a workspace (not measured on a large database or a network folder). Tests build their version-1 database from
 `tests/frozen_schema_v1.sql`, a frozen copy of the old schema, and a version-2 database from that file plus
 `_UPGRADES[2]`, and a version-3 one by adding `_UPGRADES[3]` (never by editing the current schema), so the next schema
-change needs a version 5 entry in `_UPGRADES` and its own test, and nothing else.
+change needs a version 7 entry in `_UPGRADES` and its own test, and nothing else.
 
 ## 4. Repository API (`repo.py`)
 `Repo(conn, on_change=None)`; every committed write calls `on_change()` (the context uses it to refresh the UI and to
@@ -272,7 +298,7 @@ save_task(data: dict, participants: list[int], steps: list[dict]) -> int   # ins
                                # "ref": str, "due_date": ISO | None, "done_date": ISO | None}] in display order (replaces
                                # the task's steps and their documents; "documents", "kind", "ref" and the two dates may
                                # be left out; a folder is saved not done and without dates; an unknown kind raises
-                               # ValueError and nothing is saved; see "Recurring tasks, dates of steps ..." below)
+                               # ValueError and nothing is saved; see section 10a below)
 set_task_done(task_id)                    # status := first non-archived status of kind 'done'; completed_date := today if empty
 set_step_done(step_id, done: bool, day: date | str | None = None)   # ticking sets done_date (day, today when None) unless it has one; unticking clears it; a folder row is left as it is
 advance_cycle(task_id) -> str             # "למחזור הבא": current_due += one cycle, returns the new ISO date
@@ -708,7 +734,7 @@ worker waiting for the SMB timeout (never the window).
 **Not verified.** A real file server or SMB share, a OneDrive folder, a path near 260 characters on Windows 10, and Word opening
 every starter file (one was opened in Word 16 on the development PC). The explanations are drafts written from the guide.
 
-## Recurring tasks, dates of steps and the list for today (owner's requests of 2026-12-13, sections 2, 3 and 7)
+## 10a. Recurring tasks, dates of steps and the list for today (owner's requests of 2026-12-13, sections 2, 3 and 7)
 Schema 6 holds the columns (`status.recurring`, `task.recurrence_every` / `recurrence_unit`, `task_step.due_date` /
 `done_date`); this is the behaviour on top of them. The rules below are enforced in `repo.py` and tested without Qt; the
 screens that use them are described at the end of the section ("The screens").
