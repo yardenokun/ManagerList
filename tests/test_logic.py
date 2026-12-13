@@ -243,6 +243,35 @@ def test_a_task_row_has_no_instance_dict():
         r.another_field = 1
 
 
+# ------------------------------------------------------------------------------------------ recurring tasks and steps
+
+
+def test_a_task_row_has_no_cycle_and_no_step_date_by_default():
+    r = row(1)
+    assert (r.recurring, r.recurrence_every, r.recurrence_unit, r.recurrence_text) == (False, None, None, "")
+    assert r.next_step_due is None
+
+
+@pytest.mark.parametrize(
+    ("every", "unit", "text"),
+    [(2, "month", "כל 2 חודשים"), (1, "week", "כל שבוע"), (3, "day", "כל 3 ימים"), (1, "day", "כל יום")],
+)
+def test_the_recurrence_text_of_a_row_is_hebrew_with_the_right_number(every, unit, text):
+    r = row(1, recurring=True, recurrence_every=every, recurrence_unit=unit)
+    assert r.recurrence_text == text
+    assert row(2, recurring=True).recurrence_text == ""  # a recurring status whose task has no cycle yet
+
+
+def test_a_recurring_task_whose_date_passed_is_open_and_overdue_like_any_other():
+    """Nothing advances a cycle by itself: the date that passed shows as an overdue, open task."""
+    r = row(1, "in_progress", offset=-9, recurring=True, recurrence_every=1, recurrence_unit="week")
+    assert r.is_open and r.deadline == logic.DEADLINE_OVERDUE and r.days_left == -9
+    assert r.deadline_label == "באיחור של 9 ימים"
+    assert logic.summarize([r]).overdue == 1
+    assert ids(logic.urgent_tasks([r, row(2, offset=5)], logic.DEFAULT_URGENCY)) == [1, 2]  # overdue comes first
+    assert ids(logic.apply_filters([r], Filters(date_to=due(-1)))) == [1]  # and the date filters see the old date
+
+
 # ------------------------------------------------------------------------------------------ summary
 
 

@@ -37,6 +37,8 @@ manager_ist/
   winfile.py                  Win32 file calls for the probe (ctypes, workers only)
   probe.py                    the four probe suites and the Hebrew report (no Qt)
   logic.py                    Pure rules + TaskRow/Filters dataclasses (read it first)
+  cycles.py                   recurring tasks: the next date of a cycle, the wording "כל 2 חודשים" (no Qt, no sqlite)
+  today.py                    the "tasks for today" list and the once-a-day rule, "me" (no Qt, no sqlite)
   catalog.py                  the built-in step catalogs of task types: the stages and folders of the engineering
                               project guide with their explanations (data only, no Qt)
   folders.py                  the folders of a task: numbering, plan / look / create, reading an existing project folder
@@ -238,15 +240,17 @@ type_steps(type_id) -> list[str];  set_type_steps(type_id, titles: list[str])   
 usage_count(table, item_id) -> int               # tasks that reference it (UI warns before archiving)
 # tasks
 all_tasks(today: date, warn_days: int | None = None) -> list[logic.TaskRow]   # every task incl. archived, derived fields set
-get_task(task_id) -> dict      # task columns + "participants": [person ids]
-                               # + "steps": [{"id","title","done","documents","kind","ref"}]
+get_task(task_id) -> dict      # task columns (incl. "recurrence_every", "recurrence_unit") + "participants": [person ids]
+                               # + "steps": [{"id","title","done","documents","kind","ref","due_date","done_date"}]
 save_task(data: dict, participants: list[int], steps: list[dict]) -> int   # insert when data has no "id", else update
                                # steps: [{"title": str, "done": bool, "documents": [path, ...], "kind": "step"|"folder",
-                               # "ref": str}] in display order (replaces the task's steps and their documents;
-                               # "documents", "kind" and "ref" may be left out; a folder is saved not done; an unknown
-                               # kind raises ValueError and nothing is saved)
+                               # "ref": str, "due_date": ISO | None, "done_date": ISO | None}] in display order (replaces
+                               # the task's steps and their documents; "documents", "kind", "ref" and the two dates may
+                               # be left out; a folder is saved not done and without dates; an unknown kind raises
+                               # ValueError and nothing is saved; see "Recurring tasks, dates of steps ..." below)
 set_task_done(task_id)                    # status := first non-archived status of kind 'done'; completed_date := today if empty
-set_step_done(step_id, done: bool)        # a folder row is left as it is
+set_step_done(step_id, done: bool, day: date | str | None = None)   # ticking sets done_date (day, today when None) unless it has one; unticking clears it; a folder row is left as it is
+advance_cycle(task_id) -> str             # "למחזור הבא": current_due += one cycle, returns the new ISO date
 set_task_archived(task_id, flag: bool)
 delete_archived_tasks(task_ids: list[int]) -> int   # deletes for good the ARCHIVED ones among them (steps and document locations go too); returns how many
 find_task_ids(title, responsible_id, current_due) -> list[int]   # duplicate detection for the import
@@ -596,3 +600,39 @@ worker waiting for the SMB timeout (never the window).
 
 **Not verified.** A real file server or SMB share, a OneDrive folder, a path near 260 characters on Windows 10, and Word opening
 every starter file (one was opened in Word 16 on the development PC). The explanations are drafts written from the guide.
+
+## Recurring tasks, dates of steps and the list for today (owner's requests of 2026-12-13, sections 2, 3 and 7)
+Schema 6 holds the columns (`status.recurring`, `task.recurrence_every` / `recurrence_unit`, `task_step.due_date` /
+`done_date`); this is the behaviour on top of them. The UI wiring (task dialog, steps editor, status editor, tasks page, the
+window at start) is a separate step; the rules below are enforced in `repo.py` and tested without Qt.
+
+**Recurring tasks (`cycles.py`, `Repo`).** A status may be flagged `recurring` (`add_item("status", name, kind=..., recurring=True)`,
+`update_item`); only an open kind (not done, not cancelled) can be. A task whose status is recurring must have both
+`recurrence_every` (1..3650) and `recurrence_unit` (`day` / `week` / `month`): `save_task` raises a Hebrew `UserError` otherwise,
+and for any other status it stores both NULL. `TaskRow` carries `recurring`, `recurrence_every`, `recurrence_unit` (None unless
+the status is recurring) and the property `recurrence_text` ("כל 2 חודשים", "כל שבוע", "כל 3 ימים"). `Repo.advance_cycle`
+moves `current_due` by ONE cycle counted from the current due date (not from today: a missed cycle stays missed until the user
+presses again) and leaves `original_due`, the first date ever, alone; it refuses a task that is archived, not recurring, with
+no cycle or with no due date. NOTHING advances a cycle by itself: a recurring task whose date passed is an open, overdue task
+for every screen (`deadline_state` does not know about cycles) and is listed in the window of today. Months keep the day of the
+month and are cut back to the end of a shorter one (31 Jan + 1 month = 28 Feb, 29 in a leap year); `series_day_of(original_due,
+current_due)` brings a series that started on the 31st back to the 31st (28 Feb -> 31 Mar), unless the user moved the due date
+to some other day, in which case the series follows the new day. No history of finished cycles is kept (owner, section 10).
+
+**Dates of steps.** `due_date` and `done_date` are ISO days (no hour), validated with `logic.iso`; a bad one is a `UserError`
+naming the step. A step that is not done never keeps a `done_date` (the table has a CHECK), a cross-cutting folder keeps no
+date. `save_task` stores the dates as given: it does NOT invent a done date for a step that arrives ticked without one (saving
+an old task would stamp today on every step); the editor that ticks a step must fill the day in (`set_step_done` does).
+`TaskRow.next_step_due` is the earliest `due_date` among the steps of kind "step" that are not done, from the same query as
+the rest of the row.
+
+**The list for today (`today.py`).** `today_tasks(rows, today, participants, me_id=None, minimum=5, rules=None) -> (due,
+fillers)`. Candidates: open (not done / cancelled) and not archived tasks, and with `me_id` only those where that person is
+the responsible or an additional participant (`participants` = `Repo.task_participants()`). `due`: EVERY candidate whose due
+date, or the due date of an open step, is today or earlier (overdue and not-advanced recurring tasks included), however
+many. `fillers`: when `due` has fewer than `minimum`, the most urgent other candidates up to `minimum`. Both lists are in the
+order of `logic.urgent_tasks` (called with every candidate; `rules` = `Repo.urgency_rules()`), so the window and the dashboard
+cannot disagree; `rows` must be derived for `today` (`Repo.all_tasks(today)`), as for the dashboard. The window opens once a day
+unless switched off: the three preferences live in workspace.json (`today_enabled`, `today_last_shown` as an ISO day,
+`me_id` as a person id), read through `today.should_show_now(prefs, today)` and `today.me_id(prefs)`; the signed-in user will
+override `me_id`. A `me_id` that names a person who no longer exists simply matches no task.

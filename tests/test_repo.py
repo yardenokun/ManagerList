@@ -1243,6 +1243,197 @@ def test_tasks_without_steps_have_binary_progress(repo):
     assert (progress[a], progress[b]) == (0, 100)
 
 
+# ------------------------------------------------------------------------------------------ dates of steps
+
+
+def step_dates(repo, task_id):
+    return [(s["title"], s["done"], s["due_date"], s["done_date"]) for s in repo.get_task(task_id)["steps"]]
+
+
+def test_the_dates_of_steps_are_saved_and_read_back(repo):
+    tid = new_task(
+        repo, "x",
+        steps=[
+            {"title": "א", "due_date": "2026-06-20"},
+            {"title": "ב", "done": True, "due_date": "2026-06-10", "done_date": "2026-06-09"},
+            {"title": "ג", "done": True, "done_date": "2026-06-11"},
+            {"title": "ד"},
+        ],
+    )  # fmt: skip
+    assert step_dates(repo, tid) == [
+        ("א", False, "2026-06-20", None), ("ב", True, "2026-06-10", "2026-06-09"),
+        ("ג", True, None, "2026-06-11"), ("ד", False, None, None),
+    ]  # fmt: skip
+
+
+def test_saving_the_steps_as_get_task_gives_them_keeps_every_date(repo):
+    tid = new_task(
+        repo, "x",
+        steps=[{"title": "א", "due_date": "2026-06-20"}, {"title": "ב", "done": True, "done_date": "2026-06-09"}],
+    )  # fmt: skip
+    before = step_dates(repo, tid)
+    task = repo.get_task(tid)
+    repo.save_task(task, task["participants"], task["steps"])
+    assert step_dates(repo, tid) == before
+
+
+def test_dates_of_steps_are_normalised_like_every_other_date(repo):
+    tid = new_task(
+        repo, "x",
+        steps=[
+            {"title": "א", "due_date": "20/06/2026"},
+            {"title": "ב", "due_date": " 2026-6-5 ", "done": True, "done_date": "9.6.2026"},
+            {"title": "ג", "due_date": "", "done": True, "done_date": None},
+            {"title": "ד", "due_date": date(2026, 7, 1)},
+        ],
+    )  # fmt: skip
+    assert step_dates(repo, tid) == [
+        ("א", False, "2026-06-20", None), ("ב", True, "2026-06-05", "2026-06-09"),
+        ("ג", True, None, None), ("ד", False, "2026-07-01", None),
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("key", "label"), [("due_date", "מועד יעד"), ("done_date", "תאריך ביצוע")]
+)
+@pytest.mark.parametrize("bad", ["מחר", "2026-02-30", "31/04/2026", "2026-13-01", "0000-01-01", 5])
+def test_a_date_of_a_step_that_is_not_a_date_is_refused_and_names_the_step(repo, key, label, bad):
+    tid = new_task(repo, "x", steps=[{"title": "ישן", "due_date": "2026-06-01"}])
+    message = errors(
+        repo.save_task, {"id": tid, "title": "x"}, [],
+        [{"title": "ראשון"}, {"title": " שלב עם תאריך רע ", "done": True, key: bad}],
+    )  # fmt: skip
+    assert "שלב עם תאריך רע" in message and label in message and "התאריך אינו תקין" in message
+    assert step_dates(repo, tid) == [("ישן", False, "2026-06-01", None)]  # nothing was changed
+
+
+def test_the_date_of_a_blank_titled_step_is_not_checked_because_the_step_is_dropped(repo):
+    tid = new_task(repo, "x", steps=[{"title": "  ", "due_date": "not a date"}, {"title": "א"}])
+    assert [s["title"] for s in repo.get_task(tid)["steps"]] == ["א"]
+
+
+def test_a_step_that_is_not_done_never_keeps_a_done_date(repo):
+    tid = new_task(
+        repo, "x",
+        steps=[{"title": "א", "done": False, "done_date": "2026-06-09"}, {"title": "ב", "done_date": "2026-06-09"}],
+    )  # fmt: skip
+    assert step_dates(repo, tid) == [("א", False, None, None), ("ב", False, None, None)]
+
+
+def test_a_folder_keeps_no_dates(repo):
+    tid = new_task(
+        repo, "x",
+        steps=[{"title": "13 בקרה", "kind": "folder", "ref": "x/13", "due_date": "2026-06-20", "done": True,
+                "done_date": "2026-06-09"}],
+    )  # fmt: skip
+    assert step_dates(repo, tid) == [("13 בקרה", False, None, None)]
+    errors(repo.save_task, {"id": tid, "title": "x"}, [], [{"title": "תיקייה", "kind": "folder", "due_date": "?"}])
+
+
+def test_a_step_without_dates_keys_has_none(repo):
+    tid = new_task(repo, "x", steps=[{"title": "א", "done": True}])
+    assert step_dates(repo, tid) == [("א", True, None, None)]  # a done step with no known day stays without one
+
+
+def test_ticking_a_step_sets_the_day_it_was_done(repo):
+    tid = new_task(repo, "x", steps=[{"title": "א", "due_date": "2026-06-20"}, {"title": "ב"}])
+    first, second = (s["id"] for s in repo.get_task(tid)["steps"])
+    repo.set_step_done(first, True)
+    assert step_dates(repo, tid)[0] == ("א", True, "2026-06-20", date.today().isoformat())  # the due date is kept
+    repo.set_step_done(second, True, day=date(2026, 6, 9))
+    assert step_dates(repo, tid)[1] == ("ב", True, None, "2026-06-09")
+
+
+def test_ticking_a_step_accepts_a_day_as_text_and_refuses_one_that_is_not_a_day(repo):
+    tid = new_task(repo, "x", steps=[{"title": "א"}])
+    (step,) = repo.get_task(tid)["steps"]
+    assert errors(repo.set_step_done, step["id"], True, "אתמול") == "תאריך הביצוע אינו תקין"
+    assert step_dates(repo, tid) == [("א", False, None, None)]
+    repo.set_step_done(step["id"], True, "09/06/2026")
+    assert step_dates(repo, tid) == [("א", True, None, "2026-06-09")]
+
+
+def test_ticking_a_step_that_has_a_day_keeps_it(repo):
+    tid = new_task(repo, "x", steps=[{"title": "א", "done": True, "done_date": "2026-06-01"}, {"title": "ב"}])
+    done, other = (s["id"] for s in repo.get_task(tid)["steps"])
+    repo.set_step_done(done, True)
+    repo.set_step_done(done, True, day=date(2026, 6, 30))
+    assert step_dates(repo, tid)[0] == ("א", True, None, "2026-06-01")
+    repo.set_step_done(other, True, day=date(2026, 6, 5))
+    repo.set_step_done(other, True)  # ticking again does not move the day to today
+    assert step_dates(repo, tid)[1] == ("ב", True, None, "2026-06-05")
+
+
+def test_unticking_a_step_removes_the_day_and_ticking_again_sets_a_new_one(repo):
+    tid = new_task(repo, "x", steps=[{"title": "א", "due_date": "2026-06-20", "done": True, "done_date": "2026-06-01"}])
+    (step,) = repo.get_task(tid)["steps"]
+    repo.set_step_done(step["id"], False)
+    assert step_dates(repo, tid) == [("א", False, "2026-06-20", None)]
+    repo.set_step_done(step["id"], False)  # nothing to undo
+    assert step_dates(repo, tid) == [("א", False, "2026-06-20", None)]
+    repo.set_step_done(step["id"], True, day=date(2026, 6, 7))
+    assert step_dates(repo, tid) == [("א", True, "2026-06-20", "2026-06-07")]
+
+
+def test_ticking_a_folder_changes_nothing_not_even_the_date(repo):
+    tid = new_task(repo, "x", steps=[{"title": "תיקייה", "kind": "folder"}])
+    (folder,) = repo.get_task(tid)["steps"]
+    repo.set_step_done(folder["id"], True, day=date(2026, 6, 7))
+    assert step_dates(repo, tid) == [("תיקייה", False, None, None)]
+
+
+def test_ticking_a_step_leaves_the_other_steps_and_tasks_alone(repo):
+    a = new_task(repo, "א", steps=[{"title": "1"}, {"title": "2"}])
+    b = new_task(repo, "ב", steps=[{"title": "1"}])
+    repo.set_step_done(repo.get_task(a)["steps"][0]["id"], True, day=date(2026, 6, 7))
+    assert step_dates(repo, a) == [("1", True, None, "2026-06-07"), ("2", False, None, None)]
+    assert step_dates(repo, b) == [("1", False, None, None)]
+
+
+def test_the_next_step_due_of_a_task_is_the_earliest_due_date_of_its_open_steps(repo):
+    plain = new_task(repo, "בלי שלבים")
+    undated = new_task(repo, "שלבים בלי תאריכים", steps=[{"title": "א"}, {"title": "ב"}])
+    mixed = new_task(
+        repo, "מעורבת",
+        steps=[
+            {"title": "סגור ומוקדם", "done": True, "due_date": "2026-01-01", "done_date": "2026-01-02"},
+            {"title": "מאוחר", "due_date": "2026-07-30"},
+            {"title": "מוקדם", "due_date": "2026-06-20"},
+            {"title": "בלי תאריך"},
+            {"title": "תיקייה", "kind": "folder", "due_date": "2026-01-01"},
+        ],
+    )  # fmt: skip
+    all_done = new_task(
+        repo, "הכול בוצע", steps=[{"title": "א", "done": True, "due_date": "2026-06-01"}]
+    )  # fmt: skip
+    rows = {r.id: r.next_step_due for r in repo.all_tasks(TODAY)}
+    assert rows == {plain: None, undated: None, mixed: "2026-06-20", all_done: None}
+    steps = repo.get_task(mixed)["steps"]
+    repo.set_step_done(steps[2]["id"], True)  # the early one is done: the next open one counts
+    assert next(r for r in repo.all_tasks(TODAY) if r.id == mixed).next_step_due == "2026-07-30"
+    repo.set_step_done(steps[2]["id"], False)
+    assert next(r for r in repo.all_tasks(TODAY) if r.id == mixed).next_step_due == "2026-06-20"
+
+
+def test_the_next_step_due_comes_with_the_one_query_of_all_tasks(repo):
+    for i in range(30):
+        new_task(repo, f"משימה {i}", steps=[{"title": "א", "due_date": f"2026-07-{i % 28 + 1:02d}"}])
+    statements = []
+    repo.conn.set_trace_callback(statements.append)
+    try:
+        rows = repo.all_tasks(TODAY, warn_days=3)  # (the number of days is a setting: one more query)
+    finally:
+        repo.conn.set_trace_callback(None)
+    assert len(rows) == 30 and len(statements) == 1
+    assert rows[0].next_step_due == "2026-07-01" and rows[29].next_step_due == "2026-07-02"
+
+
+def test_an_archived_task_and_its_step_dates_are_still_in_all_tasks(repo):
+    tid = new_task(repo, "x", steps=[{"title": "א", "due_date": "2026-06-20"}])
+    repo.set_task_archived(tid, True)
+    assert repo.all_tasks(TODAY)[0].next_step_due == "2026-06-20"
+
+
 # ------------------------------------------------------------------------------------------ done / archive
 
 

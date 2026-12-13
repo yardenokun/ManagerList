@@ -152,6 +152,20 @@ with the permission recipe, is in [docs/PROBE_FOR_IT.md](docs/PROBE_FOR_IT.md).
 **Status: implemented in stage 1.0; NOT yet run against a real file server.** What was checked, and what was not, is in the
 table below.
 
+## Recurring tasks, dates of steps and the list for today (core of the owner's requests of 2026-12-13)
+
+Rules and storage are in place and tested; the screens that use them are not wired yet (the task dialog, the steps editor, the
+status editor, the "למחזור הבא" button and the window shown when a workspace opens come in a later step).
+
+- **Recurring tasks:** a status can be flagged "recurring"; a task in it has "every N days / weeks / months". `Repo.advance_cycle`
+  ("למחזור הבא") moves the due date by one cycle, from the current due date; the program never does it by itself, so a cycle
+  nobody advanced shows as an overdue task. A month keeps its day (31 Jan -> 28 Feb -> 31 Mar). No history of cycles is kept.
+- **Dates of steps:** a due date and a done date (a day, no hour) for each step; ticking a step through `Repo.set_step_done`
+  sets the done date to today (or a given day), unticking clears it.
+- **The list for today:** every open task due today or earlier (or with an open step due then), filled up to 5 with the next most
+  urgent ones, in the order of "משימות דחופות"; shown once a day (switchable) and, if "me" is set, only for the tasks of that
+  person (responsible or participant). The three preferences are in `workspace.json`.
+
 ## Version 1.0.0: which file to use, antivirus and firewall
 
 **The computer it needs:** Windows 10 version 1809 or newer, or Windows 11, 64-bit, and 4 GB of RAM or more (the owner's target: new
@@ -278,6 +292,8 @@ own: the optional probe reaches a file server only through ordinary Windows file
 ```
 main.py                        start-up: launcher -> main window; --self-test; --probe (the probe without a window)
 manager_ist/logic.py           pure rules (deadline states, progress, summaries, filters, grouping, urgency order)
+manager_ist/cycles.py          recurring tasks: the next date of a cycle, "כל 2 חודשים" (no Qt)
+manager_ist/today.py           the "tasks for today" list: which tasks, once a day, "me" (no Qt)
 manager_ist/db.py              SQLite schema and connection
 manager_ist/repo.py            all reads and writes; Hebrew UserError messages
 manager_ist/workspace.py       workspace folder, backups, recents, path warnings

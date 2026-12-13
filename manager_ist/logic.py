@@ -15,6 +15,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 
+from manager_ist import cycles
+
 # --------------------------------------------------------------------------------------------------
 # Statuses and deadlines
 # --------------------------------------------------------------------------------------------------
@@ -184,6 +186,10 @@ class TaskRow:
     archived: bool = False
     steps_done: int = 0
     steps_total: int = 0
+    next_step_due: str | None = None  # the earliest due date among the steps that are not done yet
+    recurring: bool = False  # the status of the task is a recurring one
+    recurrence_every: int | None = None  # the cycle of a recurring task (None for any other task)
+    recurrence_unit: str | None = None  # 'day' | 'week' | 'month'
     # derived by derive():
     progress: int = 0
     days_left: int | None = None
@@ -200,6 +206,11 @@ class TaskRow:
     @property
     def is_open(self) -> bool:
         return self.status_kind not in CLOSED_KINDS
+
+    @property
+    def recurrence_text(self) -> str:
+        """'כל 2 חודשים' for a recurring task with a cycle, else ''."""
+        return cycles.recurrence_text(self.recurrence_every, self.recurrence_unit)
 
     @property
     def deadline_label(self) -> str:

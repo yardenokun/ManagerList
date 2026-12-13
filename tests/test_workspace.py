@@ -650,6 +650,57 @@ def test_prefs_fill_in_missing_keys_and_ignore_values_of_the_wrong_type(tmp_path
         ws.close()
 
 
+def test_the_window_of_today_is_on_for_everybody_by_default():
+    assert wsmod.DEFAULT_PREFS["today_enabled"] is True
+    assert wsmod.DEFAULT_PREFS["today_last_shown"] == ""
+    assert wsmod.DEFAULT_PREFS["me_id"] is None
+
+
+def test_the_preferences_of_the_window_of_today_are_kept_when_they_are_valid(tmp_path):
+    folder = make_workspace_folder(tmp_path)
+    (folder / "workspace.json").write_text(
+        json.dumps({"today_enabled": False, "today_last_shown": "2026-06-15", "me_id": 7}), encoding="utf-8"
+    )
+    ws = open_workspace(str(folder))
+    try:
+        assert (ws.prefs["today_enabled"], ws.prefs["today_last_shown"], ws.prefs["me_id"]) == (False, "2026-06-15", 7)
+    finally:
+        ws.close()
+
+
+@pytest.mark.parametrize("wrong", [1, 0, None, "yes", [True], {"a": 1}, 1.5])
+def test_a_switch_of_the_wrong_type_is_ignored(tmp_path, wrong):
+    folder = make_workspace_folder(tmp_path)
+    (folder / "workspace.json").write_text(json.dumps({"today_enabled": wrong}), encoding="utf-8")
+    ws = open_workspace(str(folder))
+    try:
+        assert ws.prefs["today_enabled"] is True
+    finally:
+        ws.close()
+
+
+@pytest.mark.parametrize("wrong", [20260615, None, True, ["2026-06-15"], {"day": 1}, 1.5])
+def test_a_day_of_the_wrong_type_is_ignored(tmp_path, wrong):
+    folder = make_workspace_folder(tmp_path)
+    (folder / "workspace.json").write_text(json.dumps({"today_last_shown": wrong}), encoding="utf-8")
+    ws = open_workspace(str(folder))
+    try:
+        assert ws.prefs["today_last_shown"] == ""
+    finally:
+        ws.close()
+
+
+@pytest.mark.parametrize("wrong", ["7", None, True, False, 1.5, [7], {"id": 7}])
+def test_a_person_of_the_wrong_type_is_ignored(tmp_path, wrong):
+    folder = make_workspace_folder(tmp_path)
+    (folder / "workspace.json").write_text(json.dumps({"me_id": wrong}), encoding="utf-8")
+    ws = open_workspace(str(folder))
+    try:
+        assert ws.prefs["me_id"] is None
+    finally:
+        ws.close()
+
+
 def test_the_dashboard_groups_by_status_by_default():
     assert wsmod.DEFAULT_PREFS["group_by"] == "status"
     assert "status" in logic.GROUPINGS

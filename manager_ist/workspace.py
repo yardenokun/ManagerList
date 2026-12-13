@@ -34,6 +34,9 @@ DEFAULT_PREFS = {
     "task_columns": [],  # keys of the visible task-table columns; empty = the table's own default columns
     "group_by": "status",  # the dashboard's "התפלגות לפי" selection
     "workbook": {"signature": "", "refreshed_at": "", "stale": True},  # state of the workbook (WORKBOOK_NAME)
+    "today_enabled": True,  # the "tasks for today" window opens with the workspace (see manager_ist/today.py)
+    "today_last_shown": "",  # the day (ISO) it opened last: it opens once a day
+    "me_id": None,  # the person "me" (a person id); the window shows only the tasks of that person; None = all
 }
 _BACKUP_NAME = re.compile(r"^workspace-\d{8}-\d{6}\.db$")
 _INVALID_NAME_CHARS = set('<>:"/\\|?*') | {chr(c) for c in range(32)}
@@ -85,6 +88,11 @@ def _clean_prefs(loaded: dict | None) -> dict:
         for key, default in DEFAULT_PREFS["workbook"].items():
             if isinstance(state.get(key), type(default)):
                 prefs["workbook"][key] = state[key]
+    for key in ("today_enabled", "today_last_shown"):
+        if type(loaded.get(key)) is type(DEFAULT_PREFS[key]):
+            prefs[key] = loaded[key]
+    if type(loaded.get("me_id")) is int:
+        prefs["me_id"] = loaded["me_id"]
     return prefs
 
 

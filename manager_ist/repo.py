@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import date, datetime
 
-from manager_ist import logic
+from manager_ist import cycles, logic
 
 
 class UserError(Exception):
@@ -24,7 +24,7 @@ class UserError(Exception):
 LOOKUPS = ("subject", "task_type", "priority", "status", "project")
 STEP_KINDS = ("step", "folder")  # a step of the work, or a cross-cutting folder of a catalog (not counted)
 SETTINGS_LOCK_KEY = "settings_lock"  # in the setting table: the hash of the settings password, never the password
-_EXTRAS = {"status": ("kind",), "project": ("folder",)}  # columns besides name/sort/archived
+_EXTRAS = {"status": ("kind", "recurring"), "project": ("folder",)}  # columns besides name/sort/archived
 
 # task column -> (table it points to, label for messages)
 _TASK_REFS = {
@@ -73,7 +73,9 @@ SELECT t.id, t.title, t.description, t.notes, t.folder,
        t.status_id, st.name AS status_name, st.kind AS status_kind, st.sort AS status_rank,
        t.received_date, t.start_date, t.original_due, t.current_due, t.completed_date,
        t.created_at, t.archived_at IS NOT NULL AS archived,
-       COALESCE(s.done, 0) AS steps_done, COALESCE(s.total, 0) AS steps_total
+       COALESCE(s.done, 0) AS steps_done, COALESCE(s.total, 0) AS steps_total, s.next_step_due,
+       st.recurring, CASE WHEN st.recurring THEN t.recurrence_every END AS recurrence_every,
+       CASE WHEN st.recurring THEN t.recurrence_unit END AS recurrence_unit
 FROM task t
 JOIN status st ON st.id = t.status_id
 LEFT JOIN task_type ty ON ty.id = t.type_id
@@ -84,8 +86,9 @@ LEFT JOIN person iss ON iss.id = t.issuer_id
 LEFT JOIN person ent ON ent.id = t.enterer_id
 LEFT JOIN person res ON res.id = t.responsible_id
 LEFT JOIN priority pi ON pi.id = t.priority_id
-LEFT JOIN (SELECT task_id, SUM(done) AS done, COUNT(*) AS total FROM task_step WHERE kind = 'step'
-           GROUP BY task_id) s
+LEFT JOIN (SELECT task_id, SUM(done) AS done, COUNT(*) AS total,
+                  MIN(CASE WHEN done = 0 THEN due_date END) AS next_step_due
+           FROM task_step WHERE kind = 'step' GROUP BY task_id) s
        ON s.task_id = t.id
 ORDER BY t.id
 """
@@ -128,7 +131,42 @@ def _extras(table: str, fields: dict) -> dict:
         raise UserError("סוג הסטטוס אינו תקין")
     if "folder" in values:
         values["folder"] = str(values["folder"] or "").strip()
+    if "recurring" in values:
+        values["recurring"] = int(bool(values["recurring"]))
     return values
+
+
+def _recurring_status_must_be_open(kind: str, recurring) -> None:
+    if recurring and kind in logic.CLOSED_KINDS:
+        raise UserError('סטטוס מחזורי חייב להיות פתוח: לא מסוג "הושלם" ולא מסוג "בוטל"')
+
+
+def _recurrence(data: dict) -> tuple[int, str]:
+    """The cycle of a task whose status is recurring: both parts, or a UserError."""
+    every, unit = data.get("recurrence_every"), data.get("recurrence_unit")
+    valid_every = isinstance(every, int) and not isinstance(every, bool) and 1 <= every <= cycles.MAX_EVERY
+    if not valid_every or unit not in cycles.UNITS:
+        raise UserError(
+            f'משימה מחזורית דורשת "כל כמה זמן": מספר בין 1 ל־{cycles.MAX_EVERY} וימים, שבועות או חודשים'
+        )
+    return every, unit
+
+
+def _step_dates(step: dict) -> tuple[str | None, str | None]:
+    """(due date, done date) to store for a step, as ISO days. A done date stays only on a step that is done, and
+    a cross-cutting folder has no dates. A date that is not a date is a UserError naming the step."""
+    days = []
+    for key, label in (("due_date", "מועד יעד"), ("done_date", "תאריך ביצוע")):
+        value = step.get(key)
+        if isinstance(value, str):
+            value = value.strip()
+        day = logic.iso(value) if value not in (None, "") else None
+        if value not in (None, "") and day is None:
+            raise UserError(f'השלב "{step["title"].strip()}", {label}: התאריך אינו תקין')
+        days.append(day)
+    if step.get("kind", "step") != "step":
+        return None, None
+    return days[0], days[1] if step.get("done") else None
 
 
 class Repo:
@@ -265,10 +303,13 @@ class Repo:
         return [dict(r) for r in self.conn.execute(sql)]
 
     def add_item(self, table: str, name: str, **extras) -> int:
-        """Append an item to the end of the list. A status needs `kind=`; a project may have `folder=`."""
+        """Append an item to the end of the list. A status needs `kind=` and may be `recurring=True` (not for the
+        kinds done and cancelled); a project may have `folder=`."""
         values = {"name": _clean_name(name), **_extras(_lookup_table(table), extras)}
         if table == "status" and "kind" not in values:
             raise UserError("יש לבחור את סוג הסטטוס")
+        if table == "status":
+            _recurring_status_must_be_open(values["kind"], values.get("recurring"))
         columns = ", ".join(values)
         marks = ", ".join("?" for _ in values)
         sql = (
@@ -279,12 +320,18 @@ class Repo:
             return self.conn.execute(sql, list(values.values())).lastrowid
 
     def update_item(self, table: str, item_id: int, **fields) -> None:
-        """Change name and/or the extra columns (status kind, project folder)."""
+        """Change name and/or the extra columns (status kind and recurring flag, project folder)."""
         values = _extras(_lookup_table(table), {k: v for k, v in fields.items() if k != "name"})
         if "name" in fields:
             values["name"] = _clean_name(fields["name"])
         if "kind" in values:
             self._keep_required_status(item_id, new_kind=values["kind"])
+        if table == "status" and values.keys() & {"kind", "recurring"}:
+            now = self.conn.execute("SELECT kind, recurring FROM status WHERE id = ?", (item_id,)).fetchone()
+            if now is not None:
+                _recurring_status_must_be_open(
+                    values.get("kind", now["kind"]), values.get("recurring", now["recurring"])
+                )
         with self.transaction():
             self._update(table, item_id, values)
             if "kind" in values:  # the completion date exists exactly while the status is of kind 'done'
@@ -463,7 +510,7 @@ class Repo:
         cursor.row_factory = None  # plain tuples: much faster than a dict per row
         for values in cursor.execute(_TASK_QUERY):
             row = logic.TaskRow(*values)
-            row.archived = bool(row.archived)
+            row.archived, row.recurring = bool(row.archived), bool(row.recurring)
             rows.append(row.derive(today, warn_days))
         return rows
 
@@ -493,9 +540,11 @@ class Repo:
         return steps
 
     def get_task(self, task_id: int) -> dict:
-        """The task's columns plus "participants" (person ids) and "steps" ([{id, title, done, documents, kind,
-        ref}]: the locations of the documents and folders linked to the step, in order; kind "step" or "folder"
-        (a cross-cutting folder of a catalog, never done); ref: the catalog entry, "" for a step typed by hand)."""
+        """The task's columns (among them the cycle: "recurrence_every", "recurrence_unit") plus "participants"
+        (person ids) and "steps" ([{id, title, done, documents, kind, ref, due_date, done_date}]: the locations of
+        the documents and folders linked to the step, in order; kind "step" or "folder" (a cross-cutting folder of
+        a catalog, never done); ref: the catalog entry, "" for a step typed by hand; the dates are ISO days or
+        None)."""
         row = self.conn.execute("SELECT * FROM task WHERE id = ?", (task_id,)).fetchone()
         if row is None:
             raise UserError("המשימה לא נמצאה")
@@ -505,7 +554,8 @@ class Repo:
         )
         task["participants"] = [r["person_id"] for r in people]
         steps = self.conn.execute(
-            "SELECT id, title, done, kind, ref FROM task_step WHERE task_id = ? ORDER BY position, id", (task_id,)
+            "SELECT id, title, done, kind, ref, due_date, done_date FROM task_step WHERE task_id = ? "
+            "ORDER BY position, id", (task_id,)
         ).fetchall()
         documents: dict[int, list[str]] = {}
         for d in self.conn.execute(
@@ -515,7 +565,7 @@ class Repo:
             documents.setdefault(d["step_id"], []).append(d["path"])
         task["steps"] = [
             {"id": s["id"], "title": s["title"], "done": bool(s["done"]), "documents": documents.get(s["id"], []),
-             "kind": s["kind"], "ref": s["ref"]}
+             "kind": s["kind"], "ref": s["ref"], "due_date": s["due_date"], "done_date": s["done_date"]}
             for s in steps
         ]  # fmt: skip
         return task
@@ -526,9 +576,12 @@ class Repo:
         """Insert a task (no "id" in data) or replace an existing one; returns its id.
 
         `data` holds the task columns, `participants` the additional people, `steps` [{"title", "done",
-        "documents", "kind", "ref"}] in display order (they replace the task's steps and their documents; blank
-        titles and blank or repeated document locations are dropped; everything but the title may be left out;
-        a folder is never done).
+        "documents", "kind", "ref", "due_date", "done_date"}] in display order (they replace the task's steps and
+        their documents; blank titles and blank or repeated document locations are dropped; everything but the
+        title may be left out; a folder is never done; for the dates see _step_dates).
+
+        A task whose status is recurring needs "recurrence_every" (1..3650) and "recurrence_unit" ('day', 'week'
+        or 'month') in `data`; for any other status both are stored empty.
         """
         old = self.get_task(data["id"]) if data.get("id") is not None else None
         row = self._validated_task_row(data, old)
@@ -536,6 +589,7 @@ class Repo:
         kept = [s for s in steps if (s.get("title") or "").strip()]
         if any(s.get("kind", "step") not in STEP_KINDS for s in kept):
             raise ValueError("a step is either a 'step' or a 'folder'")
+        step_dates = [_step_dates(s) for s in kept]
         now = _now()
         with self._write():
             if old is None:
@@ -557,12 +611,13 @@ class Repo:
                 "INSERT INTO task_person (task_id, person_id) VALUES (?, ?)", [(task_id, p) for p in people]
             )
             self.conn.execute("DELETE FROM task_step WHERE task_id = ?", (task_id,))  # and their documents (cascade)
-            for position, step in enumerate(kept, 1):
+            for position, (step, (due_date, done_date)) in enumerate(zip(kept, step_dates, strict=True), 1):
                 kind = step.get("kind", "step")
                 step_id = self.conn.execute(
-                    "INSERT INTO task_step (task_id, position, title, done, kind, ref) VALUES (?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO task_step (task_id, position, title, done, kind, ref, due_date, done_date) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     (task_id, position, step["title"].strip(), int(kind == "step" and bool(step.get("done"))),
-                     kind, str(step.get("ref") or "")),
+                     kind, str(step.get("ref") or ""), due_date, done_date),
                 ).lastrowid  # fmt: skip
                 self.conn.executemany(
                     "INSERT INTO step_document (step_id, position, path) VALUES (?, ?, ?)",
@@ -602,12 +657,14 @@ class Repo:
         self._check_subtopic(row, old)
         # The original deadline is set once (from the first current deadline) and never follows later revisions.
         row["original_due"] = row["original_due"] or (old or {}).get("original_due") or row["current_due"]
-        kind = self.conn.execute("SELECT kind FROM status WHERE id = ?", (row["status_id"],)).fetchone()[
-            "kind"
-        ]
+        status = self.conn.execute(
+            "SELECT kind, recurring FROM status WHERE id = ?", (row["status_id"],)
+        ).fetchone()
         row["completed_date"] = (
-            (row["completed_date"] or date.today().isoformat()) if kind == "done" else None
+            (row["completed_date"] or date.today().isoformat()) if status["kind"] == "done" else None
         )
+        cycle = _recurrence(data) if status["recurring"] else (None, None)
+        row["recurrence_every"], row["recurrence_unit"] = cycle
         return row
 
     def _check_choice(self, table: str, item_id: int, already_on_task: bool) -> None:
@@ -666,11 +723,56 @@ class Repo:
                 (done["id"], date.today().isoformat(), _now(), task_id),
             )
 
-    def set_step_done(self, step_id: int, done: bool) -> None:
-        """Ticks a step off (or back). A cross-cutting folder is never done: it is left as it is."""
-        self._require("task_step", step_id, "השלב לא נמצא")
+    def advance_cycle(self, task_id: int) -> str:
+        """The command "למחזור הבא": moves the due date of a recurring task forward by ONE cycle, counted from the
+        current due date and not from today (a cycle nobody moved on stays overdue until the user presses again).
+        The original due date, the first one ever, stays. Returns the new due date (ISO). Nothing calls this by
+        itself.
+
+        Refused (UserError): a task that is archived, whose status is not recurring, or that has no cycle or no
+        due date."""
+        task = self.conn.execute(
+            "SELECT t.original_due, t.current_due, t.recurrence_every, t.recurrence_unit, "
+            "t.archived_at IS NOT NULL AS archived, st.recurring "
+            "FROM task t JOIN status st ON st.id = t.status_id WHERE t.id = ?",
+            (task_id,),
+        ).fetchone()
+        if task is None:
+            raise UserError("המשימה לא נמצאה")
+        if task["archived"]:
+            raise UserError("משימה בארכיון אינה עוברת למחזור הבא")
+        if not task["recurring"]:
+            raise UserError("המשימה אינה מחזורית")
+        if not task["recurrence_every"]:
+            raise UserError('לא הוגדר "כל כמה זמן" למשימה')
+        due = logic.parse_date(task["current_due"])
+        if due is None:
+            raise UserError('למשימה אין מועד יעד (תג"ב), ולכן אי אפשר להעביר אותה למחזור הבא')
+        series_day = cycles.series_day_of(logic.parse_date(task["original_due"]), due)
+        try:
+            new_due = cycles.next_due(due, task["recurrence_every"], task["recurrence_unit"], series_day)
+        except (ValueError, OverflowError) as e:
+            raise UserError("המועד הבא חורג מהתאריכים שהתוכנה מכירה") from e
         with self._write():
-            self.conn.execute("UPDATE task_step SET done = ? WHERE id = ? AND kind = 'step'", (int(done), step_id))
+            self.conn.execute(
+                "UPDATE task SET current_due = ?, updated_at = ? WHERE id = ?",
+                (new_due.isoformat(), _now(), task_id),
+            )
+        return new_due.isoformat()
+
+    def set_step_done(self, step_id: int, done: bool, day: date | str | None = None) -> None:
+        """Ticks a step off (or back). Ticking sets the day it was done (`day`, today when None) unless the step has
+        one already; unticking clears it. A cross-cutting folder is never done: it is left as it is."""
+        self._require("task_step", step_id, "השלב לא נמצא")
+        when = date.today().isoformat() if day is None else logic.iso(day)
+        if when is None:
+            raise UserError("תאריך הביצוע אינו תקין")
+        with self._write():
+            self.conn.execute(
+                "UPDATE task_step SET done = ?, done_date = CASE WHEN ? THEN COALESCE(done_date, ?) END "
+                "WHERE id = ? AND kind = 'step'",
+                (int(done), int(done), when, step_id),
+            )
             self.conn.execute(
                 "UPDATE task SET updated_at = ? WHERE id = (SELECT task_id FROM task_step WHERE id = ?)",
                 (_now(), step_id),
