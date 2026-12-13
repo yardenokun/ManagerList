@@ -273,9 +273,15 @@ def test_a_workspace_folder_with_a_long_hebrew_name_works(tmp_path):
 # ------------------------------------------------------------------------------------------ attach: refusals
 
 
-@pytest.mark.parametrize("path", ["", "   ", None, "תבנית.docx", "..\\x.docx", "\\x.docx", "C:", "C:\\", "C:x.docx"])
+@pytest.mark.parametrize("path", ["", "   ", None, "תבנית.docx", "..\\x.docx", "\\x.docx", "C:x.docx"])
 def test_a_path_that_is_not_the_full_path_of_a_file_or_folder_is_refused(workspace, path):
     assert refused(step_formats.attach, workspace, TYPE, STEP, path) == "הנתיב שנבחר אינו נתיב מלא של קובץ או של תיקייה"
+    assert not library_of(workspace).exists()
+
+
+@pytest.mark.parametrize("path", ["C:", "C:\\", "e:/", " D:\\ "])
+def test_a_whole_drive_is_refused_and_says_so(workspace, path):
+    assert "כונן שלם" in refused(step_formats.attach, workspace, TYPE, STEP, path)
     assert not library_of(workspace).exists()
 
 

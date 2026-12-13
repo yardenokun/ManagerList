@@ -69,7 +69,7 @@ def test_parse_text_reads_what_recurrence_text_writes(text, expected):
 @pytest.mark.parametrize(
     "text",
     ["", "כל", "כל 0 ימים", "כל 3651 ימים", "כל -1 ימים", "כל 2.5 ימים", "כל 2 שנים", "כל חודשים", "ימים", "כל יומיים 2",
-     "כל 2", "2", "every 2 days", "כל 2 חודשים ועוד", "כל ٣ ימים"],  # fmt: skip
+     "כל 2", "2", "every 2 days", "כל 2 חודשים ועוד", "כל ٣ ימים", "כל " + "9" * 5000 + " ימים", "9" * 7 + " ימים"],  # fmt: skip
 )
 def test_parse_text_refuses_what_is_not_a_cycle(text):
     assert cycles.parse_text(text) is None
@@ -435,10 +435,12 @@ def test_advance_cycle_refuses_an_archived_task(repo):
 
 
 def test_advance_cycle_refuses_a_task_that_has_no_cycle_yet(repo):
-    """A status that became recurring after its tasks were saved: those tasks have no cycle until they are edited."""
+    """A status that became recurring after its tasks were saved (the program refuses that now, a database
+    changed by hand may hold it): those tasks have no cycle until they are edited."""
     status = repo.add_item("status", "ישן", kind="in_progress")
     tid = new_task(repo, "x", status_id=status, current_due="2026-06-15")
-    repo.update_item("status", status, recurring=True)
+    with repo.conn:
+        repo.conn.execute("UPDATE status SET recurring = 1 WHERE id = ?", (status,))
     assert row_of(repo, tid).recurring and row_of(repo, tid).recurrence_text == ""
     assert 'כל כמה זמן' in errors(repo.advance_cycle, tid)
     repo.save_task({**repo.get_task(tid), "recurrence_every": 1, "recurrence_unit": "day"}, [], [])

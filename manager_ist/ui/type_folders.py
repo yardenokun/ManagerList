@@ -57,8 +57,8 @@ def candidates(steps: list[dict], rows: dict[int, dict], task_folder: str) -> li
 
 def _question(picks: list[tuple[int, dict]], names: list[str]) -> str:
     one = len(picks) == 1
-    head = "ליצור תיקייה בנושא זה עם הפורמטים והדוגמאות המוכנים?" if one else (
-        "ליצור תיקיות בנושאים האלה עם הפורמטים והדוגמאות המוכנים?"
+    head = "ליצור תיקייה לשלב זה עם הפורמטים והדוגמאות המוכנים?" if one else (
+        "ליצור תיקיות לשלבים האלה עם הפורמטים והדוגמאות המוכנים?"
     )
     lines = [f'• {row["title"]}  ←  {widgets.ltr(name)}' for (_index, row), name in zip(picks, names, strict=True)]
     if len(lines) > LISTED:

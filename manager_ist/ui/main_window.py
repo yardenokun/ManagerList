@@ -267,8 +267,11 @@ class MainWindow(QMainWindow):
 
     def switch_user(self) -> None:
         """Back to the login: the pages are hidden while the code is asked, so nothing of the user who leaves stays
-        in view. Giving up closes the workspace, as it does at its opening."""
+        in view (the window "משימות להיום" is a window of its own: it closes too). Giving up closes the workspace,
+        as it does at its opening."""
         self.centralWidget().hide()
+        for window in self.findChildren(QDialog, today_dialog.NAME):
+            window.close()
         self.ctx.settings_unlocked = False
         if login_dialog.log_in(self.ctx.workspace, self):
             self.ctx.log_in(self.ctx.workspace.user_id)

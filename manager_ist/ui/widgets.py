@@ -551,7 +551,8 @@ def open_folder_in_explorer(parent, path: str) -> None:
     the window. For a document (a task may link one) it opens the folder that holds it, never the file itself.
     A path that cannot be opened gets a Hebrew message that tells the three causes apart (no permission, not found,
     the server or drive unavailable); any other failure is shown with its technical text; one that does not answer
-    within 8 seconds gets a "still working" message and is not opened later. Nothing here raises."""
+    within 8 seconds gets a "still working" message and is not opened later (a late answer that says why it failed
+    is still shown: that is the cause the user wants to know). Nothing here raises."""
     _open(parent, path, itself=False)
 
 
@@ -563,8 +564,10 @@ def open_file(parent, path: str) -> None:
 
 
 _PROGRAMS = (
-    ".exe", ".com", ".scr", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".hta", ".lnk",
-    ".jar", ".reg", ".cpl", ".dll",
+    ".exe", ".com", ".scr", ".pif", ".msi", ".msp", ".msc", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".vb",
+    ".js", ".jse", ".wsf", ".wsh", ".ws", ".sct", ".hta", ".lnk", ".url", ".scf", ".jar", ".reg", ".cpl", ".dll",
+    ".sys", ".ocx", ".xll", ".inf", ".chm", ".gadget", ".application", ".appref-ms", ".appx", ".msix",
+    ".diagcab", ".library-ms", ".search-ms", ".py", ".pyw",
 )  # what opening a file must never start
 
 
@@ -581,13 +584,13 @@ def _open(parent, path: str, itself: bool) -> None:
 
     def on_done(status: str) -> None:
         timer.stop()
-        if gave_up:
-            return
+        if gave_up and status not in _OPEN_FAILURES:
+            return  # it answered late: the folder is not opened by itself, as the message said
         if status in _OPEN_FAILURES:
             error(parent, _OPEN_FAILURES[status].format(path=ltr(path)))
         else:
             target = os.path.normpath(path)
-            if status == "file" and not (itself and not target.lower().endswith(_PROGRAMS)):
+            if status == "file" and not (itself and not target.lower().rstrip(". ").endswith(_PROGRAMS)):
                 target = os.path.dirname(target)  # a document: the folder that holds it
             try:
                 os.startfile(target)  # noqa: S606 - a folder the user chose, or a document of the formats library

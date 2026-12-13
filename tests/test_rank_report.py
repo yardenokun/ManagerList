@@ -123,27 +123,29 @@ def test_a_new_workspace_sorts_by_priority_then_the_rank_of_the_giver_then_the_d
     assert ids(order) == [early, late, nobody]  # the senior first, the unranked after every ranked giver
 
 
-def test_an_older_workspace_keeps_the_rules_its_user_stored(make_version_1, tmp_path):
-    """The rules of a workspace made before the rank are never rewritten, not by the upgrade and not by opening
-    it: the rank is one more rule the settings offer, and it only counts once the user switches it on."""
-    old_rules = ["overdue", "priority", "overdue_days", "days_left"]
+def test_an_older_workspace_whose_rules_were_the_old_defaults_gets_the_rank_and_one_the_user_changed_does_not(
+    make_version_1, tmp_path
+):
+    """The upgrade puts the rank into rules that are still exactly the old defaults (so the owner's request, the
+    rank of the giver decides the order, works in a workspace that already exists); a list the user changed is
+    his, and the rank is only one more rule the settings offer, which counts once he switches it on."""
     workspace = open_workspace(str(make_version_1(tmp_path)))
     try:
         assert workspace.upgrade_copy is not None  # it really was upgraded
         repo = workspace.repo
-        assert repo.get_setting("urgency_rules") == json.dumps(old_rules)
-        assert repo.urgency_rules() == old_rules
-        assert "issuer_rank" in logic.URGENCY_CRITERIA  # offered ...
+        assert repo.get_setting("urgency_rules") == json.dumps(logic.DEFAULT_URGENCY)
+        assert repo.urgency_rules() == logic.DEFAULT_URGENCY
         senior, junior = repo.add_person("בכיר"), repo.add_person("זוטר")
         repo.set_issuer_rank(senior, 1)
         repo.set_issuer_rank(junior, 9)
         task(repo, "מזוטר", issuer_id=junior, current_due="2026-06-20")
         task(repo, "מבכיר", issuer_id=senior, current_due="2026-06-25")
         order = [r.title for r in logic.urgent_tasks(repo.all_tasks(TODAY), repo.urgency_rules())]
-        assert order[:2] == ["מזוטר", "מבכיר"]  # ... but not used: the deadline decides
-        repo.set_urgency_rules(["overdue", "priority", "issuer_rank", "days_left"])  # the user switches it on
+        assert order[:2] == ["מבכיר", "מזוטר"]  # the rank of the giver decides before the deadline
+        repo.set_urgency_rules(["overdue", "priority", "overdue_days", "days_left"])  # the user takes it off
         order = [r.title for r in logic.urgent_tasks(repo.all_tasks(TODAY), repo.urgency_rules())]
-        assert order[:2] == ["מבכיר", "מזוטר"]
+        assert order[:2] == ["מזוטר", "מבכיר"]  # and the deadline decides again
+        assert repo.urgency_rules() == ["overdue", "priority", "overdue_days", "days_left"]  # kept as he set it
     finally:
         workspace.close()
 

@@ -701,6 +701,17 @@ def test_a_used_status_needs_another_active_status_to_move_its_tasks_to(repo):
     assert repo.get_task(b)["archived_at"] is not None
 
 
+def test_a_status_that_tasks_use_cannot_be_made_recurring_because_they_would_have_no_cycle(repo):
+    working = status_id(repo, "in_progress")
+    task = new_task(repo, "א", status_id=working)
+    assert "כל כמה זמן" in errors(repo.update_item, "status", working, recurring=True)
+    assert not next(s for s in repo.list_items("status") if s["id"] == working)["recurring"]
+    spare = repo.add_item("status", "ריק", kind="in_progress")  # a status nobody uses may be made recurring
+    repo.update_item("status", spare, recurring=True)
+    repo.update_item("status", spare, recurring=True)  # and saying it again changes nothing
+    assert repo.get_task(task)["status_id"] == working
+
+
 def test_moving_tasks_to_a_done_status_sets_the_completion_date_and_away_from_it_clears_it(repo):
     done, working = status_id(repo, "done"), status_id(repo, "in_progress")
     extra_done = repo.add_item("status", "הסתיים", kind="done")  # so that the original may go

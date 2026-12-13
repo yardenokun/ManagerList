@@ -76,7 +76,9 @@ def ranks_in_repo(repo) -> dict[str, int | None]:
 
 def test_the_section_follows_the_priorities_and_is_found_by_its_title(page, qtbot):
     titles = [title for title, _icon, _hint in settings_page.SECTIONS]
-    assert titles.index(TITLE) == titles.index("סדרי עדיפויות") + 1 and titles.index("כללי דחיפות") == titles.index(TITLE) + 1
+    assert titles.index(TITLE) == titles.index("סדרי עדיפויות") + 1
+    assert titles.index("משימות להיום") == titles.index(TITLE) + 1  # the window of today follows the ranks
+    assert titles.index("כללי דחיפות") == titles.index(TITLE) + 2
     section = open_ranks(page, qtbot)
     assert page.title_label.text() == TITLE and "1 היא הבכירה ביותר" in page.hint_label.text()
     assert section.table.accessibleName() == TITLE

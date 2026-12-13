@@ -1405,14 +1405,32 @@ def test_step_dates_are_read_from_the_end_of_a_line_and_only_there(ws):
     ]
 
 
+def test_a_step_title_that_ends_in_words_after_יעד_or_בוצע_is_a_title_not_a_date(ws):
+    steps = "בדיקה (בוצע חלקית)\nהכנה (יעד 5 ימים)\n✓ סיכום (יעד: מחר)"
+    [result] = check(ws.repo, line(title="א", steps=steps))
+    assert result.status == "ok", result.messages
+    assert [(s["title"], s["due_date"], s["done_date"]) for s in result.values["steps"]] == [
+        ("בדיקה (בוצע חלקית)", None, None),
+        ("הכנה (יעד 5 ימים)", None, None),
+        ("סיכום (יעד: מחר)", None, None),
+    ]
+
+
+def test_characters_that_are_not_characters_do_not_make_an_unreadable_workbook(ws):
+    ws.repo.save_task({"title": "כותרת\ufffe\uffff תקינה", "description": "תיאור\ufffe"}, [], [])
+    data = excel.tasks_workbook_bytes(export_all(ws.repo))
+    sheet = load_workbook(io.BytesIO(data))["משימות"]  # openpyxl reads it back
+    headers = [c.value for c in sheet[1]]
+    assert sheet.cell(2, headers.index("שם המשימה") + 1).value == "כותרת תקינה"
+
+
 def test_a_step_date_that_is_not_a_date_is_a_problem_naming_the_step(ws):
-    steps = "ראשון (יעד 31/02/2026)\n✓ שני (יעד מחר)\nשלישי (בוצע 01/12/2026)"
+    steps = "ראשון (יעד 31/02/2026)\nשלישי (בוצע 01/12/2026)"
     [result] = check(ws.repo, line(title="א", steps=steps))
     assert result.status == "error"
     assert any('שלב "ראשון"' in m and "31/02/2026" in m for m in result.messages)
-    assert any('שלב "שני"' in m and "מחר" in m for m in result.messages)
     assert any('שלב "שלישי"' in m and "תאריך ביצוע בלי ✓" in m for m in result.messages)
-    assert len(result.messages) == 3
+    assert len(result.messages) == 2
 
 
 def test_the_workbook_for_an_attachment_carries_the_cycle_and_the_step_dates(ws):

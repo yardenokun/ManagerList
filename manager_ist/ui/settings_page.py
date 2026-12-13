@@ -1,4 +1,4 @@
-"""SettingsPage: one organised page for every setting, in thirteen sections.
+"""SettingsPage: one organised page for every setting, in fourteen sections.
 
 The section list is on the right, the editor of the chosen section next to it. There is no Save button: every
 edit is written at once (to the database, or to workspace.json for view preferences) and the page redraws itself
@@ -48,13 +48,14 @@ from manager_ist.ui.settings_lists import (
 )
 from manager_ist.ui.settings_org import OrgSection
 from manager_ist.ui.settings_ranks import RanksSection
+from manager_ist.ui.settings_today import TodaySection
 from manager_ist.ui.settings_steps import StepsSection
 from manager_ist.ui.task_table import COLUMNS
 
 URGENT_LIMITS = (3, 30)
 MAX_WARN_DAYS = 60
 
-# (title, icon, one-line explanation) of the thirteen sections, in the order of the section list
+# (title, icon, one-line explanation) of the fourteen sections, in the order of the section list
 SECTIONS = (
     ("אנשים", "users", "אנשים אינם צריכים חשבון באפליקציה."),
     (
@@ -82,6 +83,12 @@ SECTIONS = (
         "list-numbers",
         "דרגה היא מספר: 1 היא הבכירה ביותר. כששתי משימות באותה עדיפות, קודמת זו שניתנה על ידי בכיר יותר. "
         "אפשר לתת אותה דרגה לכמה אנשים; אדם בלי דרגה בא אחרי כל מי שיש לו דרגה.",
+    ),
+    (
+        "משימות להיום",
+        "bell",
+        "החלון משימות להיום נפתח פעם ביום בפתיחת סביבת העבודה. כאן מחליטים אם הוא נפתח, מי הוא ״אני״ "
+        "(מי שמשימותיו מוצגות בו), ופותחים אותו מתי שרוצים.",
     ),
     (
         "כללי דחיפות",
@@ -335,7 +342,7 @@ class PathsSection(QWidget):
         self.open_folder_button = make_button("פתיחת התיקייה", "folder-open", lambda: self._open(ws.folder))
         self.open_backups_button = make_button("פתיחת התיקייה", "folder-open", lambda: self._open(ws.backup_dir))
         self.open_formats_button = make_button("פתיחת התיקייה", "folder-open", self._open_formats)
-        self.open_formats_button.setToolTip("הפורמטים שמועתקים לתיקיות השלבים של פרויקט חדש. אפשר להוסיף שם קבצים")
+        self.open_formats_button.setToolTip("הפורמטים שמועתקים לתיקיות השלבים של משימה חדשה. אפשר להוסיף שם קבצים")
         self.workbook_button = make_button("רענון חוברת העבודה", "refresh", self._refresh_workbook)
         self.workbook_status = QLabel()
         self.backup_button = make_button("גיבוי עכשיו", "database-export", self._backup, primary=True)
@@ -662,17 +669,18 @@ class SettingsPage(QWidget):
         self.steps, self.urgency = StepsSection(ctx), UrgencySection(ctx)
         self.warnings, self.paths, self.display = WarningsSection(ctx), PathsSection(ctx), DisplaySection(ctx)
         self.org, self.password, self.ranks = OrgSection(ctx), PasswordSection(ctx), RanksSection(ctx)
+        self.today = TodaySection(ctx)
         self._parts += [
             subjects, self.steps, self.urgency, self.warnings, self.paths, self.display, self.org, self.password,
         ]
-        self._parts.append(self.ranks)  # the section "דרגות נותני משימה"
+        self._parts += [self.ranks, self.today]  # the sections "דרגות נותני משימה" and "משימות להיום"
 
         people = self._list("person", "אנשים", "שם האדם החדש")
         types = self._list("task_type", "סוגי משימות", "שם סוג המשימה החדש")
         statuses = self._list("status", "סטטוסים", "שם הסטטוס החדש", Column("kind", "סוג", _status_kinds, _status_kind, _status_fields))
         priorities = self._list("priority", "סדרי עדיפויות", "שם העדיפות החדשה")
         widgets_in_order = (  # the same order as SECTIONS
-            people, types, self.steps, subjects, statuses, priorities, self.ranks,
+            people, types, self.steps, subjects, statuses, priorities, self.ranks, self.today,
             self.urgency, self.warnings, self.paths, self.display, self.org, self.password,
         )  # fmt: skip
 
@@ -743,7 +751,7 @@ class SettingsPage(QWidget):
         self.hint_label.setText(hint)
 
     def _data_changed(self) -> None:
-        """A page nobody sees only notes the change and is redrawn when shown (thirteen sections are a lot)."""
+        """A page nobody sees only notes the change and is redrawn when shown (fourteen sections are a lot)."""
         if self.isVisible():
             self.reload()
         else:

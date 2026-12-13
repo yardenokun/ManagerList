@@ -165,11 +165,32 @@ def test_a_unit_is_removed_once_it_is_empty_and_its_people_stay(repo):
     assert org.get_person(repo, tree.t1_head).unit_id is None  # the person is still there, in no unit
 
 
-def test_a_person_in_a_unit_without_a_role_also_keeps_the_unit_from_being_removed_even_when_archived(repo):
+def test_a_person_in_a_unit_without_a_role_keeps_the_unit_from_being_removed_and_is_not_archived(repo):
     unit = org.add_unit(repo, "ענף")
     placed = person(repo, "מישהו", unit)  # a unit and no role
-    repo.set_person_archived(placed, True)
     assert "אדם אחד" in errors(org.delete_unit, repo, unit)
+    assert "משויך ליחידה" in errors(repo.set_person_archived, placed, True)  # nobody sees an archived person there
+    assert not repo.conn.execute("SELECT archived FROM person WHERE id = ?", (placed,)).fetchone()[0]
+
+
+def test_an_archived_person_is_not_put_in_a_unit_and_cannot_become_the_first_head(repo):
+    unit = org.add_unit(repo, "ענף")
+    gone = repo.add_person("דנה")
+    repo.set_person_archived(gone, True)
+    assert "בארכיון" in errors(org.assign, repo, gone, unit, "member")
+    assert "בארכיון" in errors(org.first_setup, repo, "דנה", "ענף ב", "1234")
+    assert not org.login_required(repo)  # the failed set-up left nothing behind
+    org.assign(repo, gone, None, None)  # taking an archived person out of the organisation is still fine
+    repo.set_person_archived(gone, False)
+    org.assign(repo, gone, unit, "member")
+
+
+def test_a_unit_path_survives_a_loop_made_by_hand(repo):
+    a, b = org.add_unit(repo, "א"), org.add_unit(repo, "ב")
+    repo.conn.execute("UPDATE org_unit SET parent_id = ? WHERE id = ?", (b, a))
+    repo.conn.execute("UPDATE org_unit SET parent_id = ? WHERE id = ?", (a, b))
+    repo.conn.commit()
+    assert org.unit_path(org.list_units(repo), a)  # it ends
 
 
 # ------------------------------------------------------------------------------------------ people and roles
@@ -209,6 +230,8 @@ def test_a_user_is_not_archived_before_he_is_removed_from_the_organisation(repo)
     assert org.get_person(repo, tree.s2_member) in org.list_people(repo)
     repo.set_person_archived(tree.s2_member, False)  # un-archiving is always fine
     org.assign(repo, tree.s2_member, tree.s2, None)  # in a unit, but no longer a user
+    assert "משויך ליחידה" in errors(repo.set_person_archived, tree.s2_member, True)
+    org.remove_user(repo, tree.s2_member)  # out of the organisation: now he may be archived
     repo.set_person_archived(tree.s2_member, True)
     assert org.get_person(repo, tree.s2_member) not in org.list_people(repo)
 

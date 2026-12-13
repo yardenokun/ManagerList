@@ -284,7 +284,6 @@ set_person_task_order(person_id, task_ids);  reset_person_task_order(person_id) 
 type_steps(type_id) -> list[str];  set_type_steps(type_id, titles: list[str])   # replaces the default list (a step whose title stays is kept)
 type_step_rows(type_id) -> list[dict]       # {"id","title","mode" auto|suggested,"folder_name","formats": [{"id","rel_path"}]}
 set_type_step_rows(type_id, rows) -> list[int]   # saves IN PLACE: a row with the "id" of a step keeps it (and its formats)
-steps_for_new_task(type_id) -> (automatic rows, suggested rows)
 add_step_format(type_step_id, rel_path) -> int;  remove_step_format(format_id)   # only the row: files are never deleted
 usage_count(table, item_id) -> int               # tasks that reference it (UI warns before archiving or deleting);
                                                  # ValueError for a table that is not a list of tasks' values
@@ -308,7 +307,7 @@ delete_tasks(task_ids: list[int]) -> int   # deletes for good any tasks (archive
 delete_item(table, item_id, replacement_id=None) -> int   # deletes a list item (subject, subtopic, priority, task type, status, person)
                                # and returns how many tasks changed; see the rules below
 ensure_deletable(table, item_id) -> None  # UserError when delete_item would refuse for a reason that needs no answer
-find_task_ids(title, responsible_id, current_due) -> list[int]   # duplicate detection for the import
+duplicate_keys() -> rows (title, responsible's name, due date, archived) of EVERY task   # duplicate detection for the import
 ```
 `save_task` rules (all enforced here, in one place): title required (trimmed); ids that are not None must exist;
 dates are normalised with `logic.iso` and must be valid; `original_due := current_due` when original is empty and
@@ -334,8 +333,9 @@ rank, which sorts after every ranked giver. It is edited in the settings section
 (`ui/settings_ranks.py`: a plain table of the active people with a small number box; leaving the box saves it, a rank of 0 is refused with a
 message). `TaskRow.issuer_rank` is the rank of the task's issuer and `logic.issuer_rank_key(row)` the sort key (no rank = after all). The urgency criterion `issuer_rank` ("דרגת נותן המשימה") sits between the priority and
 the dates; `logic.DEFAULT_URGENCY` (so every NEW workspace) is overdue, priority, issuer rank, days overdue, days left.
-An existing workspace keeps the rules it stored (they are never rewritten): the rules editor offers the new criterion
-unchecked and the rank section says so. `person_task_order` keeps one position per task for a person; a task that is
+An existing workspace keeps the rules it stored, with one exception: rules that are still exactly the old defaults
+(overdue, priority, days overdue, days left) get the rank at the same place, once, by the upgrade to version 6 (`db._UPGRADES[6]`);
+a list the user changed is his, and the rules editor offers the criterion unchecked and the rank section says so. `person_task_order` keeps one position per task for a person; a task that is
 not in it follows in the default order, and a closed task never comes back because of it (`report.ordered` only puts
 in order the open tasks it is given); deleting a task for good or a person removes the rows.
 
@@ -666,7 +666,7 @@ Requested by the owner on 2026-12-12 (outside the staged order of `docs/PHASE2_P
 without that stage's checklist, per-type templates or alternative destinations).
 
 **What the user sees.** In the task dialog the field "תיקיית המשימה" has one button "בחירה ▼": "בחירת תיקייה קיימת…" and
-"תיקייה חדשה בשם המשימה…" (choosing a document is gone). Beside it the box "יצירת תיקיות לפרויקט ולכל שלב" (off in every
+"תיקייה חדשה בשם המשימה…" (choosing a document is gone). Beside it the box "יצירת תיקיות למשימה ולשלבים" (off in every
 task). When it is ticked and the task is saved, the program shows a preview (`FoldersDialog`), and only "יצירה ושמירה"
 makes the project and step folders (the formats library is made once when the first preview is prepared, so the preview can
 list the ready formats; when it cannot be made the preview says so in one visible line and only the explanation files are made);
@@ -768,7 +768,8 @@ order of `logic.urgent_tasks` (called with every candidate; `rules` = `Repo.urge
 cannot disagree; `rows` must be derived for `today` (`Repo.all_tasks(today)`), as for the dashboard. The window opens once a day
 unless switched off: the three preferences live in workspace.json (`today_enabled`, `today_last_shown` as an ISO day,
 `me_id` as a person id), read through `today.should_show_now(prefs, today)` and `today.me_id(prefs)`; the signed-in user
-overrides `me_id`. `today_tasks` itself treats a `me_id` that names nobody as matching no task; the window (below) is the one
+overrides `me_id`. Deleting the person who is `me_id` clears it (SQLite gives his number to the next person added).
+`today_tasks` itself treats a `me_id` that names nobody as matching no task; the window (below) is the one
 that treats a saved id that is no longer among the active people as "no one" and shows everyone's tasks.
 
 **The screens (stage "recurring and today").**
@@ -810,8 +811,11 @@ that treats a saved id that is no longer among the active people as "no one" and
   and the combo is hidden; a saved id that is not among the active people is "no one". The check box "להציג חלון זה בכל
   פתיחה..." writes `today_enabled`; "הכנת הודעה ב־Outlook" calls `mail_ui.send_today_dialog`. `tests/ui/conftest.py` sets
   `main_window.TODAY_DELAY_MS` to a huge value for every UI test, so a test window never shows it by itself. The day is
-  recorded per workspace, not per user: after `switch_user` the window is not shown again the same day. There is no menu item
-  to reopen it by hand (open point).
+  recorded per workspace, not per user: after `switch_user` the window is not shown again the same day (and `switch_user`
+  closes a window that is open, so nothing of the user who leaves stays in view). The settings section "משימות להיום"
+  (`ui/settings_today.py`) has the same switch and the same "אני" (both are preferences, so the window and the section follow each
+  other through `ctx.prefs_changed`) and the button "פתיחת החלון עכשיו" (`today_dialog.open_now`: opens it even when it is switched
+  off or has opened today, writes no record of the day, brings an open one to the front).
 
 **Steps of a task type with folders and formats (owner's request of 2026-12-13, section 4 of `docs/OWNER_REQUESTS.md`;
 `step_formats.py`, `folders.plan_type_steps`, and the `type_step_*` methods of the repository; the screens are described below).**
@@ -879,8 +883,8 @@ task dialog).**
   The folder made is linked to its step like any other (`StepsEditor.link`).
 - *Decision: the old `folders.plan()` skips the steps of the type that have their own folder.* A step dict with a true
   `own_folder` gets no numbered folder from `plan()` (it keeps its number, so the numbers and indexes of the others do not
-  move). The dialog sets it for the steps `type_folders.owners` returns, so a task with the checkbox "יצירת תיקיות לפרויקט
-  ולכל שלב" and a step with its own folder does not get the same files twice, in a numbered folder and in the step's folder;
+  move). The dialog sets it for the steps `type_folders.owners` returns, so a task with the checkbox "יצירת תיקיות למשימה
+  ולשלבים" and a step with its own folder does not get the same files twice, in a numbered folder and in the step's folder;
   the step's folder is made by the question that follows.
 - *Opening files (`widgets.open_file(parent, path)`).* Same worker-thread status check as `open_folder_in_explorer` (both are
   `_open`): a file is opened by its default program (`os.startfile`), a folder is shown in Explorer, and a missing path, no

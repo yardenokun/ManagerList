@@ -18,7 +18,7 @@ _DUAL = {"יומיים": "day", "שבועיים": "week", "חודשיים": "mon
 _BY_SINGULAR = {word: unit for unit, word in _SINGULAR.items()}
 _BY_PLURAL = {word: unit for unit, word in UNIT_LABELS.items()}
 _MARKS = re.compile("[\u200e\u200f\u202a-\u202e\u2066-\u2069]")  # direction marks
-_TEXT = re.compile(r"(?:כל )?(?:([0-9]+) )?(\S+)")
+_TEXT = re.compile(r"(?:כל )?(?:([0-9]{1,6}) )?(\S+)")  # six digits at most: Python refuses to read thousands
 
 
 def recurrence_text(every: int | None, unit: str | None) -> str:

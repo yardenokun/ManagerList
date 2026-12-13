@@ -24,7 +24,11 @@ from manager_ist.repo import UserError
 from manager_ist.ui import widgets
 from manager_ist.ui.widgets import LtrLabel, LtrLineEdit
 
-LOCKED_TEXT = "יותר מדי קודים שגויים ברצף. אפשר לנסות שוב בעוד {} שניות."
+
+def locked_text(seconds: int) -> str:
+    """The wait after too many wrong codes, in words ("בעוד שנייה אחת" in the last second)."""
+    wait = "שנייה אחת" if seconds == 1 else f"{seconds} שניות"
+    return f"יותר מדי קודים שגויים ברצף. אפשר לנסות שוב בעוד {wait}."
 
 
 def password_field(placeholder: str) -> QLineEdit:
@@ -78,7 +82,7 @@ class _Waiting(QDialog):
         """Says how long the login still waits; False (and nothing shown) when it does not."""
         left = self.lockout.wait_left()
         if left:
-            self._show_problem(LOCKED_TEXT.format(left))
+            self._show_problem(locked_text(left))
             if not self._tick.isActive():
                 self._tick.start(1000)
         else:

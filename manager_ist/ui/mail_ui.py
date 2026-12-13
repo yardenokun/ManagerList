@@ -75,7 +75,7 @@ def send_tasks_dialog(ctx: AppContext, parent, rows: list[TaskRow]) -> None:
     if not rows:
         return
     steps = {row.id: ctx.repo.get_task(row.id)["steps"] for row in rows}
-    message = mailing.tasks_message(rows, steps, date.today())
+    message = mailing.tasks_message(rows, steps, ctx.today())
     one = logic.safe_folder_name(rows[0].title, 60) if len(rows) == 1 else ""
     _prepare(ctx, parent, message, rows, one or "משימות")
 

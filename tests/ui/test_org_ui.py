@@ -502,6 +502,54 @@ def test_changing_user_hides_the_pages_while_the_code_is_asked_and_shows_what_th
     assert titles(ctx.tasks()) == {"של מדור 2"}
 
 
+def test_changing_user_also_closes_the_window_of_today_so_nothing_of_the_one_who_leaves_stays_in_view(
+    window, ctx, company, modal
+):
+    from shiboken6 import isValid
+
+    from manager_ist.ui.today_dialog import TodayDialog
+
+    ctx.log_in(company.head)
+    today_window = TodayDialog(ctx, window)
+    today_window.show()
+    assert today_window.isVisible()
+    seen = []
+
+    def other_user(dialog) -> None:
+        seen.append(isValid(today_window) and today_window.isVisible())
+        type_code(dialog, S2_CODE)
+
+    modal(other_user)
+    window.switch_user()
+    assert seen == [False]
+
+
+def test_saving_the_order_of_a_personal_report_keeps_the_places_of_tasks_the_user_does_not_see(
+    ctx, company, qtbot, monkeypatch
+):
+    from manager_ist.ui.person_report import PersonReportDialog
+
+    hidden = company.task("נסתרת", responsible_id=company.s2_member)  # of the other section
+    first = company.repo.save_task({"title": "משותפת א", "responsible_id": company.s1_head}, [company.s2_member], [])
+    second = company.repo.save_task({"title": "משותפת ב", "responsible_id": company.s1_head}, [company.s2_member], [])
+    company.repo.set_person_task_order(company.s2_member, [hidden, second, first])  # saved by someone who sees all
+    ctx.refresh()
+    ctx.log_in(company.s1_head)
+    report = PersonReportDialog(ctx)
+    qtbot.addWidget(report)
+    report.person_combo.setCurrentIndex(report.person_combo.findData(company.s2_member))
+    assert [row.id for row in report.rows] == [second, first]  # he sees two of the three
+    report._move(1, 0)
+    assert report._save()
+    assert company.repo.person_task_order(company.s2_member) == [first, second, hidden]
+    ctx.log_in(company.s2_member)  # a person none of whose tasks the user sees is told so plainly
+    company.repo.save_task({"title": "של אחר", "responsible_id": company.head}, [], [])
+    other = PersonReportDialog(ctx)
+    qtbot.addWidget(other)
+    other.person_combo.setCurrentIndex(other.person_combo.findData(company.head))
+    assert other.status.text() == "אין משימות פתוחות לאדם הזה בתצוגה שלך."
+
+
 def test_giving_up_when_changing_user_closes_the_workspace(window, ctx, company, modal, qtbot):
     ctx.log_in(company.head)
     modal(lambda dialog: dialog.reject())

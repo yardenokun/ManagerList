@@ -75,10 +75,13 @@ _MUST_EXIST = ("priority", "status")
 DEADLINE_STATE_LABELS = {**logic.DEADLINE_LABELS, logic.DEADLINE_CLOSED: "הושלמה או בוטלה"}
 _DEADLINE_ORDER = (logic.DEADLINE_OVERDUE, logic.DEADLINE_SOON, logic.DEADLINE_OK, logic.DEADLINE_NONE,
                    logic.DEADLINE_CLOSED)  # fmt: skip
-_STEP_DATES = re.compile(rf"\s*\((?:{DUE_WORD} ([^,()]+))?(?:,\s*)?(?:{DONE_WORD} ([^,()]+))?\)$")
+_DAY_TEXT = r"([0-9][0-9./-]*)"  # what is written after the word: a date (or something that was meant to be one)
+_STEP_DATES = re.compile(rf"\s*\((?:{DUE_WORD} {_DAY_TEXT})?(?:,\s*)?(?:{DONE_WORD} {_DAY_TEXT})?\)$")
+# a title that ends in "(בוצע חלקית)" or "(יעד 5 ימים)" is a title: only digits and date marks after the word are dates
 _WIDTHS = {"id": 10, "title": 36, "description": 40, "steps": 40, "folder": 30, "subtopic": 20, "current_due": 20}
 _WRAPPED = ("title", "description", "steps")
 _DATE_FORMAT = "dd/mm/yyyy"
+_UNWRITABLE = re.compile("[\ufffe\uffff\ud800-\udfff]")  # not characters: a file with one of them cannot be read back
 
 
 class WorkbookLocked(UserError):
@@ -103,7 +106,7 @@ def _set_text(cell, value: str) -> None:
     """Store text that Excel can never take for a formula, even when it starts with = + - or @."""
     from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 
-    cell.value = ILLEGAL_CHARACTERS_RE.sub("", value)[:MAX_CELL_CHARS]
+    cell.value = _UNWRITABLE.sub("", ILLEGAL_CHARACTERS_RE.sub("", value))[:MAX_CELL_CHARS]
     cell.data_type = "s"
 
 

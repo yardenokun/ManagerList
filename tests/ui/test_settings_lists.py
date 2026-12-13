@@ -144,6 +144,26 @@ def test_an_unused_item_is_deleted_after_the_question_and_cancelling_deletes_not
     assert names(editor) == [] and repo.list_items("subject", include_archived=True) == []
 
 
+def test_deleting_the_person_who_is_me_forgets_him_so_the_next_person_added_is_not_me(ctx, qtbot, dialogs):
+    from manager_ist import today
+
+    repo = ctx.repo
+    repo.add_person("ראשון")
+    last = repo.add_person("אחרון")
+    ctx.set_pref(today.PREF_ME, last)
+    editor = live(ctx, make_editor(ctx, qtbot, "person"))
+    select(editor, "ראשון")
+    dialogs.expect("ask", True)
+    editor.delete_button.click()  # somebody else: "me" stays
+    qtbot.wait(10)
+    assert today.me_id(ctx.workspace.prefs) == last
+    select(editor, "אחרון")
+    dialogs.expect("ask", True)
+    editor.delete_button.click()
+    qtbot.wait(10)
+    assert today.me_id(ctx.workspace.prefs) is None  # SQLite hands his number to the next person: not "me"
+
+
 def test_a_used_item_says_how_many_tasks_lose_it_and_they_keep_the_rest(ctx, qtbot, dialogs):
     repo = ctx.repo
     subject = repo.add_item("subject", "נושא")

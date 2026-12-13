@@ -20,7 +20,7 @@ from manager_ist.ui.stage_picker import TypeStepPicker
 from manager_ist.ui.task_dialog import TaskDialog
 
 TYPE = "מחקר"
-QUESTION = "ליצור תיקייה בנושא זה עם הפורמטים והדוגמאות המוכנים?"
+QUESTION = "ליצור תיקייה לשלב זה עם הפורמטים והדוגמאות המוכנים?"
 MAKE_FOLDER = "יצירת תיקייה עם הפורמטים..."
 real_choose_type_steps = stage_picker.choose_type_steps
 
@@ -455,7 +455,7 @@ def test_several_steps_are_asked_about_together_and_made_in_one_preview(ctx, qtb
     preview.answer("create")
     dlg.save_button.click()
     question = dialogs.texts("choose")[0]
-    assert question.startswith("ליצור תיקיות בנושאים האלה") and question.count("•") == 3
+    assert question.startswith("ליצור תיקיות לשלבים האלה") and question.count("•") == 3
     assert [item.name for item in preview.seen[0][1]] == [base.name, "חומרים", "ספרות", "כתיבת דוח"]
     assert listing(base) == sorted(["חומרים", "ספרות", "כתיבת דוח"]) and listing(base / "כתיבת דוח") == ["תבנית דוח.docx"]
     assert [s["documents"] for s in ctx.repo.get_task(dlg.saved_ids[0])["steps"]] == [

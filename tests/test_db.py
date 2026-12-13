@@ -685,6 +685,35 @@ def test_upgrading_version_5_gives_the_schema_of_a_new_one_and_keeps_every_row(m
         new.close()
 
 
+def test_upgrading_gives_the_rank_to_urgency_rules_that_are_still_the_old_defaults_and_leaves_changed_ones(
+    make_version_5, tmp_path
+):
+    import json
+    import shutil
+
+    from manager_ist import logic
+
+    old_defaults = ["overdue", "priority", "overdue_days", "days_left"]
+    changed = ["priority", "overdue"]
+    results = {}
+    for name, stored in (("defaults", old_defaults), ("changed", changed), ("none", None)):
+        copy = tmp_path / f"{name}.db"
+        shutil.copy(make_version_5, copy)
+        conn = db.connect(copy)
+        try:
+            conn.execute("DELETE FROM setting WHERE key = 'urgency_rules'")
+            if stored is not None:
+                conn.execute("INSERT INTO setting (key, value) VALUES ('urgency_rules', ?)", (json.dumps(stored),))
+            conn.commit()
+            db.upgrade(conn)
+            row = conn.execute("SELECT value FROM setting WHERE key = 'urgency_rules'").fetchone()
+            results[name] = json.loads(row[0]) if row else None
+        finally:
+            conn.close()
+    assert results == {"defaults": logic.DEFAULT_URGENCY, "changed": changed, "none": None}
+    assert "issuer_rank" in logic.DEFAULT_URGENCY and "issuer_rank" not in old_defaults
+
+
 def test_upgrading_does_not_add_a_recurring_status_when_the_name_is_taken(make_version_5):
     old = db.connect(make_version_5)
     try:

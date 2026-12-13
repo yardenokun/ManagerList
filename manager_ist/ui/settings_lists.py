@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from manager_ist import today
 from manager_ist.repo import UserError
 from manager_ist.ui import widgets
 from manager_ist.ui.app import COLORS, icon
@@ -293,6 +294,7 @@ class ListEditor(QWidget):
         parent: QWidget | None = None,
     ):
         super().__init__(parent)
+        self.ctx = ctx
         self.repo = ctx.repo
         self.source = table
         self.columns = columns
@@ -546,6 +548,8 @@ class ListEditor(QWidget):
                 return
             self._wanted = None
             self.repo.delete_item(self.source, item["id"], moved_to)
+            if self.source == "person" and today.me_id(self.ctx.workspace.prefs) == item["id"]:
+                self.ctx.set_pref(today.PREF_ME, None)  # SQLite gives his number to the next person added
 
     def _status_to_move_to(self, item: dict, used: int) -> int | None:
         """The id of the active status that the tasks of the deleted status move to; None when cancelled."""
@@ -570,11 +574,13 @@ class ListEditor(QWidget):
         if self.source == "subject":
             subtopics = len(self.repo.list_subtopics(item["id"], include_archived=True))
             if subtopics:
-                lines.append(f"יימחקו גם {subtopics} תתי־נושאים של הנושא, והמשימות יישארו בלי תת־נושא.")
+                which = "יימחק גם תת־נושא אחד" if subtopics == 1 else f"יימחקו גם {subtopics} תתי־נושאים"
+                lines.append(f"{which} של הנושא, והמשימות יישארו בלי תת־נושא.")
         elif self.source == "task_type":
             steps = len(self.repo.type_steps(item["id"]))
             if steps:
-                lines.append(f"יימחקו גם {steps} שלבי ברירת המחדל שלו. קבצי הפורמטים שהועתקו אינם נמחקים.")
+                which = "יימחק גם שלב ברירת מחדל אחד שלו" if steps == 1 else f"יימחקו גם {steps} שלבי ברירת המחדל שלו"
+                lines.append(f"{which}. קבצי הפורמטים שהועתקו אינם נמחקים.")
         elif self.source == "person" and used:
             lines.append("האדם יוסר גם מהמשתתפים הנוספים של המשימות.")
             lines.append("בכל משימה שהוא האחראי עליה יידרש אחראי חדש לפני השמירה.")

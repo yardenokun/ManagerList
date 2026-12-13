@@ -193,6 +193,21 @@ def test_a_backup_of_a_newer_version_is_refused_and_says_so(tmp_path):
     refused(foreign_database(tmp_path / "חדש.db", db.APPLICATION_ID, db.USER_VERSION + 1), "גרסה חדשה יותר")
 
 
+def test_a_file_with_our_header_but_none_of_our_tables_is_not_a_backup_and_not_a_locked_file(tmp_path):
+    refused(foreign_database(tmp_path / "ריק.db", db.APPLICATION_ID, db.USER_VERSION), "אינו גיבוי תקין")
+
+
+def test_a_backup_counts_the_formats_that_its_steps_name_because_their_files_are_not_in_it(source):
+    ws, first = source
+    assert read_backup(first).formats == 0
+    type_id = ws.repo.list_items("task_type")[0]["id"]
+    ws.repo.set_type_step_rows(type_id, [{"title": "שלב"}])
+    step_id = ws.repo.type_step_rows(type_id)[0]["id"]
+    ws.repo.add_step_format(step_id, "סוג\\שלב\\טופס.docx")
+    ws.repo.add_step_format(step_id, "סוג\\שלב\\דוגמה.docx")
+    assert read_backup(workspace.backup_now(ws)).formats == 2
+
+
 def test_a_damaged_backup_is_called_damaged(source, tmp_path):
     _, backup = source
     damaged = tmp_path / "פגום.db"

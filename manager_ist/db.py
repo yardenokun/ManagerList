@@ -87,6 +87,7 @@ _STEP_FORMAT_TABLE = """CREATE TABLE type_step_format (
         rel_path TEXT NOT NULL CHECK (trim(rel_path) <> ''),
         UNIQUE (type_step_id, rel_path)
     ) STRICT"""  # a file or folder copied into the formats folder of the workspace (the path is relative to it)
+_URGENCY_V5 = json.dumps(["overdue", "priority", "overdue_days", "days_left"])  # the rules a version-5 workspace stored
 _V6_INDEXES = (
     "CREATE INDEX org_unit_parent ON org_unit(parent_id)",
     "CREATE INDEX person_unit ON person(unit_id)",
@@ -384,6 +385,10 @@ _UPGRADES = {
         _TASK_ORDER_TABLE,
         _STEP_FORMAT_TABLE,
         *_V6_INDEXES,
+        (  # rules that are still the old defaults get the rank of the task giver too; a list the user changed is his
+            "UPDATE setting SET value = ? WHERE key = 'urgency_rules' AND value = ?",
+            (json.dumps(logic.DEFAULT_URGENCY), _URGENCY_V5),
+        ),
     ),
 }
 

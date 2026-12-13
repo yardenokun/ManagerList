@@ -35,6 +35,7 @@ TITLES = [
     "סטטוסים",
     "סדרי עדיפויות",
     "דרגות נותני משימה",
+    "משימות להיום",
     "כללי דחיפות",
     "התראות ומועדי יעד",
     "נתיבים ותיקיות",
@@ -100,9 +101,9 @@ def type_id(repo, name):
 
 
 def test_every_section_loads_in_order(page):
-    assert len(TITLES) == 13 and "פרויקטים" not in TITLES  # the projects list left the program
+    assert len(TITLES) == 14 and "פרויקטים" not in TITLES  # the projects list left the program
     assert [page.sections.item(i).text() for i in range(page.sections.count())] == TITLES
-    assert page.stack.count() == 13 and "project" not in page.editors
+    assert page.stack.count() == 14 and "project" not in page.editors
     assert [title for title, _icon, _hint in settings_page.SECTIONS] == TITLES
     for row, title in enumerate(TITLES):
         page.sections.setCurrentRow(row)

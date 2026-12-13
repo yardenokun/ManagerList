@@ -140,7 +140,10 @@ def attach(workspace_folder: str, type_name: str, step_title: str, source: str) 
     library would be longer than MAX_FILE_PATH or the copy fails (the OSError is the `__cause__`)."""
     source = ntpath.normpath(source.strip()) if source and source.strip() else ""
     base = ntpath.basename(source)
-    if not (ntpath.splitdrive(source)[0] and ntpath.isabs(source) and base):
+    drive, rest = ntpath.splitdrive(source)
+    if drive and rest in ("", "\\", "/"):
+        raise UserError("אי אפשר לצרף כונן שלם. יש לבחור קובץ או תיקייה שנמצאים בו")
+    if not (drive and ntpath.isabs(source) and base):
         raise UserError("הנתיב שנבחר אינו נתיב מלא של קובץ או של תיקייה")
     files, reason = files_of(source)
     if reason:

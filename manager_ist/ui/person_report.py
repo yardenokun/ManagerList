@@ -249,7 +249,7 @@ class PersonReportDialog(QDialog):
         if self.person_id is None:
             return "בחרו אדם כדי לראות את המשימות שהוא צריך לבצע."
         if not self.rows:
-            return "אין משימות פתוחות לאדם הזה."
+            return "אין משימות פתוחות לאדם הזה" + ("." if self.ctx.sees_everything() else " בתצוגה שלך.")
         if self.dirty:
             order = "הסדר שונה ולא נשמר"
         else:
@@ -295,9 +295,13 @@ class PersonReportDialog(QDialog):
         menu.deleteLater()
 
     def _save(self) -> bool:
-        """Keeps the order shown for this person. False (after saying why) when it could not be saved."""
+        """Keeps the order shown for this person. False (after saying why) when it could not be saved. The places
+        of tasks that this user does not see (the view of his unit) stay as they were, after the shown ones."""
+        repo = self.ctx.repo
+        seen = {row.id for row in self.ctx.tasks()}
+        unseen = [task_id for task_id in repo.person_task_order(self.person_id) if task_id not in seen]
         try:
-            self.ctx.repo.set_person_task_order(self.person_id, [r.id for r in self.rows])
+            repo.set_person_task_order(self.person_id, [r.id for r in self.rows] + unseen)
         except UserError as problem:
             widgets.error(self, str(problem))
             return False

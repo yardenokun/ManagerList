@@ -181,6 +181,20 @@ def test_the_cycle_is_shown_only_for_a_recurring_status(ctx, qtbot):
     assert not cycle_shown(dialog)
 
 
+def test_a_missing_cycle_is_said_before_the_question_about_a_folder_and_the_cursor_goes_to_it(
+    ctx, qtbot, folder_asked
+):
+    dialog = open_dialog(ctx, qtbot)
+    dialog.title.setText("חוזרת")
+    pick(dialog.combos["status_id"], "מחזורי")
+    dialog.save_button.click()
+    assert REFUSAL in dialog.message.text() and folder_asked == []  # no question about a folder for a save that fails
+    assert dialog.focusWidget() in (dialog.cycle_every, dialog.cycle_every.lineEdit())
+    dialog.cycle_every.setValue(2)
+    dialog.save_button.click()
+    assert folder_asked == [] and dialog.focusWidget() is dialog.cycle_unit
+
+
 def test_saving_a_recurring_task_without_a_cycle_is_refused_with_the_sentence_of_the_repository(ctx, qtbot):
     dialog = open_dialog(ctx, qtbot)
     dialog.title.setText("חוזרת")

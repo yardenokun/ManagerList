@@ -827,6 +827,18 @@ def test_the_dialog_says_what_the_backup_holds(qtbot, backup):
     assert dialog.windowTitle() == "שחזור מגיבוי"
 
 
+def test_the_dialog_says_that_the_files_of_the_formats_are_not_in_the_backup(qtbot, backup):
+    from dataclasses import replace
+
+    info = workspace.read_backup(backup)
+    for formats, said in ((0, False), (3, True)):
+        dialog = RestoreDialog(replace(info, formats=formats))
+        qtbot.addWidget(dialog)
+        note = next(t for t in labels_of(dialog) if t.startswith("תיווצר סביבת עבודה חדשה"))
+        assert ("אינם נשמרים בגיבוי" in note) is said
+        assert not said or "תיקיית פורמטים" in note
+
+
 def test_the_dialog_says_when_the_backup_is_of_an_older_version(qtbot, version_1_folder):
     dialog = RestoreDialog(workspace.read_backup(old_backup_file(version_1_folder)))
     qtbot.addWidget(dialog)

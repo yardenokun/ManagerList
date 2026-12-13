@@ -124,7 +124,7 @@ def unit_path(items: list[Unit], unit_id: int) -> str:
     by_id = {unit.id: unit for unit in items}
     names = []
     unit = by_id.get(unit_id)
-    while unit is not None:
+    while unit is not None and len(names) <= len(by_id):  # a database edited by hand may hold a loop
         names.append(unit.name)
         unit = by_id.get(unit.parent_id)
     return " / ".join(reversed(names))
@@ -277,6 +277,8 @@ def assign(repo: Repo, person_id: int, unit_id: int | None, role: str | None) ->
         raise UserError("תפקיד דורש יחידה")
     if unit_id is not None:
         _require_unit(repo, unit_id)
+        if repo.conn.execute("SELECT archived FROM person WHERE id = ?", (person_id,)).fetchone()[0]:
+            raise UserError("האדם בארכיון. יש לשחזר אותו קודם מרשימת האנשים")
     with _atomic(repo):
         repo.conn.execute(
             "UPDATE person SET unit_id = ?, role = ?, code_hash = CASE WHEN ? IS NULL THEN '' ELSE code_hash END "

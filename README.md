@@ -27,8 +27,8 @@ Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
   archive, delete any selected tasks for good ("מחיקה..." in the context menu: asks first, says it cannot be undone and
   offers the archive instead; the Delete key still archives; "ריקון הארכיון..." beside "הצג ארכיון" deletes the whole archive,
   after the same question), open the linked folder ("פתח תיקיית פרויקט" for a task whose type carries the engineering-project
-  guide), export the filtered or the selected tasks) and settings (13 sections, the last one is the password: people, task types, default steps, subjects and subtopics, statuses, priority orders, ranks of the task givers, urgency rules,
-  alerts and deadlines, paths and folders (with "back up now"), display).
+  guide), export the filtered or the selected tasks) and settings (14 sections, the last one is the password: people, task types, default steps, subjects and subtopics, statuses, priority orders, ranks of the task givers, the window of today, urgency rules,
+  alerts and deadlines, paths and folders (with "back up now"), display, organisation and users).
 - **Task dialog:** all listed fields, save / save and add another / cancel. The execution steps are always visible beside the form
   (not in a tab), kept plain on purpose (few buttons): "+ שלב" adds a step, a tick marks it done, and "· 3/5" after the
   heading shows how many are done (the tooltip spells it out). Renaming, moving up or down and removing are in the menu of
@@ -51,15 +51,15 @@ Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
   columns notes, project and date received are no longer on the form or in the lists, the filters, the donut or Excel; what an
   older workspace has stored in them is kept untouched in the database. The task's folder
   ("תיקיית המשימה") sits under the status: one button "בחירה ▼" offers "בחירת תיקייה קיימת…" and "תיקייה חדשה
-  בשם המשימה…", with "פתיחה" and the box "יצירת תיקיות לפרויקט ולכל שלב" beside it (see "Folders of a task"). Choosing a
+  בשם המשימה…", with "פתיחה" and the box "יצירת תיקיות למשימה ולשלבים" beside it (see "Folders of a task"). Choosing a
   single document is no longer offered here: documents belong to the steps. Saving a task with no folder asks "למשימה אין
   תיקייה. האם יש תיקייה למשימה?" (choose an existing folder / make a folder / no folder): not every task needs one. The
   question is skipped when any step of the task has a document or a folder. The responsible list ends with "אחר..." and the issuer and the enterer have a "+" button: each asks for
   the name of a new person. Three people are independent and optional: the **issuer** (נותן המשימה: who gave the task,
   e.g. a senior commander or a manager), the **enterer** (מזין המשימה: who put it into the system, not necessarily the
   issuer and not necessarily the one who does it) and the **responsible** (אחראי משימה). The enterer is chosen from the
-  same people list and never filled in automatically (only "save and add another" carries it over to the next task of the
-  same series, like the issuer); it has a filter, a grouping and an optional table column like the issuer, and
+  same people list; it is empty unless somebody is logged in (a workspace with users: then it is the user who creates or imports the
+  task), and "save and add another" carries it over to the next task of the same series, like the issuer; it has a filter, a grouping and an optional table column like the issuer, and
   it is in the Excel export and import.
 - **Engineering projects (task type "ניהול פרויקט"):** the type carries the owner's engineering-project guide: 12 stages
   (01-12) and 5 cross-cutting folders (00, 13-16). A new task of this type starts with the 12 stages as its steps, in the
@@ -70,10 +70,10 @@ Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
   one question (answered "ביטול", nothing changes); ticking adds it where the guide puts it. Quick choices "פרויקט מלא",
   "בלי רכש", "רכישת מוצר מדף"; their tooltip carries the guide's general advice. The chosen folders sit in a folded group
   "תיקיות רוחביות" under the steps: they hold documents and folders like a step but have no tick box and do not count in
-  the progress. Nothing is created on disk unless the box "יצירת תיקיות לפרויקט ולכל שלב" is ticked (next bullet); otherwise
+  the progress. Nothing is created on disk unless the box "יצירת תיקיות למשימה ולשלבים" is ticked (next bullet); otherwise
   only links are kept, as everywhere. A renamed stage keeps its explanation; steps typed by hand work as before. The
   explanations are drafts written from the guide, for the owner to check.
-- **Folders of a task (requested 2026-12-12):** tick "יצירת תיקיות לפרויקט ולכל שלב" in the task dialog and save. A preview
+- **Folders of a task (requested 2026-12-12):** tick "יצירת תיקיות למשימה ולשלבים" in the task dialog and save. A preview
   lists the project folder and one folder per step (what exists, what would be added, a tick per step to leave one out);
   only "יצירה ושמירה" makes a folder of the task ("שמירה בלי ליצור תיקיות" saves the task alone, "חזרה לעריכה" goes back;
   the first preview also makes the formats library, see below; when it cannot be made the preview says so in one line and
@@ -136,13 +136,13 @@ Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
   personal code. Once a code exists, a workspace asks for a code when it is opened ("החלפת משתמש" in the menu of the user at the
   right edge of the header changes the user), and every page, search and export shows only the tasks of the user's unit (a branch
   head: the whole branch; a member: his own unit) and the tasks where he is responsible, a participant, the task giver or the
-  enterer. After 5 wrong codes the login waits 30 seconds, doubling each time. The first code makes a recovery key that is shown once
+  enterer (the numbers "used by N tasks" in the settings and the duplicate check of an Excel import still count every task of the
+  workspace, and every settings section stays open to a logged-in user). After 5 wrong codes the login waits 30 seconds, doubling each time. The first code makes a recovery key that is shown once
   ("שכחתי את הקוד" asks for it); without the key and a code the workspace cannot be opened in the program (the way out
   is the one for a lost settings password: set the column `code_hash` of every row of the table `person` of `workspace.db` to
   an empty text with any SQLite tool; the units and the roles stay). **This is a view filter, not security:** the
   database file is not encrypted, so anyone who can open the workspace folder can read every task; real separation is the
-  permissions of the operating system on folders of the file server. The shared workbook holds every task, so only the branch head
-  of the whole tree refreshes it. With no code, nothing changes.
+  permissions of the operating system on folders of the file server. The shared workbook holds every task, so only a branch head who sees every task (one top unit) refreshes it. With no code, nothing changes.
 - **Excel:** export all, filtered or selected tasks (right mouse button on the task list), refresh the workspace workbook, import with preview, column mapping,
   duplicate handling and an approval step (there is no project import any more). The "הוספת משימה" button opens a menu:
   "משימה חדשה", "העלאת רשימת משימות מקובץ Excel…" and "הורדת תבנית לרשימת משימות…" (Ctrl+N still opens the new-task dialog;
@@ -150,7 +150,8 @@ Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
   names of the workspace, what is created and skipped) and the sheet "משימות" with the header row only, one task per row.
   Its columns, in order: שם המשימה (the only mandatory one), תיאור, סוג משימה, נושא, תת־נושא, נותן המשימה, מזין
   המשימה, אחראי משימה, משתתפים נוספים (names separated by ;), תאריך התחלה, מועד יעד מקורי, מועד יעד (תג"ב),
-  תאריך השלמה, עדיפות, סטטוס, שלבי ביצוע (one step per line in the cell, a done step starts with "✓ "), תיקייה. A file made
+  תאריך השלמה, עדיפות, סטטוס, כל כמה זמן (the cycle of a recurring task, e.g. "כל 2 שבועות"), שלבי ביצוע (one step per line in the cell, a done step starts with "✓ ",
+  its dates may end the line: "(יעד 20/06/2026, בוצע 15/06/2026)"), תיקייה. A file made
   from an older template is still read: its header "מועד יעד נוכחי" is recognised as מועד יעד (תג"ב), and its columns פרויקט,
   תאריך קבלה and הערות are ignored.
 - **Colours:** a button in the sidebar (and one on the launcher) switches the whole program between the light theme and a dark grey one; the choice is remembered in `%LOCALAPPDATA%\Manager-ist\app_settings.json`. The native Windows file and folder pickers are drawn by Windows; they were not looked at in the dark theme.

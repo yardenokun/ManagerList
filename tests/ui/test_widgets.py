@@ -1004,6 +1004,37 @@ def test_open_folder_that_does_not_answer_gives_a_still_working_message(qtbot, m
     assert opened == [] and len(dialogs.calls) == 1
 
 
+def test_a_late_answer_that_says_why_it_failed_is_still_shown_after_the_still_working_message(
+    qtbot, monkeypatch, tmp_path, dialogs
+):
+    opened = fake_startfile(monkeypatch)
+    dialogs.expect("error", None, None)
+    release = threading.Event()
+    monkeypatch.setattr(widgets, "FOLDER_TIMEOUT_MS", 100)
+    monkeypatch.setattr(widgets, "_folder_status", lambda path: (release.wait(5), "unavailable")[1])
+    widgets.open_folder_in_explorer(None, str(tmp_path))
+    qtbot.waitUntil(lambda: len(dialogs.calls) == 1, timeout=3000)
+    assert "הפעולה נמשכת" in dialogs.texts("error")[0]
+    release.set()  # the dead server finally answers: the user learns that it is the server
+    qtbot.waitUntil(lambda: len(dialogs.calls) == 2, timeout=3000)
+    assert UNAVAILABLE_TEXT in dialogs.texts("error")[1] and opened == []
+
+
+def test_open_file_opens_a_document_itself_and_only_shows_the_folder_of_anything_that_starts_a_program(
+    qtbot, monkeypatch, tmp_path
+):
+    opened = fake_startfile(monkeypatch)
+    monkeypatch.setattr(widgets, "_folder_status", lambda path: "file")  # the names need not exist on the disk
+    document = str(tmp_path / "דוח.docx")
+    widgets.open_file(None, document)
+    qtbot.waitUntil(lambda: len(opened) == 1, timeout=3000)
+    assert opened == [os.path.normpath(document)]
+    for number, name in enumerate(["a.exe", "B.URL", "c.exe.", "d.exe ", "e.Py", "f.chm", "g.PIF", "h.msc"], start=2):
+        widgets.open_file(None, str(tmp_path / name))
+        qtbot.waitUntil(lambda number=number: len(opened) == number, timeout=3000)
+        assert opened[-1] == str(tmp_path), name  # the folder is shown, the file is never started
+
+
 def test_open_folder_startfile_failure_is_reported(qtbot, monkeypatch, tmp_path, dialogs):
     dialogs.expect("error")
 

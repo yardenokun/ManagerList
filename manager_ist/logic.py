@@ -475,7 +475,8 @@ URGENCY_CRITERIA = {
     "status": "סטטוס (לפי סדר הסטטוסים)",
 }
 # What a NEW workspace starts with. A workspace made earlier keeps the rules its user stored (the settings page
-# offers the rank as one more rule to switch on): they are never rewritten.
+# offers the rank as one more rule to switch on); only rules that were still the old defaults get the rank, once,
+# by the upgrade to version 6 (db._UPGRADES).
 DEFAULT_URGENCY = ["overdue", "priority", "issuer_rank", "overdue_days", "days_left"]
 DEFAULT_URGENT_LIMIT = 8
 _NO_DEADLINE = 10**6

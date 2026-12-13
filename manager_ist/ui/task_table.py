@@ -213,6 +213,8 @@ class _Model(QAbstractTableModel):
                 # the trailing edge (left in RTL): the bar takes the leading edge
                 return Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
             if role == Qt.ItemDataRole.ToolTipRole:
+                if row.steps_total == 1:
+                    return "השלב היחיד הושלם" if row.steps_done else "השלב היחיד טרם הושלם"
                 if row.steps_total:
                     return f"{row.steps_done} מתוך {row.steps_total} שלבים הושלמו"
                 return "אין שלבים במשימה"

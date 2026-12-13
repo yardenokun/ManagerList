@@ -6,7 +6,9 @@ the program: the user can work in the main window while it is open. What it list
 double click on a task opens it for editing.
 
 Below the table: a tick box that switches the window off (it is kept in the workspace preferences), "אני" (whose
-tasks are listed; hidden when a user is logged in, who is "me"), the button "הכנת הודעה ב־Outlook" and "סגירה".
+tasks are listed; hidden when a user is logged in, who is "me"), the button "הכנת הודעה ב־Outlook" and "סגירה". The
+same switch and the same "אני" are in the settings (`settings_today.py`), which can also open the window on demand;
+both places follow the preferences, so they never disagree.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor, QFont
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -61,6 +64,29 @@ def open_once_a_day(ctx: AppContext, parent: QWidget | None = None) -> TodayDial
         pass  # workspace.json cannot be written: the window opens anyway, and may open again at the next opening
     window.show()
     return window
+
+
+def open_now(ctx: AppContext, parent: QWidget | None = None) -> TodayDialog:
+    """Opens the window on request: even when it is switched off, has already opened today or has nothing to show,
+    and without writing down that it opened. A window that is already open only comes to the front."""
+    for window in QApplication.topLevelWidgets():
+        if isinstance(window, TodayDialog) and window.ctx is ctx:
+            window.reload()
+            window.raise_()
+            window.activateWindow()
+            return window
+    window = TodayDialog(ctx, parent)
+    window.show()
+    return window
+
+
+def me_person_id(ctx: AppContext) -> int | None:
+    """The person whose tasks are listed: the logged-in user, else the one chosen in the settings (saved in the
+    workspace). A saved person who is no longer among the active people is no one: everybody's tasks show."""
+    if ctx.me_person_id() is not None:
+        return ctx.me_person_id()
+    saved = today.me_id(ctx.workspace.prefs)
+    return saved if saved in {person["id"] for person in ctx.repo.list_people()} else None
 
 
 class TodayDialog(QDialog):
@@ -132,17 +158,23 @@ class TodayDialog(QDialog):
         layout.addLayout(buttons)
         self.reload()
         ctx.data_changed.connect(self.reload)
+        ctx.prefs_changed.connect(self._prefs_changed)  # the settings can switch it and choose "me" too
         widgets.fit_to_screen(self)
 
     # ------------------------------------------------------------------------------------------ what it lists
 
     def _me(self) -> int | None:
-        """The person whose tasks are listed: the logged-in user, else the one chosen here (saved in the
-        workspace). A saved person who is no longer among the active people is no one: everybody's tasks show."""
-        if self.ctx.me_person_id() is not None:
-            return self.ctx.me_person_id()
-        saved = today.me_id(self.ctx.workspace.prefs)
-        return saved if saved in {person["id"] for person in self.ctx.repo.list_people()} else None
+        return me_person_id(self.ctx)
+
+    def _prefs_changed(self) -> None:
+        """The switch or "me" was changed elsewhere (the settings): shows the same here, without saving again."""
+        for widget in (self.switch_box, self.me_combo):
+            widget.blockSignals(True)
+        self.switch_box.setChecked(bool(self.ctx.workspace.prefs.get(today.PREF_ENABLED, True)))
+        self.me_combo.setCurrentIndex(max(0, self.me_combo.findData(self._me())))
+        for widget in (self.switch_box, self.me_combo):
+            widget.blockSignals(False)
+        self.reload()
 
     def reload(self) -> None:
         """Lists the tasks again (the data changed, or "me" did)."""
@@ -200,8 +232,7 @@ class TodayDialog(QDialog):
         self._save(today.PREF_ENABLED, checked)
 
     def _me_chosen(self) -> None:
-        self._save(today.PREF_ME, self.me_combo.currentData())
-        self.reload()
+        self._save(today.PREF_ME, self.me_combo.currentData())  # the preference signal lists the tasks again
 
     def _save(self, key: str, value) -> None:
         try:

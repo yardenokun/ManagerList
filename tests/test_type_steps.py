@@ -200,22 +200,10 @@ def test_the_old_list_of_titles_keeps_what_hangs_on_a_step_whose_title_stays(rep
 # ------------------------------------------------------------------------------------------ which steps a new task gets
 
 
-def test_a_new_task_gets_the_automatic_steps_and_is_offered_the_suggested_ones(repo, kind):
-    repo.set_type_step_rows(kind, [
-        {"title": "אוטומטי 1"}, {"title": "מוצע 1", "mode": "suggested"}, {"title": "אוטומטי 2", "mode": "auto"},
-        {"title": "מוצע 2", "mode": "suggested", "folder_name": "תיקייה"},
-    ])  # fmt: skip
-    auto, suggested = repo.steps_for_new_task(kind)
-    assert [r["title"] for r in auto] == ["אוטומטי 1", "אוטומטי 2"]
-    assert [r["title"] for r in suggested] == ["מוצע 1", "מוצע 2"]
-    assert suggested[1]["folder_name"] == "תיקייה" and suggested[1]["formats"] == []
-    assert repo.steps_for_new_task(999) == ([], [])
-
-
 def test_the_default_steps_of_the_experiment_type_are_all_automatic(repo):
     experiments = next(t["id"] for t in repo.list_items("task_type") if t["name"] == db.EXPERIMENT_TYPE)
-    auto, suggested = repo.steps_for_new_task(experiments)
-    assert [r["title"] for r in auto] == list(db.EXPERIMENT_STEPS) and suggested == []
+    rows = repo.type_step_rows(experiments)
+    assert [r["title"] for r in rows] == list(db.EXPERIMENT_STEPS) and {r["mode"] for r in rows} == {"auto"}
 
 
 # ------------------------------------------------------------------------------------------ the rows of the formats

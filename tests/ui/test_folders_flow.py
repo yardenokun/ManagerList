@@ -87,7 +87,7 @@ def listing(path) -> list[str]:
 
 def test_the_box_is_in_the_form_and_starts_off(ctx, qtbot):
     dlg = dialog_for(ctx, qtbot)
-    assert not dlg.make_folders.isChecked() and dlg.make_folders.text() == "יצירת תיקיות לפרויקט ולכל שלב"
+    assert not dlg.make_folders.isChecked() and dlg.make_folders.text() == "יצירת תיקיות למשימה ולשלבים"
     assert "קבצים קיימים לא נדרסים" in dlg.make_folders.toolTip()
 
 

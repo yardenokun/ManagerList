@@ -157,7 +157,7 @@ def _recurring_status_must_be_open(kind: str, recurring) -> None:
         raise UserError('סטטוס מחזורי חייב להיות פתוח: לא מסוג "הושלם" ולא מסוג "בוטל"')
 
 
-def _recurrence(data: dict) -> tuple[int, str]:
+def recurrence_of(data: dict) -> tuple[int, str]:
     """The cycle of a task whose status is recurring: both parts, or a UserError."""
     every, unit = data.get("recurrence_every"), data.get("recurrence_unit")
     valid_every = isinstance(every, int) and not isinstance(every, bool) and 1 <= every <= cycles.MAX_EVERY
@@ -192,8 +192,8 @@ def _step_folder_name(name: str | None) -> str:
         raise UserError(f"שם התיקייה ארוך מדי (עד {FOLDER_NAME_LIMIT} תווים)")
     if name != logic.safe_folder_name(name, FOLDER_NAME_LIMIT):
         raise UserError(
-            'שם התיקייה אינו יכול להכיל את התווים \\ / : * ? " < > | ואינו יכול להסתיים בנקודה '
-            "או להיות שם שמור למערכת ההפעלה (כמו CON או NUL)"
+            'שם התיקייה אינו יכול להכיל את התווים \\ / : * ? " < > | או סימני כיוון בלתי נראים (שמועתקים לפעמים '
+            "מ־Word או מהאינטרנט), ואינו יכול להסתיים בנקודה או להיות שם שמור למערכת ההפעלה (כמו CON או NUL)"
         )
     return name
 
@@ -360,6 +360,11 @@ class Repo:
                 _recurring_status_must_be_open(
                     values.get("kind", now["kind"]), values.get("recurring", now["recurring"])
                 )
+                if values.get("recurring") and not now["recurring"] and self.usage_count("status", item_id):
+                    raise UserError(
+                        'יש משימות בסטטוס הזה, ולמשימה מחזורית חייב להיות "כל כמה זמן". '
+                        "יש להעביר אותן קודם לסטטוס אחר"
+                    )
         with self.transaction():
             self._update(table, item_id, values)
             if "kind" in values:  # the completion date exists exactly while the status is of kind 'done'
@@ -504,11 +509,14 @@ class Repo:
         self._update("person", item_id, {"name": _clean_name(name)})
 
     def set_person_archived(self, item_id: int, flag: bool) -> None:
-        """An archived person is not offered any more. A user of the organisation (a person with a role) is not
-        archived: he would still log in with his code but vanish from the lists and from the recovery."""
-        row = self.conn.execute("SELECT role FROM person WHERE id = ?", (item_id,)).fetchone()
-        if flag and row is not None and row["role"]:
-            raise UserError('האדם הוא משתמש במבנה הארגוני. יש להסיר אותו קודם בסעיף "מבנה ארגוני ומשתמשים"')
+        """An archived person is not offered any more. A person of the organisation (in a unit, with or without a
+        role) is not archived: a user would still log in with his code but vanish from the lists and from the
+        recovery, and a unit could not be emptied of someone nobody sees."""
+        row = self.conn.execute("SELECT role, unit_id FROM person WHERE id = ?", (item_id,)).fetchone()
+        if flag and row is not None and (row["role"] or row["unit_id"] is not None):
+            raise UserError(
+                'האדם משויך ליחידה במבנה הארגוני. יש להוציא אותו משם קודם בסעיף "מבנה ארגוני ומשתמשים"'
+            )
         self._update("person", item_id, {"archived": int(flag)})
 
     def set_issuer_rank(self, person_id: int, rank: int | None) -> None:
@@ -587,12 +595,6 @@ class Repo:
         ):
             by_id[f["type_step_id"]]["formats"].append({"id": f["id"], "rel_path": f["rel_path"]})
         return steps
-
-    def steps_for_new_task(self, type_id: int) -> tuple[list[dict], list[dict]]:
-        """(automatic steps, suggested steps) of a task type, as `type_step_rows`: the first go into every new task of
-        the type, the second are offered to the user, who picks the ones to add."""
-        rows = self.type_step_rows(type_id)
-        return [r for r in rows if r["mode"] == "auto"], [r for r in rows if r["mode"] == "suggested"]
 
     def set_type_step_rows(self, type_id: int, rows: list[dict]) -> list[int]:
         """Replace the default steps of a task type IN PLACE; returns the ids of the steps, in order.
@@ -841,7 +843,7 @@ class Repo:
         row["completed_date"] = (
             (row["completed_date"] or date.today().isoformat()) if status["kind"] == "done" else None
         )
-        cycle = _recurrence(data) if status["recurring"] else (None, None)
+        cycle = recurrence_of(data) if status["recurring"] else (None, None)
         row["recurrence_every"], row["recurrence_unit"] = cycle
         return row
 

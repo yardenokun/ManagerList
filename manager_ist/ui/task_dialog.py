@@ -50,7 +50,7 @@ from PySide6.QtWidgets import (
 )
 
 from manager_ist import catalog, cycles, folders, formats, logic
-from manager_ist.repo import UserError
+from manager_ist.repo import UserError, recurrence_of
 from manager_ist.ui import folders_dialog, type_folders, widgets
 from manager_ist.ui.app import COLORS, DEADLINE_COLORS, icon
 from manager_ist.ui.settings_lists import make_tool_button
@@ -309,7 +309,7 @@ class TaskDialog(QDialog):
         self.open_button = _button(OPEN_TEXT, "folder-open")  # "פתח תיקיית פרויקט" for a task of the project type
         self.open_button.setToolTip("פותח את התיקייה, או את התיקייה שבה נמצא המסמך")
         self.open_button.clicked.connect(lambda: widgets.open_folder_in_explorer(self, self.folder.text().strip()))
-        self.make_folders = QCheckBox("יצירת תיקיות לפרויקט ולכל שלב")
+        self.make_folders = QCheckBox("יצירת תיקיות למשימה ולשלבים")
         self.make_folders.setToolTip(
             "בשמירה תוצג תצוגה מקדימה: תיקייה למשימה ובה תיקייה לכל שלב (01_, 02_ ...), עם הסבר על השלב "
             "ופורמטים מוכנים. קבצים קיימים לא נדרסים ושום דבר לא נמחק"
@@ -940,6 +940,13 @@ class TaskDialog(QDialog):
             self._show("יש למלא את שדות החובה: " + ", ".join(label for label, _widget in missing), "error")
             missing[0][1].setFocus()
             return
+        if self._is_recurring():  # before any question about folders: the repository would refuse it afterwards
+            try:
+                recurrence_of(data)
+            except UserError as error:
+                self._show(str(error), "error")
+                (self.cycle_every if not data["recurrence_every"] else self.cycle_unit).setFocus()
+                return
         if self.make_folders.isChecked() and data["title"].strip():
             if not self._make_folders(data, steps):
                 return
