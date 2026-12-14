@@ -77,7 +77,7 @@ manager_ist/
   ui/settings_lists.py        the list editors the settings sections are made of
   ui/settings_ranks.py        the section "דרגות נותני משימה": one rank number per person (section 4, "Rank of the task giver")
   ui/excel_ui.py              import wizard, export/refresh dialogs, the "הוספת משימה" menu (new task / upload a list / template)
-  ui/mail_ui.py               "שליחת משימה ב־Outlook...": builds the draft in a worker thread and opens it (section 6a)
+  ui/mail_ui.py               "שמירת טיוטה ל־Outlook...": asks where to save, writes the draft in a worker thread, never opens it (6a)
   ui/person_report.py         the window "דוח משימות לאדם": table with drag-to-reorder, saved order, Excel export (section 6)
   ui/probe_dialog.py          the "בדיקת תיקייה משותפת" dialog: runs probe.run in a worker thread (section 9)
   ui/today_dialog.py          TodayDialog: "משימות להיום" (non-modal, once a day, with the window's own switch and "me")
@@ -442,15 +442,19 @@ Network/sync paths: warn with a confirmation (default = cancel); never silently 
   exported, so an imported task has typed steps without a "?" explanation.
 
 ## 6a. Outlook drafts (`mailing.py` + `ui/mail_ui.py`) and restore from a backup
-- "שליחת משימה ב־Outlook..." (context menu of the task table; `mail_ui.send_tasks_dialog(ctx, parent, rows)`, and
-  `send_today_dialog(ctx, parent, due, fillers, day)` for the list of today) writes a draft as an RFC 5322 `.eml` file
-  with `X-Unsent: 1` and an empty `To:` into a NEW file `Manager-ist-<time>-<n>.eml` in the user's temp folder, then opens
-  it with `QDesktopServices.openUrl` (Windows hands it to the default mail program, where it shows as a draft to
-  complete and send). No COM, no `mailto:`, no network or process code: `mailing.py` is plain functions that write the
+- "שמירת טיוטה ל־Outlook..." (context menu of the task table; `mail_ui.send_tasks_dialog(ctx, parent, rows)`, and
+  `send_today_dialog(ctx, parent, due, fillers, day)` for the list of today) asks where to save (`widgets.pick_save_file`,
+  proposing `<title>.eml`) and writes a draft as an RFC 5322 `.eml` file with `X-Unsent: 1` and an empty `To:` there, in a
+  worker thread, through `<file>.partial` renamed over the target (the save dialog already asked about replacing it). **The
+  program never opens the file** (the owner's decision of 2026-12-14, version 1.1.2; 1.1.0 and 1.1.1 wrote it into the temp
+  folder and opened it with `QDesktopServices.openUrl`, which no longer exists in the code): a box says where it is and that
+  nothing was sent or opened, with "פתיחת התיקייה" (`widgets.open_folder_in_explorer`, which shows the folder that holds a
+  file) and "סגירה"; the user opens the file himself, which normally shows it in Outlook as a draft to complete and send. No
+  COM, no `mailto:`, no network or process code: `mailing.py` is plain functions that write the
   bytes by hand (UTF-8 subject as RFC 2047 encoded words of at most 75 characters, `multipart/mixed` holding
   `multipart/alternative` (plain text + HTML with `dir="rtl"`) and the Excel attachment, all base64, CRLF line ends).
-  The attachment is the same workbook as "ייצוא ל־Excel...", built in memory (`excel.tasks_workbook_bytes`). Files in the
-  temp folder are never deleted by the program. The format was checked with a strict parser of our own and with the
+  The attachment is the same workbook as "ייצוא ל־Excel...", built in memory (`excel.tasks_workbook_bytes`). The program
+  never deletes a draft (the user chose where it is). The format was checked with a strict parser of our own and with the
   standard library `email` package in the tests; **opening the draft in a real Outlook was NOT verified** (none was
   available), so check it on a PC that has Outlook.
 - Restore from a backup (launcher tile "שחזור מגיבוי..." -> `launcher.RestoreDialog`): pick a `.db` backup (the dialog
@@ -828,7 +832,7 @@ that treats a saved id that is no longer among the active people as "no one" and
   and the due date of the next step when it is today or earlier; the fillers come after a separator row, muted. Without a login
   there is an "אני" combo (the active people, blank = everyone) that writes `me_id`; with a login `ctx.me_person_id()` is "me"
   and the combo is hidden; a saved id that is not among the active people is "no one". The check box "להציג חלון זה בכל
-  פתיחה..." writes `today_enabled`; "הכנת הודעה ב־Outlook" calls `mail_ui.send_today_dialog`. `tests/ui/conftest.py` sets
+  פתיחה..." writes `today_enabled`; "שמירת טיוטה ל־Outlook" calls `mail_ui.send_today_dialog`. `tests/ui/conftest.py` sets
   `main_window.TODAY_DELAY_MS` to a huge value for every UI test, so a test window never shows it by itself. The day is
   recorded per workspace, not per user: after `switch_user` the window is not shown again the same day (and `switch_user`
   closes a window that is open, so nothing of the user who leaves stays in view). The settings section "משימות להיום"
@@ -905,12 +909,13 @@ task dialog).**
   move). The dialog sets it for the steps `type_folders.owners` returns, so a task with the checkbox "יצירת תיקיות למשימה
   ולשלבים" and a step with its own folder does not get the same files twice, in a numbered folder and in the step's folder;
   the step's folder is made by the question that follows.
-- *Opening files (`widgets.open_file(parent, path)`).* Same worker-thread status check as `open_folder_in_explorer` (both are
-  `_open`): a file is opened by its default program (`os.startfile`), a folder is shown in Explorer, and a missing path, no
-  permission and an unreachable server have their own messages. A program or a script (`_PROGRAMS`: .exe .com .scr .msi .bat
-  .cmd .ps1 .vbs .vbe .js .jse .wsf .hta .lnk .jar .reg .cpl .dll) is NEVER started: its folder is shown instead. The same
-  file is offered in the menu of a step ("פתיחת הקובץ", "פתיחת התיקייה") and in the formats list of the settings. No new
-  process-spawning code (`packaging/build_check.py` still passes).
+- *No file is ever opened (version 1.1.2; 1.1.0 and 1.1.1 had `widgets.open_file`, which opened a file by its default program
+  and refused 43 program and script types).* The program opens FOLDERS only, as 1.0.0 did: `widgets.open_folder_in_explorer`
+  does the worker-thread status check and the one `os.startfile` call (`_open`), on a folder; a path that is a file gives the
+  folder that holds it. A ready format is offered in the menu of a step as "הצגת הקובץ בתיקייה" (one format) or "הצגת קובץ
+  בתיקייה" (a list), and in the formats list of the settings (double click, and "פתיחת התיקייה" in its menu); both show the
+  folder of the copy in the library. With no file opened the list of refused types has nothing to guard and is gone.
+  `QDesktopServices` is not used anywhere. No new process-spawning code (`packaging/build_check.py` still passes).
 ## 10b. Updates of a task (the owner's request of 2026-12-14, version 1.1.1)
 The owner wanted to follow a task without making a new task for every news: a **journal of updates** (free text + a day) that
 belongs to the task as a whole or to one of its **steps** (the "sub-tasks"; a task inside a task was NOT built: filters, counts,

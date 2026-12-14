@@ -108,10 +108,10 @@ Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
   folder and a step with a folder name or formats, saving asks "ליצור תיקייה בנושא זה עם הפורמטים והדוגמאות המוכנים?"
   (the name can be changed, a preview is shown, and "לא עכשיו" saves the task without it); the menu of a step offers the same
   for an existing task ("יצירת תיקייה עם הפורמטים...") and says what is missing when the task has no folder. The menu of a
-  step also offers "פתיחת התיקייה" (the folder made for it) and "פתיחת הקובץ" (a ready format). The program never starts an
-  executable or a script (a program or script file is shown in Explorer instead). Not verified: real file servers, OneDrive
-  folders and the native file dialogs (tests replace them), and the opening of files by the default program of Windows (the
-  call is replaced in the tests).
+  step also offers "פתיחת התיקייה" (the folder made for it) and "הצגת הקובץ בתיקייה" (the folder of a ready format; version 1.1.0
+  and 1.1.1 had "פתיחת הקובץ", which opened the file itself: since version 1.1.2 **the program never opens a file, only folders**).
+  Not verified: real file servers, OneDrive folders and the native file dialogs (tests replace them), and the showing of a folder by
+  Windows (the call is replaced in the tests).
 - **Upgrading a workspace:** a workspace made by an earlier version is brought up to date when it is opened (version 2
   added "מזין המשימה", version 3 the documents and folders of the steps, version 4 the engineering guide, version 5 the
   owner's list of 12 task types: the types a workspace lacks are added at the end, none is renamed or removed, and the
@@ -233,6 +233,51 @@ Enter or "הוספה". It is **not the status** of the task (that stays a fixed 
 
 **Not in this version:** the updates are not in the Excel export, the import, the workspace workbook, the Outlook draft, the task
 table (no "last update" column) or the today window. Backups hold them (they are in the database).
+
+## Version 1.1.2: the program no longer opens files (2026-12-14)
+
+**What is new since 1.1.1, on the owner's decision.** After the import gate rejected 1.1.0 and 1.1.1 (next section) the owner asked for a version
+in which **the program opens no file by itself, only folders** (as 1.0.0 did). It is a reduction of what the program does. It is **not** based on
+any detection result (none is known here) and it is **not** a promise that the gate will accept the file.
+
+- *The draft message for Outlook* ("שמירת טיוטה ל־Outlook..." in the menu of the tasks and the button of the "today" window; they were called
+  "שליחת משימה ב־Outlook..." and "הכנת הודעה ב־Outlook"): a save dialog proposes `<title of the task>.eml`, the program writes the draft
+  there in a worker thread (through `<name>.partial`, renamed over the target; the dialog has already asked about replacing a file), then a box
+  says where the file is and that nothing was sent or opened, with "פתיחת התיקייה" and "סגירה". The user opens the file from its folder. It is no
+  longer written to `%TEMP%`, and `QDesktopServices` is no longer used.
+- *The ready formats of a step:* "פתיחת הקובץ" became "הצגת הקובץ בתיקייה" (and "פתיחת קובץ" became "הצגת קובץ בתיקייה") in the menu of a step; in
+  the formats list of the settings a double click and "פתיחת התיקייה" show the folder that holds the format, and "פתיחת הקובץ" is gone.
+- *Removed from the code:* `widgets.open_file` and the list of 43 refused program and script types (`_PROGRAMS`): with no file ever opened it has
+  nothing to guard. The one call that asks Windows to open something is `os.startfile` on a FOLDER (`widgets._open`; a path that is a file gives the
+  folder that holds it). The tests fail if `QDesktopServices` or `openUrl` is used anywhere in the program, if `os.startfile` is called anywhere
+  but in `widgets._open`, or if the draft code uses the temporary folder again, and they check that no action opens a file.
+
+**Compatibility:** the database is still schema 7, so a workspace of 1.1.1 opens in 1.1.2 and the other way round with no upgrade. A workspace of 1.1.0
+(schema 6) is upgraded the first time, after a question and a copy `old-v6-...db`; **a workspace that 1.1.1 or 1.1.2 has upgraded cannot be opened by the
+1.1.0 or the 1.0.0 exe.** The release branch `release-1.1.2` holds exactly the two files below and `SHA256SUMS.txt`; the branches `release-1.1.1`,
+`release-1.1.0`, `release-1.0.0` and the tag `v1.0.0` are unchanged.
+
+```
+863c2d89c1c14790a5c9918e79419a7a44a4f95c3ba246433a458261f0a9f1b4 *Manager-ist.exe   (25,502,461 bytes)
+385fd04f62affbd55d53b60366e530c0bd7fce5dc8d30d1ff91ec47de3092e53 *Manager-ist.zip   (25,356,395 bytes)
+```
+
+**What was run on this build (2026-12-14, the build PC only):**
+
+| Check | Result |
+|---|---|
+| Tests | 58 files (22 of the program, 36 of the screens), every file run on its own on the final tree, four at a time (one run of the whole suite takes too long here): all passed. **One exception:** `tests/ui/test_task_dialog.py` crashed once in that first run (a fatal error inside `NullableDateEdit.eventFilter`, code this version did not change, while three other test processes were running) and then passed completely (136 tests, 6.5 minutes) when run alone. **The cause was not found**, so it may come back (the same file also failed once, on another test, in the 1.1.1 round) |
+| `ruff check .` | clean |
+| `build.bat fast` | bundle audit OK (46 of 46 modules of `manager_ist` inside, no network, subprocess or packer modules); self-test of `dist\Manager-ist.exe` passed |
+| Fresh unzipped copy of the zip, `PATH` with only the Windows folders | self-test passed, exit code 0 |
+| Fresh copy of the one-file exe | **not verified:** it exited with code 0 **without writing its self-test result**, and the copy was no longer in its folder when I looked again (the same thing was seen with the 1.1.0 and 1.0.0 exes on this PC, where Avast Free is running; its logs were not read, so the cause is not known). The exe that `build.bat` ran from `dist\` did pass its self-test |
+| Compared with 1.1.1 (the compiled program inside the exe) | the same 327 modules, none added or removed; 8 of ours differ (`manager_ist`, `mailing`, `ui.mail_ui`, `ui.settings_steps`, `ui.steps_editor`, `ui.tasks_page`, `ui.today_dialog`, `ui.widgets`). In our modules the names `QDesktopServices`, `openUrl`, `gettempdir` and `_PROGRAMS` no longer occur, `tempfile` remains only in the self-test, and `startfile` only in `ui.widgets` |
+| File properties | FileVersion and ProductVersion are 1.1.2 |
+| Inside the files | the exe (and the strings of its compiled modules), the zip and the unzipped folder were searched for the user name, the name of the project folder and of the build PC: nothing found |
+
+**Not verified:** the corporate antivirus and firewall (a new hash needs a new approval by IT), whether the import gate accepts this file, Windows 10 on a clean
+machine, an old PC (only a CPU cap was used for the old-hardware work), a real Outlook (opening a saved draft), real network shares and a real mouse drag.
+The new save dialog and the box after it were not looked at on a real window; the tests answer them.
 
 ## Version 1.1.1: what is new, compatibility and the files
 
@@ -494,13 +539,16 @@ came from, are not changed, and the program never replaces a database by itself.
 program and a backup made by a newer version of the program are refused with an explanation. A restored workspace has
 no Excel workbook until "רענון חוברת העבודה" is pressed.
 
-## Sending a task by Outlook
+## Saving a draft message for Outlook
 
-Right mouse button on a task (or tasks) in the task list > "שליחת משימה ב־Outlook...". The program writes a draft
-message (an `.eml` file in the temp folder, with the task details in the text and the same tasks as an Excel file
-attached) and opens it with the program Windows uses for such files; the draft has no recipient, so complete it and press
-send. The program itself sends nothing and does not connect to Outlook or to the network. **Not verified:** opening the
-draft in a real Outlook (none was available while building); files in the temp folder are not deleted by the program.
+Right mouse button on a task (or tasks) in the task list > "שמירת טיוטה ל־Outlook..." (and the button of the "today" window). The
+program asks where to save the draft (a save dialog proposing the title of the task) and writes a draft message there: an `.eml` file
+with the task details in the text and the same tasks as an Excel file attached. **Since version 1.1.2 the program does not open it**
+(1.1.0 and 1.1.1 wrote it into the temp folder and asked Windows to open it): it says where the file is and offers "פתיחת התיקייה"; the
+user opens the file from its folder (a double click normally starts Outlook with the message as a draft). The draft has no recipient,
+so complete it and press send. The program itself sends nothing and does not connect to Outlook or to the network. **Not verified:**
+opening the draft in a real Outlook (none was available while building). The file holds the text of the tasks and an Excel workbook, and
+the program never deletes it, so save it in a folder you trust.
 
 ## Known limitations (Phase 1)
 
@@ -538,8 +586,6 @@ draft in a real Outlook (none was available while building); files in the temp f
   or the today window; an update of a step that was removed stays with its title and cannot be moved back to "the whole task"; a step whose
   name is emptied is dropped on save without asking (its updates stay); the list of updates is about one and a half rows high on the
   smallest window; two copies of the program on one workspace are not prevented.
-- The draft file of "שליחת משימה ב־Outlook" (`Manager-ist-<date>-<number>.eml`) stays in `%TEMP%`: the program never deletes it, and it holds the
-  text of the tasks and the Excel workbook. (Seen while looking into the import gate; not changed.)
 - The pictures in `docs/screenshots` are from before version 1.1.0 and do not show the tab "עדכונים".
 
 - **Windows 10 on a clean machine is UNTESTED.** Development and all tests ran on Windows 11 x64 only.
