@@ -278,6 +278,9 @@ product, which rule or which detection it was is **not known**: nobody here has 
   the checksum and the version resource.
 - The only real difference is our own compiled code: 311 modules in 1.0.0, 327 in 1.1.1, the 16 new ones all ours. No module of the standard
   library or of a library was added, and there is still no network, subprocess or e-mail module (the build checks that).
+- At start-up alone (the first window, no action) 1.1.1 loads only 3 more of our modules (`cycles`, `org`, `ui.login_dialog`) and the standard
+  `calendar` and `locale` than 1.0.0 (measured from the source, offscreen, an isolated profile; not measured on the exe); the draft,
+  format-copy and restore code is loaded only when its action is used. So a run that only starts the program sees almost what 1.0.0 showed.
 - The new capabilities (all asked for by the owner) that a reviewer or a scanner might read as suspicious by themselves: the program
   writes a `.eml` draft (header `X-Unsent: 1`, base64 attachment) into `%TEMP%` and asks Windows to open it; it opens a copy of a ready
   format with the program Windows chose (43 program and script types are refused); it copies format files and makes folders; it restores
