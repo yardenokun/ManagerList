@@ -1,6 +1,6 @@
 [project]
 name = "manager_ist"
-version = "1.0.0"
+version = "1.1.0"
 description = "Manager-ist (מנהל-יסט) - local, offline Hebrew RTL task manager (Windows desktop)"
 requires-python = ">=3.12,<3.13"
 dependencies = [
