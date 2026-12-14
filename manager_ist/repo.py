@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import unicodedata
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import date, datetime
@@ -25,6 +26,7 @@ LOOKUPS = ("subject", "task_type", "priority", "status")
 STEP_KINDS = ("step", "folder")  # a step of the work, or a cross-cutting folder of a catalog (not counted)
 TYPE_STEP_MODES = ("auto", "suggested")  # a default step of a task type: in every new task, or only offered
 FOLDER_NAME_LIMIT = 60  # letters of the folder name of a default step (as the step folders of a task)
+UPDATE_LIMIT = 5000  # characters of one update of a task (a free text with a day)
 SETTINGS_LOCK_KEY = "settings_lock"  # in the setting table: the hash of the settings password, never the password
 _EXTRAS = {"status": ("kind", "recurring")}  # columns besides name/sort/archived
 MAX_RANK = 999  # the highest rank number of a task giver (the lowest, 1, is the most senior)
@@ -185,6 +187,25 @@ def _step_dates(step: dict) -> tuple[str | None, str | None]:
     return days[0], days[1] if step.get("done") else None
 
 
+def _update_text(text: str | None) -> str:
+    """The text of an update of a task, stripped: with something to read in it (not only control characters, invisible
+    marks and spaces) and not longer than UPDATE_LIMIT. A text that shows something is kept exactly as it is."""
+    text = (text or "").strip()
+    if not any(unicodedata.category(char)[0] not in "CZ" for char in text):
+        raise UserError("יש לכתוב את העדכון")
+    if len(text) > UPDATE_LIMIT:
+        raise UserError(f"העדכון ארוך מדי (עד {UPDATE_LIMIT:,} תווים)")
+    return text
+
+
+def _update_day(day: date | str | None) -> str:
+    """The day of an update as ISO text; a UserError when it is not a date."""
+    when = logic.iso(day)
+    if when is None:
+        raise UserError("התאריך אינו תקין")
+    return when
+
+
 def _step_folder_name(name: str | None) -> str:
     """The folder name of a default step with its spaces tidied: "" (no folder) or a name Windows can use."""
     name = " ".join((name or "").split())
@@ -212,8 +233,10 @@ class Repo:
     # ----------------------------------------------------------------------------------------- writing
 
     @contextmanager
-    def _write(self) -> Iterator[None]:
-        """Run the block as one transaction: commit when it ends, roll everything back when it fails."""
+    def _write(self, notify: bool = True) -> Iterator[None]:
+        """Run the block as one transaction: commit when it ends, roll everything back when it fails. `notify` False is
+        for a write that changes nothing a page or the Excel workbook shows (the journal of updates): `on_change` is
+        not called, but `dirty` is set, so the backup at close still happens."""
         if self.conn.in_transaction:  # inside transaction(): the outer block commits
             yield
             return
@@ -229,7 +252,7 @@ class Repo:
             ) from e
         if self.conn.total_changes != before:
             self.dirty = True
-            if self.on_change:
+            if self.on_change and notify:
                 self.on_change()
 
     @contextmanager
@@ -753,12 +776,19 @@ class Repo:
     def save_task(self, data: dict, participants: list[int], steps: list[dict]) -> int:
         """Insert a task (no "id" in data) or replace an existing one; returns its id.
 
-        `data` holds the task columns, `participants` the additional people, `steps` [{"title", "done",
+        `data` holds the task columns, `participants` the additional people, `steps` [{"id", "title", "done",
         "documents", "kind", "ref", "type_step_id", "due_date", "done_date"}] in display order (they replace the
         task's steps and their documents; blank titles and blank or repeated document locations are dropped;
         everything but the title may be left out; a folder is never done; for the dates see _step_dates;
         "type_step_id" is the default step of the task type the step was made from: it is dropped when that step
         does not exist).
+
+        A step keeps its identity: with the "id" of one of the steps the task has (as `get_task` gives it) the step
+        is changed in place, so its updates stay with it whatever its new title and place. A step without an "id",
+        with an id that is not a step of this task (a new task has none) or with an id that an earlier step of the
+        list already has is a new step. A step of the task that is not in the list is deleted, and so is the link of
+        its updates, which keep the title it had (`task_updates`: "step_removed"); a step that becomes a folder
+        loses its updates the same way.
 
         A task whose status is recurring needs "recurrence_every" (1..3650) and "recurrence_unit" ('day', 'week'
         or 'month') in `data`; for any other status both are stored empty.
@@ -790,20 +820,48 @@ class Repo:
             self.conn.executemany(
                 "INSERT INTO task_person (task_id, person_id) VALUES (?, ?)", [(task_id, p) for p in people]
             )
-            self.conn.execute("DELETE FROM task_step WHERE task_id = ?", (task_id,))  # and their documents (cascade)
-            for position, (step, (due_date, done_date)) in enumerate(zip(kept, step_dates, strict=True), 1):
-                kind = step.get("kind", "step")
+            self._save_steps(task_id, kept, step_dates)
+        return task_id
+
+    def _save_steps(self, task_id: int, steps: list[dict], dates: list[tuple[str | None, str | None]]) -> None:
+        """Make the steps of the task the list `steps` (checked, with their `dates`), as save_task describes."""
+        stored = {r["id"]: r["title"] for r in self.conn.execute(
+            "SELECT id, title FROM task_step WHERE task_id = ?", (task_id,)
+        )}  # fmt: skip
+        ids: list[int | None] = []
+        for step in steps:
+            step_id = step.get("id")
+            ids.append(step_id if type(step_id) is int and step_id in stored and step_id not in ids else None)
+        gone = [i for i in stored if i not in ids]
+        folders = [i for i, step in zip(ids, steps, strict=True) if i is not None and step.get("kind") == "folder"]
+        self.conn.executemany(  # the updates of a step that goes keep its title, then the link is cut by the delete
+            "UPDATE task_update SET former_step = (SELECT title FROM task_step WHERE id = :id), step_id = NULL "
+            "WHERE step_id = :id",
+            [{"id": i} for i in (*gone, *folders)],
+        )
+        self.conn.executemany("DELETE FROM task_step WHERE id = ?", [(i,) for i in gone])  # and their documents
+        for position, (step_id, step, (due_date, done_date)) in enumerate(zip(ids, steps, dates, strict=True), 1):
+            kind = step.get("kind", "step")
+            values = (position, step["title"].strip(), int(kind == "step" and bool(step.get("done"))), kind,
+                      str(step.get("ref") or ""), step.get("type_step_id"), due_date, done_date)  # fmt: skip
+            if step_id is None:
                 step_id = self.conn.execute(
                     "INSERT INTO task_step (task_id, position, title, done, kind, ref, type_step_id, due_date, "
                     "done_date) VALUES (?, ?, ?, ?, ?, ?, (SELECT id FROM task_type_step WHERE id = ?), ?, ?)",
-                    (task_id, position, step["title"].strip(), int(kind == "step" and bool(step.get("done"))),
-                     kind, str(step.get("ref") or ""), step.get("type_step_id"), due_date, done_date),
-                ).lastrowid  # fmt: skip
-                self.conn.executemany(
-                    "INSERT INTO step_document (step_id, position, path) VALUES (?, ?, ?)",
-                    [(step_id, i, path) for i, path in enumerate(logic.clean_paths(step.get("documents")), 1)],
+                    (task_id, *values),
+                ).lastrowid
+            else:
+                self.conn.execute(
+                    "UPDATE task_step SET position = ?, title = ?, done = ?, kind = ?, ref = ?, "
+                    "type_step_id = (SELECT id FROM task_type_step WHERE id = ?), due_date = ?, done_date = ? "
+                    "WHERE id = ?",
+                    (*values, step_id),
                 )
-        return task_id
+                self.conn.execute("DELETE FROM step_document WHERE step_id = ?", (step_id,))
+            self.conn.executemany(
+                "INSERT INTO step_document (step_id, position, path) VALUES (?, ?, ?)",
+                [(step_id, i, path) for i, path in enumerate(logic.clean_paths(step.get("documents")), 1)],
+            )
 
     def _validated_task_row(self, data: dict, old: dict | None) -> dict:
         """The column values to store, after every rule of save_task has been applied."""
@@ -972,6 +1030,77 @@ class Repo:
                 "UPDATE task SET archived_at = ?, updated_at = ? WHERE id = ?",
                 (now if flag else None, now, task_id),
             )
+
+    # ----------------------------------------------------------------------------------------- updates of a task
+
+    def task_updates(self, task_id: int) -> list[dict]:
+        """The updates of a task, the newest day first and, within a day, the newest entered first: [{"id", "task_id",
+        "step_id" (None = the whole task, or a step that was removed), "step" (the current title of the step; for an
+        update of a removed step the title it had, with "step_removed" True; None = the whole task), "step_removed",
+        "day" (ISO), "text", "created_at"}]. A task that does not exist has none."""
+        rows = self.conn.execute(
+            "SELECT u.id, u.task_id, u.step_id, s.title AS title, u.former_step, u.day, u.text, u.created_at "
+            "FROM task_update u LEFT JOIN task_step s ON s.id = u.step_id WHERE u.task_id = ? "
+            "ORDER BY u.day DESC, u.id DESC",
+            (task_id,),
+        )
+        return [
+            {"id": r["id"], "task_id": r["task_id"], "step_id": r["step_id"],
+             "step": r["title"] if r["step_id"] is not None else r["former_step"] or None,
+             "step_removed": r["step_id"] is None and bool(r["former_step"]),
+             "day": r["day"], "text": r["text"], "created_at": r["created_at"]}
+            for r in rows
+        ]  # fmt: skip
+
+    def add_update(self, task_id: int, text: str, day: date | str | None = None, step_id: int | None = None) -> int:
+        """Log an update of a task, or of one of its steps (`step_id`, a step of the work, not a folder); returns its
+        id. `day` is the day it is about (today when None; a day that has not come yet is fine). The text is stripped,
+        not empty and at most UPDATE_LIMIT characters. Marks the task as changed. A journal write does not call `on_change`
+        (no page and no part of the workbook shows an update), but the workspace is dirty for the backup at close."""
+        self._require("task", task_id, "המשימה לא נמצאה")
+        text, when = _update_text(text), _update_day(date.today() if day is None else day)
+        self._require_step_of(task_id, step_id)
+        now = _now()
+        with self._write(notify=False):
+            update_id = self.conn.execute(
+                "INSERT INTO task_update (task_id, step_id, day, text, created_at) VALUES (?, ?, ?, ?, ?)",
+                (task_id, step_id, when, text, now),
+            ).lastrowid
+            self.conn.execute("UPDATE task SET updated_at = ? WHERE id = ?", (now, task_id))
+        return update_id
+
+    def change_update(self, update_id: int, text: str, day: date | str, step_id: int | None) -> None:
+        """Change the text, the day and the step of an update (the rules of `add_update`; `step_id` None = the whole
+        task). An update of a step that was removed stays with the title that step had when `step_id` is None; a
+        step is what moves it away from that title. Marks the task as changed."""
+        row = self.conn.execute("SELECT task_id FROM task_update WHERE id = ?", (update_id,)).fetchone()
+        if row is None:
+            raise UserError("העדכון לא נמצא")
+        text, when = _update_text(text), _update_day(day)
+        self._require_step_of(row["task_id"], step_id)
+        with self._write(notify=False):
+            self.conn.execute(
+                "UPDATE task_update SET text = ?, day = ?, step_id = ?, "
+                "former_step = CASE WHEN ? IS NULL THEN former_step ELSE '' END WHERE id = ?",
+                (text, when, step_id, step_id, update_id),
+            )
+            self.conn.execute("UPDATE task SET updated_at = ? WHERE id = ?", (_now(), row["task_id"]))
+
+    def delete_update(self, update_id: int) -> None:
+        """Delete an update for good. Marks the task as changed."""
+        row = self.conn.execute("SELECT task_id FROM task_update WHERE id = ?", (update_id,)).fetchone()
+        if row is None:
+            raise UserError("העדכון לא נמצא")
+        with self._write(notify=False):
+            self.conn.execute("DELETE FROM task_update WHERE id = ?", (update_id,))
+            self.conn.execute("UPDATE task SET updated_at = ? WHERE id = ?", (_now(), row["task_id"]))
+
+    def _require_step_of(self, task_id: int, step_id: int | None) -> None:
+        """An update is of a step of THAT task and of kind 'step' (None = the task as a whole)."""
+        if step_id is not None and self.conn.execute(
+            "SELECT 1 FROM task_step WHERE id = ? AND task_id = ? AND kind = 'step'", (step_id, task_id)
+        ).fetchone() is None:
+            raise UserError("השלב אינו שייך למשימה הזו")
 
     # ----------------------------------------------------------------------------------------- deleting
 

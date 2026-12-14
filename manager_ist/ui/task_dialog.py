@@ -14,8 +14,10 @@ responsible person, the due date (תג"ב), the priority, the status and the fol
 number and a unit) for a recurring status, in the place of the note about the original due date. The button "למחזור
 הבא" of a saved recurring task is at the other end of the row of the buttons from Save. In tabs below it: the description
 (`_description_tab`), the people (`_people_tab`: issuer, enterer, additional participants) and the dates
-(`_dates_tab`: start, original due, completion). The columns notes, project and received date are not on the form: the
-repository does not write them, so a task saved here keeps what it has stored.
+(`_dates_tab`: start, original due, completion), then the updates of the task (`updates_tab.py`: a journal that is
+written at once, so the dirty check of the form and its save and cancel do not concern it; the stored steps keep their
+ids through the form, so that the updates stay with their steps). The columns notes, project and received date are not
+on the form: the repository does not write them, so a task saved here keeps what it has stored.
 """
 
 from __future__ import annotations
@@ -54,10 +56,15 @@ from manager_ist.repo import UserError, recurrence_of
 from manager_ist.ui import folders_dialog, type_folders, widgets
 from manager_ist.ui.app import COLORS, DEADLINE_COLORS, icon
 from manager_ist.ui.settings_lists import make_tool_button
-from manager_ist.ui.steps_editor import ROW_HEIGHT, StepsEditor, guide_steps
+from manager_ist.ui.steps_editor import ROW_HEIGHT, STEP_ID, StepsEditor, guide_steps
+from manager_ist.ui.updates_tab import UpdatesTab
 from manager_ist.ui.widgets import MENU_MARK, LtrLineEdit, NullableDateEdit, SearchBox, ltr
 
 ARCHIVED = " (בארכיון)"
+UPDATES_TITLE = "עדכונים"
+UNSAVED = "יש שינויים שלא נשמרו. לסגור את החלון ולוותר עליהם?"
+PENDING = "יש עדכון שנכתב ולא נוסף. לסגור בלי להוסיף אותו?"
+UNSAVED_AND_PENDING = "יש שינויים שלא נשמרו ועדכון שנכתב ולא נוסף. לסגור את החלון ולוותר עליהם?"
 SAVED = "המשימה נשמרה"
 SAVED_MS = 3000  # how long that message stays
 NO_CHOICE = "ללא"
@@ -213,6 +220,7 @@ class TaskDialog(QDialog):
         self.tabs.addTab(self._description_tab(), "תיאור")
         self.tabs.addTab(self._people_tab(), "אחריות")
         self.tabs.addTab(self._dates_tab(), "תאריכים")
+        self.tabs.addTab(self.updates, UPDATES_TITLE)
 
         self.message = QLabel()  # error (red), warning (amber) or "saved" (green); never takes extra room
         self.message.setWordWrap(True)
@@ -257,6 +265,7 @@ class TaskDialog(QDialog):
         self.steps.type_rows = {row["id"]: row for type_id in self._types for row in self.repo.type_step_rows(type_id)}
         self.steps.task_folder = lambda: self.folder.text().strip()
         self.steps.workspace_folder = self.ctx.workspace.folder
+        self.updates = UpdatesTab(self.ctx)  # a journal: it writes at once, the form's save and cancel do not touch it
         self.due_note = QLabel()
         self.due_note.setObjectName("muted")
         self._create_cycle_controls()
@@ -465,7 +474,7 @@ class TaskDialog(QDialog):
             self.folder, self.choose_button, self.open_button, self.make_folders, self.tabs, self.description,
             combos["issuer_id"], self.add_issuer_button, combos["enterer_id"], self.add_enterer_button,
             self.participant_search, self.add_participant_button, self.participants,
-            dates["start_date"], dates["original_due"], dates["completed_date"],
+            dates["start_date"], dates["original_due"], dates["completed_date"], *self.updates.focus_chain(),
             steps.add_button, steps.pick_button, steps.list, steps.add_document_button, steps.documents,
             self.next_cycle_button, self.save_button, self.save_more_button, self.cancel_button,
         ]  # fmt: skip
@@ -488,6 +497,9 @@ class TaskDialog(QDialog):
         self.description.textChanged.connect(self._edited)
         self.participants.itemChanged.connect(self._edited)
         self.steps.changed.connect(self._edited)
+        self.steps.changed.connect(self._steps_changed)
+        self.steps.list.currentItemChanged.connect(self._step_selected)
+        self.updates.counted.connect(self._count_updates)
         self.cycle_every.valueChanged.connect(self._edited)
         self.cycle_unit.currentIndexChanged.connect(self._edited)
         self.folder.textChanged.connect(lambda text: self.open_button.setEnabled(bool(text.strip())))
@@ -541,6 +553,8 @@ class TaskDialog(QDialog):
         self._update_open_button()
         if self.task_id is None:
             self._auto_steps()
+        self.updates.load(task.get("id"))
+        self._steps_changed()
         self._update_due_note()
         self._show(self._warning(), "warn")
 
@@ -726,6 +740,20 @@ class TaskDialog(QDialog):
             self._show_catalog()
             if self.task_id is None:
                 self._auto_steps()
+                self._steps_changed()
+
+    def _steps_changed(self) -> None:
+        """The updates tab offers the steps the form has now."""
+        self.updates.set_steps(self.steps.steps())
+
+    def _step_selected(self, item: QListWidgetItem | None) -> None:
+        """A stored step selected in the list of the steps is what the next update is about (the user may choose
+        otherwise)."""
+        if item is not None and item.data(STEP_ID) is not None:
+            self.updates.select_step(item.data(STEP_ID))
+
+    def _count_updates(self, count: int) -> None:
+        self.tabs.setTabText(self.tabs.indexOf(self.updates), f"{UPDATES_TITLE} ({count})" if count else UPDATES_TITLE)
 
     def _update_open_button(self) -> None:
         """The button that opens the folder of a task of the project type says "פתח תיקיית פרויקט"."""
@@ -934,6 +962,9 @@ class TaskDialog(QDialog):
 
     def _save(self, add_another: bool) -> None:
         self.steps.commit_edit()  # a step name still being typed is not lost
+        if not self.updates.add_pending():  # nor an update that was typed and not added: it is added now
+            self.tabs.setCurrentWidget(self.updates)  # it could not be: nothing is saved, the red line is in the tab
+            return
         data, participants, steps = self._collect()
         missing = self._missing_required(data)
         if any(widget is not self.title for _label, widget in missing):  # a missing name alone is the repository's to refuse
@@ -992,12 +1023,15 @@ class TaskDialog(QDialog):
             self.message.setText("")
 
     def reject(self) -> None:
-        """Closes without saving; asks first when the form holds changes."""
+        """Closes without saving; asks first when the form holds changes or an update was typed and not added (one
+        question when both are so)."""
         self.steps.commit_edit()  # a step name still being typed counts as a change
-        changed = self._collect() != self._initial
-        if changed and not widgets.ask(
-            self, "יש שינויים שלא נשמרו. לסגור את החלון ולוותר עליהם?", yes="סגירה ללא שמירה", no="המשך עריכה"
-        ):
+        changed, pending = self._collect() != self._initial, self.updates.has_pending()
+        if changed:  # the safe answer is the default of `widgets.ask`: keep editing
+            text = UNSAVED_AND_PENDING if pending else UNSAVED
+            if not widgets.ask(self, text, yes="סגירה ללא שמירה", no="המשך עריכה"):
+                return
+        elif pending and not widgets.ask(self, PENDING, yes="סגירה בלי להוסיף", no="חזרה"):
             return
         if self.saved_ids:
             self.accept()

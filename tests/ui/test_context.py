@@ -226,6 +226,17 @@ def test_a_write_marks_the_workbook_stale_and_remembers_it_on_disk(qtbot, ctx):
     assert saved["workbook"]["stale"] is True
 
 
+def test_an_update_of_a_task_does_not_mark_the_workbook_stale_or_refresh_the_pages(qtbot, ctx, signals):
+    task_id = add_task(ctx)
+    qtbot.waitUntil(lambda: bool(signals), timeout=2000)
+    signals.clear()
+    ctx.workspace.prefs["workbook"]["stale"] = False  # as right after a refresh of the workbook
+    ctx.repo.add_update(task_id, "הנתונים הגיעו", "2026-12-14")
+    qtbot.wait(80)
+    assert ctx.workspace.prefs["workbook"]["stale"] is False  # the workbook holds no updates
+    assert signals == []  # and no page shows one
+
+
 def test_a_workbook_flag_that_cannot_be_saved_does_not_fail_the_committed_write(qtbot, ctx, signals, monkeypatch):
     from manager_ist.repo import UserError
 

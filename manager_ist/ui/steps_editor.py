@@ -70,11 +70,13 @@ DOCUMENTS = Qt.ItemDataRole.UserRole  # what a row carries besides its title: it
 DUE = Qt.ItemDataRole.UserRole + 30  # the due day of a step (ISO text), None for none
 DONE_ON = Qt.ItemDataRole.UserRole + 31  # the day a step was done (ISO text), None for none
 TICKED = Qt.ItemDataRole.UserRole + 33  # whether the step was done when last looked at: tells a tick from a rename
+STEP_ID = Qt.ItemDataRole.UserRole + 34  # the id of a stored step (None: made in the form); updates hang on it
 LOCATION = Qt.ItemDataRole.UserRole  # what a document item carries: the stored path (its text is for display)
 TYPE_STEP = Qt.ItemDataRole.UserRole + 6  # what a row made from a default step of the task type carries: its id
 FOLDERS = "תיקיות רוחביות"
 FOLDERS_NOTE = "לא נספרות בהתקדמות"
 NEW_STEP = "שלב חדש"
+UPDATES_STAY = "העדכונים של השלב, אם יש, יישארו במשימה עם שם השלב."
 
 
 def _marker(name: str | None) -> QIcon:
@@ -261,7 +263,8 @@ class StepsEditor(QWidget):
     def steps(self) -> list[dict]:
         """[{"title", "done", "documents", "kind", "ref", "due_date", "done_date"}] in display order: the steps, then the
         cross-cutting folders (blank titles left out). A step made from a default step of the type also has
-        "type_step_id". A folder has no dates, and a step that is not done has no done date."""
+        "type_step_id", a step that was stored "id". A folder has no dates, and a step that is not done has no done
+        date."""
         out = []
         for item in self._rows():
             if item.text().strip():
@@ -273,6 +276,8 @@ class StepsEditor(QWidget):
                             "done_date": item.data(DONE_ON) if done else None})  # fmt: skip
                 if item.data(TYPE_STEP) is not None:
                     out[-1]["type_step_id"] = item.data(TYPE_STEP)
+                if item.data(STEP_ID) is not None:
+                    out[-1]["id"] = item.data(STEP_ID)
         return out
 
     def refs(self) -> set[str]:
@@ -439,6 +444,8 @@ class StepsEditor(QWidget):
             text = f"להסיר מהמשימה את {noun} האלה?\n" + "\n".join(f"• {item.text().strip() or NEW_STEP}" for item in items)
         if any(self._documents_of(item) for item in items):
             text += "\n\nיוסרו גם הקישורים למסמכים ולתיקיות שצורפו. הקבצים עצמם לא נמחקים."
+        if any(item.data(KIND) == "step" and item.data(STEP_ID) is not None for item in items):
+            text += "\n\n" + UPDATES_STAY  # a step that was saved may have updates, which do not go with it
         return widgets.ask(self, text, yes="הסרה", no="ביטול")
 
     def _take(self, items: list[QListWidgetItem]) -> None:
@@ -474,7 +481,7 @@ class StepsEditor(QWidget):
     def _item(
         title: str, done: bool, documents: list[str], kind: str, ref: str, stored: dict | None = None
     ) -> QListWidgetItem:
-        """A row. `stored` is the step as the repository gave it: its dates and `type_step_id` come along."""
+        """A row. `stored` is the step as the repository gave it: its id, dates and `type_step_id` come along."""
         stored = stored or {}
         item = QListWidgetItem(title)
         flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEditable
@@ -486,6 +493,7 @@ class StepsEditor(QWidget):
         item.setData(KIND, kind)
         item.setData(REF, ref or "")
         item.setData(TYPE_STEP, stored.get("type_step_id"))
+        item.setData(STEP_ID, stored.get("id"))
         item.setData(TICKED, done and kind == "step")
         item.setData(DUE, logic.iso(stored.get("due_date")) if kind == "step" else None)
         item.setData(DONE_ON, logic.iso(stored.get("done_date")) if done and kind == "step" else None)

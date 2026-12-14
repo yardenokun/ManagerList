@@ -67,6 +67,7 @@ manager_ist/
   ui/task_dialog.py           TaskDialog (add / edit): form + tabs on one side, the steps with their documents always visible beside it
   ui/folders_dialog.py        FoldersDialog: the preview shown before the folders of a task are made (section 10)
   ui/steps_editor.py          StepsEditor: the steps of the dialog (folders group, menu of the right button, documents)
+  ui/updates_tab.py           UpdatesTab: the journal of updates of a task, by date and by step (section 10b)
   ui/stage_picker.py          StagePicker ("התאמת שלבים": ticked = in the task); the delegate that draws "?" on a row; TypeStepPicker (the same for the default steps of a type)
   ui/settings_steps.py        the section "שלבי ברירת מחדל": the steps of a task type, their mode, folder name and formats (section 10)
   ui/type_folders.py          the question about the folders of the steps of a type, and its answer for `folders.plan_type_steps` (section 10)
@@ -149,7 +150,7 @@ folders is confirmed, the project folders the user points at (section 10).
   what a behaviour heuristic sees), UPX or any packer (it raises detections), a code-signing certificate (none available; it is the
   usual real fix and the owner's to buy), and uploading anything to an online scanner.
 
-## 3. Database (`db.py`, user_version = 6, application_id = 0x52444D31)
+## 3. Database (`db.py`, user_version = 7, application_id = 0x52444D31)
 Pragmas on every connection: `foreign_keys=ON`, `journal_mode=DELETE` (no -wal files: friendlier to cloud/network
 folders), `synchronous=FULL`, `busy_timeout=5000`. Connections are used on the GUI thread only. Dates are ISO
 `YYYY-MM-DD` text guarded by `CHECK(x IS NULL OR date(x) IS x)`; timestamps `YYYY-MM-DDTHH:MM:SS` local time text.
@@ -207,11 +208,22 @@ task_step(id, task_id REFERENCES task ON DELETE CASCADE, position INTEGER NOT NU
           type_step_id REFERENCES task_type_step ON DELETE SET NULL)  -- the step of the task type it was made from
 step_document(id, step_id REFERENCES task_step ON DELETE CASCADE, position INTEGER NOT NULL,
               path TEXT NOT NULL CHECK(trim(path) <> ''))        -- the documents and folders linked to a step
+task_update(id, task_id REFERENCES task ON DELETE CASCADE,       -- schema 7: an update of the follow-up log of a task
+            step_id REFERENCES task_step ON DELETE SET NULL,     -- NULL = the task as a whole (or a step that was removed)
+            former_step TEXT NOT NULL DEFAULT '',                -- the title the step had when it was removed, else ''
+            day TEXT NOT NULL CHECK(date(day) IS day),           -- the day the update is about, chosen by the user
+            text TEXT NOT NULL CHECK(trim(text) <> ''),          -- free text, at most 5,000 characters (UPDATE_LIMIT)
+            created_at TEXT NOT NULL)                            -- indexes task_update_task(task_id, day, id), task_update_step(step_id)
 ```
 `step_document.path` is a location only, like `task.folder`: it is stored as typed or picked, never checked, read,
-copied or opened by the program except through "פתיחה" (Explorer on the folder, never the file). `save_task` replaces
-the steps of a task together with their documents (a step gets a new id on every save), so documents always travel
-with the list of steps; deleting a step or a task deletes its documents.
+copied or opened by the program except through "פתיחה" (Explorer on the folder, never the file). `save_task` makes the
+steps of a task the list it is given, **keeping the identity of a step**: a step dict with the `id` of one of the task's steps
+is updated in place (position, title, done, kind, ref, dates; its documents are replaced), a dict without a valid id is a new
+step, and a step that is not in the list is deleted with its documents. This is what keeps an update tied to its step through
+a rename, a reorder and every later save (before schema 7 every save gave all steps new ids). The steps editor carries the id
+of each row from `get_task` to `save_task`. A step that goes (or becomes a folder) first copies its title into `former_step` of
+its updates, then the link is cut (`ON DELETE SET NULL`): the updates are never deleted with a step and are shown as
+"<title> (שלב שהוסר)".
 A `folder` row is a cross-cutting folder of a catalog (a place for documents, not work): it is never done, not counted in
 the progress, not exported to Excel and cannot be ticked. `ref` only names the catalog entry; its explanation is read
 from `catalog.py` when it is shown (never stored), so a renamed step keeps its "?"; showing the "?" writes nothing (the folders box of section 10 does the writing).
@@ -255,7 +267,8 @@ refuses newer ones, so an older program never opens an upgraded workspace. The c
 life of a workspace (not measured on a large database or a network folder). Tests build their version-1 database from
 `tests/frozen_schema_v1.sql`, a frozen copy of the old schema, and a version-2 database from that file plus
 `_UPGRADES[2]`, and a version-3 one by adding `_UPGRADES[3]` (never by editing the current schema), so the next schema
-change needs a version 7 entry in `_UPGRADES` and its own test, and nothing else.
+change needs a version 8 entry in `_UPGRADES` and its own test, and nothing else (the version-6 database of a test is made
+by `make_version_6`).
 
 ## 4. Repository API (`repo.py`)
 `Repo(conn, on_change=None)`; every committed write calls `on_change()` (the context uses it to refresh the UI and to
@@ -293,16 +306,22 @@ all_tasks(today: date, warn_days: int | None = None) -> list[logic.TaskRow]   # 
 get_task(task_id) -> dict      # task columns (incl. "recurrence_every", "recurrence_unit") + "participants": [person ids]
                                # + "steps": [{"id","title","done","documents","kind","ref","type_step_id","due_date","done_date"}]
 save_task(data: dict, participants: list[int], steps: list[dict]) -> int   # insert when data has no "id", else update
-                               # steps: [{"title": str, "done": bool, "documents": [path, ...], "kind": "step"|"folder",
-                               # "ref": str, "due_date": ISO | None, "done_date": ISO | None}] in display order (replaces
-                               # the task's steps and their documents; "documents", "kind", "ref" and the two dates may
-                               # be left out; a folder is saved not done and without dates; an unknown kind raises
+                               # steps: [{"id": int, "title": str, "done": bool, "documents": [path, ...], "kind":
+                               # "step"|"folder", "ref": str, "due_date": ISO | None, "done_date": ISO | None}] in display
+                               # order (a step with the "id" of one of the task's steps is changed in place and keeps its
+                               # updates, any other is new, a step of the task that is not listed is deleted and its updates
+                               # keep its title; the task's steps and their documents are replaced; "id", "documents",
+                               # "kind", "ref" and the two dates may be left out; a folder is saved not done and without dates; an unknown kind raises
                                # ValueError and nothing is saved; see section 10a below)
 set_task_done(task_id)                    # status := first non-archived status of kind 'done'; completed_date := today if empty
 set_step_done(step_id, done: bool, day: date | str | None = None)   # ticking sets done_date (day, today when None) unless it has one; unticking clears it; a folder row is left as it is
 advance_cycle(task_id) -> str             # "למחזור הבא": current_due += one cycle, returns the new ISO date
 set_task_archived(task_id, flag: bool)
-delete_tasks(task_ids: list[int]) -> int   # deletes for good any tasks (archived or not; steps, documents and participants go too);
+add_update(task_id, text, day=None, step_id=None) -> int   # a follow-up update of a task or of one of its steps (kind 'step' of THAT task); day None = today, a future day is fine; text stripped, 1..5000 characters
+change_update(update_id, text, day, step_id)      # step_id None keeps the old title of an update of a removed step; a real step moves it
+delete_update(update_id)                          # for good (the UI asks first)
+task_updates(task_id) -> list[dict]               # newest day first, then newest entered; {id, task_id, step_id, step, step_removed, day, text, created_at}
+delete_tasks(task_ids: list[int]) -> int   # deletes for good any tasks (archived or not; steps, documents, updates and participants go too);
                                            # one transaction; returns how many
 delete_item(table, item_id, replacement_id=None) -> int   # deletes a list item (subject, subtopic, priority, task type, status, person)
                                # and returns how many tasks changed; see the rules below
@@ -892,6 +911,34 @@ task dialog).**
   .cmd .ps1 .vbs .vbe .js .jse .wsf .hta .lnk .jar .reg .cpl .dll) is NEVER started: its folder is shown instead. The same
   file is offered in the menu of a step ("פתיחת הקובץ", "פתיחת התיקייה") and in the formats list of the settings. No new
   process-spawning code (`packaging/build_check.py` still passes).
+## 10b. Updates of a task (the owner's request of 2026-12-14, version 1.1.1)
+The owner wanted to follow a task without making a new task for every news: a **journal of updates** (free text + a day) that
+belongs to the task as a whole or to one of its **steps** (the "sub-tasks"; a task inside a task was NOT built: filters, counts,
+recurring tasks, the organisation view, Excel and reports all assume a flat list of tasks). The word "update" is used because
+"status" is the fixed status list of the program. Table `task_update` (section 3), API `add_update`, `change_update`,
+`delete_update`, `task_updates` (section 4).
+- *Identity of steps.* An update is tied to a step by its id, so `save_task` keeps step ids (section 3) and the steps editor
+  carries each row's stored id (`STEP_ID`, `UserRole + 34`) from `get_task` to `save_task`; a row made by hand or from a guide has
+  none. A step that is removed (or becomes a folder) leaves its updates in the task with its old title in `former_step`: they are
+  shown as "<title> (שלב שהוסר)" and never deleted with the step. `change_update` with no step keeps that title; a real step moves
+  the update away from it (an update of a removed step cannot be sent back to "the whole task").
+- *The tab (`ui/updates_tab.py`, `UpdatesTab`, the tab "עדכונים (N)" of the task dialog after "תאריכים").* Two rows to add: "שייך ל"
+  (the whole task or a step of the form; a step that is not stored yet is greyed: "יופיע כאן אחרי שמירת המשימה") and the day
+  (today of the context), then the text (one line, Enter adds) with "הוספה". Two views of the same list: "לפי תאריך" (a table,
+  newest day first) and "לפי שלב" (a tree: the whole task, then EVERY step of the form in order, also one with no update, then the
+  removed steps; each group says how many updates and the latest day) so that steps that run in parallel are seen together;
+  "הצג" narrows both. A row is edited by a double click or Enter, the right mouse button gives "עריכה..." and "מחיקה..."; Delete
+  deletes, always after a question whose default answer is "ביטול". Selecting a stored step in the steps list presets "שייך ל".
+- *Written at once.* An update is a journal entry, not a field of the form: it is stored when added, edited or deleted, whatever the
+  dialog's save or cancel does (a tip on the add button says so; the dirty check ignores updates). A task that is not saved yet has
+  no updates and takes none ("אפשר להוסיף עדכונים אחרי שמירת המשימה"). The tab shows the steps the form has now, so a rename not
+  saved yet shows in the tab.
+- *Not built (deliberately, version 1.1.1 is small):* updates are not in the Excel export or import, the workspace workbook, the
+  Outlook draft, the task table (no "last update" column) or the today window; so a journal write calls `Repo._write(notify=False)`:
+  `on_change` is not called (no page refresh, the Excel workbook is not marked stale), but `dirty` is set (the backup at close
+  still happens). A later feature that shows updates somewhere must switch that on. A task's deletion question names them
+  ("המחיקה כוללת את השלבים, את העדכונים ..."). Backups hold them (they are in the database).
+
 ## 11. Organisation, users and login (`org.py`, `ui/login_dialog.py`, `ui/settings_org.py`)
 
 **What it is, and what it is not.** A tree of units (any depth; the owner's words: branch, section, team) and people placed in it

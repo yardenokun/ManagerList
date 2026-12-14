@@ -293,7 +293,7 @@ class TasksPage(QWidget):
 
     def delete(self, ids: list[int], whole_archive: bool = False) -> None:
         """Deletes the tasks among `ids` for good (archived or not), after a confirmation that says it cannot be
-        undone. Only the tasks and their steps go: the files and folders they point to are never touched."""
+        undone. Only the tasks, their steps and their updates go: the files and folders they point to are never touched."""
         rows = self._rows(ids)
         if not rows:
             return
@@ -305,7 +305,7 @@ class TasksPage(QWidget):
             what = f"{len(rows)} משימות"
         question = (
             f"למחוק לצמיתות {what}?\n"
-            "המחיקה כוללת את השלבים ואת מיקומי המסמכים של המשימות, ואי אפשר לבטל אותה.\n"
+            "המחיקה כוללת את השלבים, את העדכונים ואת מיקומי המסמכים של המשימות, ואי אפשר לבטל אותה.\n"
             "קבצים ותיקיות בדיסק לא יימחקו. אם צריך עותק, אפשר לייצא את המשימות ל־Excel לפני כן."
         )
         if not all(r.archived for r in rows):

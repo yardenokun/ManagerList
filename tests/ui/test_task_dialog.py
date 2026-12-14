@@ -605,7 +605,7 @@ def test_the_people_tab_holds_the_issuer_the_enterer_the_search_and_the_list(ctx
     dlg.resize(dlg.minimumSize())
     dlg.show()
     qtbot.waitExposed(dlg)
-    assert [dlg.tabs.tabText(i) for i in range(dlg.tabs.count())] == ["תיאור", "אחריות", "תאריכים"]
+    assert [dlg.tabs.tabText(i) for i in range(dlg.tabs.count())] == ["תיאור", "אחריות", "תאריכים", "עדכונים"]
     dlg.tabs.setCurrentIndex(1)
     qtbot.wait(10)
     page = dlg.tabs.currentWidget()
@@ -2094,7 +2094,7 @@ def test_the_top_of_the_form_is_in_the_owners_order_with_its_labels(ctx, org, qt
 
 def test_the_lower_part_of_the_form_is_the_description_the_people_and_the_dates(ctx, org, qtbot):
     dlg = new_dialog(ctx, qtbot)
-    assert [dlg.tabs.tabText(i) for i in range(dlg.tabs.count())] == ["תיאור", "אחריות", "תאריכים"]
+    assert [dlg.tabs.tabText(i) for i in range(dlg.tabs.count())] == ["תיאור", "אחריות", "תאריכים", "עדכונים"]
     page = [dlg.tabs.widget(i) for i in range(3)]
     assert caption_of(dlg, dlg.description) == "תיאור המשימה" and page[0].isAncestorOf(dlg.description)
     people = [(dlg.combos["issuer_id"], "נותן המשימה"), (dlg.combos["enterer_id"], "מזין המשימה"),

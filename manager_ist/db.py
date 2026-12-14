@@ -16,7 +16,7 @@ from pathlib import Path
 from manager_ist import catalog, logic
 
 APPLICATION_ID = 0x52444D31  # "RDM1": tells our workspace databases apart from every other SQLite file
-USER_VERSION = 6
+USER_VERSION = 7
 
 _DATE_OK = "CHECK ({col} IS NULL OR date({col}) IS {col})"
 
@@ -93,6 +93,22 @@ _V6_INDEXES = (
     "CREATE INDEX person_unit ON person(unit_id)",
     "CREATE INDEX person_task_order_task ON person_task_order(task_id)",
     "CREATE INDEX type_step_format_step ON type_step_format(type_step_id)",
+)
+
+# Added in version 7 (the owner's request of 2026-12-14), also written once: the updates the user logs on a task
+# or on one of its steps. When a step goes (or becomes a folder) its updates stay with the title it had.
+_UPDATE_TABLE = f"""CREATE TABLE task_update (
+        id INTEGER PRIMARY KEY,
+        task_id INTEGER NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+        step_id INTEGER REFERENCES task_step(id) ON DELETE SET NULL,
+        former_step TEXT NOT NULL DEFAULT '',
+        day TEXT NOT NULL {_DATE_OK.format(col='day')},
+        text TEXT NOT NULL CHECK (trim(text) <> ''),
+        created_at TEXT NOT NULL
+    ) STRICT"""
+_V7_INDEXES = (
+    "CREATE INDEX task_update_task ON task_update(task_id, day, id)",
+    "CREATE INDEX task_update_step ON task_update(step_id)",  # a step that goes finds its updates without a scan
 )
 
 
@@ -197,7 +213,7 @@ SCHEMA = (
     CREATE INDEX task_step_task ON task_step(task_id);
     CREATE INDEX step_document_step ON step_document(step_id);
     """
-    + _script(_TASK_ORDER_TABLE, _STEP_FORMAT_TABLE, *_V6_INDEXES)
+    + _script(_TASK_ORDER_TABLE, _STEP_FORMAT_TABLE, *_V6_INDEXES, _UPDATE_TABLE, *_V7_INDEXES)
 )
 
 # Configuration every new workspace starts with (the user can edit all of it). Never organisational data.
@@ -390,6 +406,7 @@ _UPGRADES = {
             (json.dumps(logic.DEFAULT_URGENCY), _URGENCY_V5),
         ),
     ),
+    7: (_UPDATE_TABLE, *_V7_INDEXES),  # the updates of a task and of its steps
 }
 
 

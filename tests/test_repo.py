@@ -1770,6 +1770,7 @@ def test_the_only_ways_to_delete_are_whole_tasks_and_items_of_the_lists(repo):
     assert [n for n in dir(repo) if n.startswith(("delete", "remove"))] == [
         "delete_item",
         "delete_tasks",
+        "delete_update",  # one update of a task (a free text with a day): no task, no step
         "remove_step_format",  # the row of a format of a default step: no task and no file
     ]
     assert "delete_archived_tasks" not in dir(repo)  # any task can be deleted, not only an archived one

@@ -90,7 +90,7 @@ def test_a_backup_says_its_name_its_tasks_its_version_and_the_date_of_the_file(s
     assert read_backup(str(backup)) == info  # a text path works too
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 4, 5, 6])
+@pytest.mark.parametrize("version", [1, 2, 3, 4, 5, 6, 7])
 def test_a_backup_of_every_older_version_is_read_and_its_version_is_reported(make_version_1, tmp_path, version):
     backup = old_backup(make_version_1, tmp_path, version, "מעבדה ישנה")
     before = snapshot(backup.parent)
@@ -336,7 +336,7 @@ def test_a_new_workspace_can_be_made_in_an_existing_empty_folder_and_a_filled_on
         check_new_workspace(str(tmp_path), "א:ב")
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 4, 5])
+@pytest.mark.parametrize("version", [1, 2, 3, 4, 5, 6])
 def test_an_older_backup_is_upgraded_when_the_restored_workspace_opens_and_the_old_state_is_kept(
     make_version_1, tmp_path, version
 ):

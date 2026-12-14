@@ -46,7 +46,7 @@ def test_app_data_is_redirected_away_from_the_real_profile(app_data):
 
 def test_new_database_has_our_identity(conn):
     assert conn.execute("PRAGMA application_id").fetchone()[0] == db.APPLICATION_ID == 0x52444D31
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == db.USER_VERSION == 6
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == db.USER_VERSION == 7
 
 
 def test_new_database_has_exactly_the_expected_tables(conn):
@@ -54,7 +54,7 @@ def test_new_database_has_exactly_the_expected_tables(conn):
     assert names == {
         "setting", "subject", "task_type", "priority", "status", "project",
         "subtopic", "person", "task_type_step", "task", "task_person", "task_step", "step_document",
-        "org_unit", "person_task_order", "type_step_format",
+        "org_unit", "person_task_order", "type_step_format", "task_update",
     }  # fmt: skip
 
 
@@ -804,6 +804,79 @@ def test_a_task_a_person_or_a_step_takes_its_order_and_formats_with_it(conn):
     conn.execute("DELETE FROM task_type_step WHERE id = ?", (step,))
     assert conn.execute("SELECT COUNT(*) FROM person_task_order").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM type_step_format").fetchone()[0] == 0
+
+
+@pytest.fixture
+def make_version_6(make_version_5):
+    """The path of a version-6 database: the version-5 one plus what version 6 added (so it stays version 6)."""
+    conn = sqlite3.connect(make_version_5)
+    for statement in db._UPGRADES[6]:
+        conn.execute(*statement) if isinstance(statement, tuple) else conn.execute(statement)
+    conn.execute("PRAGMA user_version = 6")
+    conn.commit()
+    conn.close()
+    return make_version_5
+
+
+def test_upgrading_version_6_adds_the_updates_and_keeps_every_row(make_version_6, tmp_path):
+    db.create_database(tmp_path / "new.db", "חדשה")
+    new, old = db.connect(tmp_path / "new.db"), db.connect(make_version_6)
+    try:
+        task = add_task(old)
+        step = old.execute("INSERT INTO task_step (task_id, position, title, done) VALUES (?, 1, 'שלב', 1)", (task,)).lastrowid
+        old.commit()
+        assert old.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert "task_update" not in table_shapes(old)
+        assert db.upgrade(old) is True
+        assert old.execute("PRAGMA user_version").fetchone()[0] == db.USER_VERSION
+        assert table_shapes(old) == table_shapes(new)  # the same columns, keys, delete rules and indexes
+        assert table_shapes(old)["task_update"][2] == {"task_update_task", "task_update_step"}
+        assert old.execute("SELECT COUNT(*) FROM task_update").fetchone()[0] == 0
+        assert tuple(old.execute("SELECT task_id, title, done FROM task_step WHERE id = ?", (step,)).fetchone()) == (task, "שלב", 1)
+        assert old.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert old.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert db.upgrade(old) is False
+    finally:
+        old.close()
+        new.close()
+
+
+@pytest.mark.parametrize("made", ["new", "upgraded"])
+def test_an_update_refuses_what_it_must_and_follows_its_task_and_step(made, conn, make_version_6):
+    target = conn if made == "new" else db.connect(make_version_6)
+    try:
+        db.upgrade(target)
+        assert target.execute("PRAGMA foreign_keys").fetchone()[0] == 1  # without it nothing below would be enforced
+        task, other = add_task(target), add_task(target)
+        step = target.execute("INSERT INTO task_step (task_id, position, title) VALUES (?, 1, 'שלב')", (task,)).lastrowid
+        insert = "INSERT INTO task_update (task_id, step_id, day, text, created_at) VALUES (?, ?, ?, ?, 'x')"
+        target.execute(insert, (task, None, "2026-12-14", "על המשימה"))  # fine
+        target.execute(insert, (task, step, "2027-01-01", "על השלב"))  # fine, a day to come too
+        for values in (
+            (999, None, "2026-12-14", "x"),  # no such task
+            (None, None, "2026-12-14", "x"),  # an update of nothing
+            (task, 999, "2026-12-14", "x"),  # no such step
+            (task, None, "מחר", "x"),  # not a date
+            (task, None, "2026-02-30", "x"),
+            (task, None, None, "x"),  # a day is required
+            (task, None, "2026-12-14", "  "),  # a text is required
+            (task, None, "2026-12-14", None),
+        ):
+            with pytest.raises(sqlite3.IntegrityError):
+                target.execute(insert, values)
+        with pytest.raises(sqlite3.IntegrityError):  # STRICT: a blob is not a text
+            target.execute(insert, (task, None, "2026-12-14", b"\x00"))
+        target.execute("DELETE FROM task_step WHERE id = ?", (step,))  # the update of a step stays, without the link
+        assert [tuple(r) for r in target.execute("SELECT step_id, text FROM task_update ORDER BY id")] == [
+            (None, "על המשימה"), (None, "על השלב")
+        ]
+        target.execute(insert, (other, None, "2026-12-14", "של האחרת"))
+        target.execute("DELETE FROM task WHERE id = ?", (task,))  # the updates of a task go with it
+        assert [r[0] for r in target.execute("SELECT text FROM task_update")] == ["של האחרת"]
+        assert target.execute("PRAGMA foreign_key_check").fetchall() == []
+    finally:
+        if target is not conn:
+            target.close()
 
 
 @pytest.mark.parametrize("made", ["new", "upgraded"])

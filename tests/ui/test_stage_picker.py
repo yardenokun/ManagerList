@@ -262,7 +262,9 @@ def test_the_project_dialog_fits_the_smallest_window(ctx, qtbot, picker):
 def test_no_stray_latin_letters_in_a_project_dialog(ctx, qtbot, latin_leftovers):
     dlg = project_dialog(ctx, qtbot)
     dlg.steps.list.setCurrentRow(3)
-    leftovers = [text.replace("Ctrl+Enter", "") for text in latin_leftovers(dlg)]  # the save shortcut is allowed
+    titles = {step["title"] for step in dlg.steps.steps()}  # the updates tab names the steps by their own titles
+    leftovers = [text.replace("Ctrl+Enter", "") for text in latin_leftovers(dlg) if text not in titles]
+    # (the save shortcut is allowed too)
     assert [text for text in leftovers if re.search("[A-Za-z]", text)] == []  # English only inside the "?"
 
 

@@ -2,8 +2,8 @@
 
 **מנהל-יסט** (manager + list) is a small, local, offline task and project manager for general use, not only for research.
 Hebrew-only, right-to-left, Windows desktop. Its data stays on this computer and it never connects to the internet.
-**Version 1.1.0.** One program file (`Manager-ist.exe`) or, from the same build, the same program as a folder in
-`Manager-ist.zip` (see "Version 1.1.0" and "Version 1.0.0" below); no installation, no Python, no database software. (The Python package in the source is
+**Version 1.1.1.** One program file (`Manager-ist.exe`) or, from the same build, the same program as a folder in
+`Manager-ist.zip` (see "Version 1.1.1", "Version 1.1.0" and "Version 1.0.0" below); no installation, no Python, no database software. (The Python package in the source is
 `manager_ist`; the list of recent workspaces is kept in `%LOCALAPPDATA%\Manager-ist`.)
 
 **Status: Phase 1 (clean restart) is implemented and closed. The next phase (shared team board, import, templates, Word
@@ -212,6 +212,27 @@ table below.
   every open task due today or earlier (or with an open step due then), filled up to 5 with the next most urgent ones, in the
   order of "משימות דחופות". Without a login an "אני" field limits it to the tasks of one person (responsible or participant);
   with a login it is that user. The three preferences are in `workspace.json`.
+
+## Updates of a task (requested 2026-12-14, version 1.1.1)
+
+To follow a task without adding a new task for every piece of news, every saved task has a tab **"עדכונים"** in its form: a journal
+of updates, each a line of text with a date. An update belongs to **the whole task** or to **one of its steps** (a step is the
+sub-task; the steps that run in parallel each have their own updates). Choose "שייך ל" and the day (today at first), write, and press
+Enter or "הוספה". It is **not the status** of the task (that stays a fixed list: an update never changes it).
+
+- **"לפי תאריך"**: one table, the newest day first, with the step each update belongs to.
+- **"לפי שלב"**: the same updates grouped: the whole task, then every step in order, also a step with no update, each with its number of
+  updates and the latest day, so the steps that run in parallel can be compared at a glance. "הצג" narrows both views to one step.
+- A row is edited by a double click or Enter (or the right mouse button, "עריכה..."); "מחיקה..." and the Delete key ask first,
+  and the answer that is chosen by default is "ביטול".
+- Selecting a step in the list of steps makes "שייך ל" point at it.
+- **An update is stored at once**, even if the form is then cancelled (a tip on "הוספה" says so); a task that is not saved yet takes
+  updates only after its first save. Renaming or moving a step keeps its updates; a step that is removed leaves its updates in the
+  task as "<title> (שלב שהוסר)": nothing is deleted with a step. Deleting a task deletes its updates (the question says so).
+- The tab title shows how many updates the task has: "עדכונים (7)".
+
+**Not in this version:** the updates are not in the Excel export, the import, the workspace workbook, the Outlook draft, the task
+table (no "last update" column) or the today window. Backups hold them (they are in the database).
 
 ## Version 1.1.0: what is new, compatibility and the files
 
