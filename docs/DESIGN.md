@@ -51,7 +51,7 @@ manager_ist/
   repo.py                     class Repo: all SQL
   workspace.py                workspace folder, backups, recents, path warnings
   excel.py                    xlsx export / workbook refresh / import parsing; the task-list template
-  mailing.py                  the Outlook drafts: the text and HTML of a message, and the .eml writer (no Qt; section 6a)
+  assignment_text.py          the plain-text "הודעה להעתקה" for handing a task over: one task, several, or the today window (no Qt; section 6a)
   report.py                   the personal report: a person's open tasks, their order, the Excel file (no Qt; section 6)
   org.py                      the organisational tree, the users with their personal codes, the recovery key, the login lockout and
                               which tasks a user is shown (no Qt; section 11)
@@ -77,7 +77,7 @@ manager_ist/
   ui/settings_lists.py        the list editors the settings sections are made of
   ui/settings_ranks.py        the section "דרגות נותני משימה": one rank number per person (section 4, "Rank of the task giver")
   ui/excel_ui.py              import wizard, export/refresh dialogs, the "הוספת משימה" menu (new task / upload a list / template)
-  ui/mail_ui.py               "שמירת טיוטה ל־Outlook...": asks where to save, writes the draft in a worker thread, never opens it (6a)
+  ui/assignment_dialog.py      "הכנת הודעה להעתקה...": a read-only box with the text and a "העתקה ללוח" button (6a)
   ui/person_report.py         the window "דוח משימות לאדם": table with drag-to-reorder, saved order, Excel export (section 6)
   ui/probe_dialog.py          the "בדיקת תיקייה משותפת" dialog: runs probe.run in a worker thread (section 9)
   ui/today_dialog.py          TodayDialog: "משימות להיום" (non-modal, once a day, with the window's own switch and "me")
@@ -441,22 +441,19 @@ Network/sync paths: warn with a confirmation (default = cancel); never silently 
 - The steps column of an export lists the steps only (✓ before a done one): catalog folders and catalog entries are not
   exported, so an imported task has typed steps without a "?" explanation.
 
-## 6a. Outlook drafts (`mailing.py` + `ui/mail_ui.py`) and restore from a backup
-- "שמירת טיוטה ל־Outlook..." (context menu of the task table; `mail_ui.send_tasks_dialog(ctx, parent, rows)`, and
-  `send_today_dialog(ctx, parent, due, fillers, day)` for the list of today) asks where to save (`widgets.pick_save_file`,
-  proposing `<title>.eml`) and writes a draft as an RFC 5322 `.eml` file with `X-Unsent: 1` and an empty `To:` there, in a
-  worker thread, through `<file>.partial` renamed over the target (the save dialog already asked about replacing it). **The
-  program never opens the file** (the owner's decision of 2026-12-14, version 1.1.2; 1.1.0 and 1.1.1 wrote it into the temp
-  folder and opened it with `QDesktopServices.openUrl`, which no longer exists in the code): a box says where it is and that
-  nothing was sent or opened, with "פתיחת התיקייה" (`widgets.open_folder_in_explorer`, which shows the folder that holds a
-  file) and "סגירה"; the user opens the file himself, which normally shows it in Outlook as a draft to complete and send. No
-  COM, no `mailto:`, no network or process code: `mailing.py` is plain functions that write the
-  bytes by hand (UTF-8 subject as RFC 2047 encoded words of at most 75 characters, `multipart/mixed` holding
-  `multipart/alternative` (plain text + HTML with `dir="rtl"`) and the Excel attachment, all base64, CRLF line ends).
-  The attachment is the same workbook as "ייצוא ל־Excel...", built in memory (`excel.tasks_workbook_bytes`). The program
-  never deletes a draft (the user chose where it is). The format was checked with a strict parser of our own and with the
-  standard library `email` package in the tests; **opening the draft in a real Outlook was NOT verified** (none was
-  available), so check it on a PC that has Outlook.
+## 6a. The assignment text (`assignment_text.py` + `ui/assignment_dialog.py`) and restore from a backup
+- "הכנת הודעה להעתקה..." (context menu of the task table, `tasks_page.show_assignment_text`; the same button in the
+  "today" window) builds a short, plain Hebrew text — greeting, the task's title, its real steps numbered, who gave it,
+  its due date, and a closing — and shows it in a read-only box (`assignment_dialog._TextDialog`) with "העתקה ללוח"
+  (copies it to the Qt clipboard, `QApplication.clipboard().setText`) and "סגירה". Several tasks share one greeting and
+  closing, each task's block separated by a rule line; the today window lists the tasks due today or overdue, then the
+  other important ones, each as its own block. A fact a task does not have (no steps, no issuer, no due date) is left
+  out rather than shown empty. **The program writes no file, opens nothing, and sends nothing**: `assignment_text.py` is
+  pure string functions from data already in memory to text, with no Qt, no sqlite, no network. This replaces, in
+  version 1.1.3, the Outlook `.eml` draft of 1.1.0–1.1.2 (`mailing.py` + `ui/mail_ui.py`, removed): the owner's own
+  suspicion, after the import gate rejected 1.1.0 and 1.1.1, was that the hand-built MIME/`.eml` writer was the feature
+  most likely to trip a corporate scanner, so rather than only stop it opening the file (1.1.2), the whole file-writing,
+  email-shaped approach is gone, and the user pastes the text himself wherever it is needed.
 - Restore from a backup (launcher tile "שחזור מגיבוי..." -> `launcher.RestoreDialog`): pick a `.db` backup (the dialog
   starts in the `backups` folder of the last workspace, computed from the remembered text only after the click), the
   dialog shows the name, the number of tasks, the file date and the schema version when it is older; then the parent
@@ -832,7 +829,7 @@ that treats a saved id that is no longer among the active people as "no one" and
   and the due date of the next step when it is today or earlier; the fillers come after a separator row, muted. Without a login
   there is an "אני" combo (the active people, blank = everyone) that writes `me_id`; with a login `ctx.me_person_id()` is "me"
   and the combo is hidden; a saved id that is not among the active people is "no one". The check box "להציג חלון זה בכל
-  פתיחה..." writes `today_enabled`; "שמירת טיוטה ל־Outlook" calls `mail_ui.send_today_dialog`. `tests/ui/conftest.py` sets
+  פתיחה..." writes `today_enabled`; "הכנת הודעה להעתקה" calls `assignment_dialog.show_today_text`. `tests/ui/conftest.py` sets
   `main_window.TODAY_DELAY_MS` to a huge value for every UI test, so a test window never shows it by itself. The day is
   recorded per workspace, not per user: after `switch_user` the window is not shown again the same day (and `switch_user`
   closes a window that is open, so nothing of the user who leaves stays in view). The settings section "משימות להיום"
@@ -939,7 +936,7 @@ recurring tasks, the organisation view, Excel and reports all assume a flat list
   no updates and takes none ("אפשר להוסיף עדכונים אחרי שמירת המשימה"). The tab shows the steps the form has now, so a rename not
   saved yet shows in the tab.
 - *Not built (deliberately, version 1.1.1 is small):* updates are not in the Excel export or import, the workspace workbook, the
-  Outlook draft, the task table (no "last update" column) or the today window; so a journal write calls `Repo._write(notify=False)`:
+  assignment text, the task table (no "last update" column) or the today window; so a journal write calls `Repo._write(notify=False)`:
   `on_change` is not called (no page refresh, the Excel workbook is not marked stale), but `dirty` is set (the backup at close
   still happens). A later feature that shows updates somewhere must switch that on. A task's deletion question names them
   ("המחיקה כוללת את השלבים, את העדכונים ..."). Backups hold them (they are in the database).

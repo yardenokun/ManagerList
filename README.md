@@ -2,8 +2,8 @@
 
 **מנהל-יסט** (manager + list) is a small, local, offline task and project manager for general use, not only for research.
 Hebrew-only, right-to-left, Windows desktop. Its data stays on this computer and it never connects to the internet.
-**Version 1.1.1.** One program file (`Manager-ist.exe`) or, from the same build, the same program as a folder in
-`Manager-ist.zip` (see "Version 1.1.1", "Version 1.1.0" and "Version 1.0.0" below); no installation, no Python, no database software. (The Python package in the source is
+**Version 1.1.3.** One program file (`Manager-ist.exe`) or, from the same build, the same program as a folder in
+`Manager-ist.zip` (see "Version 1.1.3", "Version 1.1.2", "Version 1.1.1", "Version 1.1.0" and "Version 1.0.0" below); no installation, no Python, no database software. (The Python package in the source is
 `manager_ist`; the list of recent workspaces is kept in `%LOCALAPPDATA%\Manager-ist`.)
 
 **Status: Phase 1 (clean restart) is implemented and closed. The next phase (shared team board, import, templates, Word
@@ -166,9 +166,10 @@ Design and contract: [docs/DESIGN.md](docs/DESIGN.md).
 
 Screenshots (fictional demo data) are in [docs/screenshots](docs/screenshots) (`task_dialog_project_new.png`,
 `task_dialog_project.png` and `stage_picker.png` show an engineering project; `task_dialog_folders_box.png` the box that
-makes the folders, `folders_preview.png` the preview shown before anything is made, `add_task_menu.png` the add menu).
-They were taken before the task form was reordered and the project, notes and date-received fields were removed, so the
-screenshots of the task dialog and of the lists are out of date until they are made again.
+makes the folders, `folders_preview.png` the preview shown before anything is made, `add_task_menu.png` the add menu;
+`assignment_dialog_1366.png`, version 1.1.3, the box of "הכנת הודעה להעתקה"). Most were taken before the task form was
+reordered and the project, notes and date-received fields were removed, so the screenshots of the task dialog and of the
+lists are out of date until they are made again.
 
 ## Shared-folder probe (stage 1.0 of the next phase)
 
@@ -231,8 +232,56 @@ Enter or "הוספה". It is **not the status** of the task (that stays a fixed 
   task as "<title> (שלב שהוסר)": nothing is deleted with a step. Deleting a task deletes its updates (the question says so).
 - The tab title shows how many updates the task has: "עדכונים (7)".
 
-**Not in this version:** the updates are not in the Excel export, the import, the workspace workbook, the Outlook draft, the task
+**Not in this version:** the updates are not in the Excel export, the import, the workspace workbook, the assignment text, the task
 table (no "last update" column) or the today window. Backups hold them (they are in the database).
+
+## Version 1.1.3: the Outlook draft is gone, replaced by a message to copy (2026-12-15)
+
+**What is new since 1.1.2, on the owner's decision.** The owner suspected that the import gate's rejection of 1.1.0 and 1.1.1
+(see "The owner's import gate..." below) was not about opening a file at all, but about the hand-built `.eml`/MIME draft
+itself (base64, `X-Unsent`, encoded-word headers) — the kind of thing a mail-shaped file is built to trigger a scanner on.
+So rather than only stop the program from opening that file (1.1.2), the whole feature is removed. It is **not** based on
+any detection result (none is known here) and it is **not** a promise that the gate will accept the file.
+
+- *Removed from the code entirely:* `manager_ist/mailing.py` and `manager_ist/ui/mail_ui.py` (294 and 94 lines): the MIME
+  building, the `X-Unsent` header, the base64 attachment, the `.eml` file, the save dialog for it. Nothing in the program
+  writes a file of this kind any more, in any path.
+- *Instead:* "הכנת הודעה להעתקה..." (same places in the menu and the "today" window) builds a short plain Hebrew text —
+  greeting, the task's title, its steps numbered, who gave it, its due date, a closing — in `manager_ist/assignment_text.py`
+  (pure string functions, no Qt, no sqlite, no file, no network) and shows it in a read-only box
+  (`manager_ist/ui/assignment_dialog.py`) with "העתקה ללוח" (copies to the clipboard, `QApplication.clipboard().setText`)
+  and "סגירה". A fact a task does not have is left out rather than shown empty.
+- *Checked after the change (in the source):* no `mailto:`, no `email`/`smtplib` import, no `base64`, no `multipart`
+  anywhere in `manager_ist` (the whole-codebase forbidden-import sweep and a word search both confirm it); the box's own
+  code has no file-opening or file-writing call of any kind.
+- **Not changed:** the database schema (7), the runtime components (Python, Qt, the libraries), the build tools.
+
+**Compatibility:** the database is still schema 7, so a workspace of 1.1.2 opens in 1.1.3 and the other way round with no
+upgrade. The release branch `release-1.1.3` holds exactly the two files below and `SHA256SUMS.txt`; the branches
+`release-1.1.2`, `release-1.1.1`, `release-1.1.0`, `release-1.0.0` and the tag `v1.0.0` are unchanged.
+
+```
+cd090f40c7c126707ae58ba0b20060464e17fdadc10007f768497c25091967ef *Manager-ist.exe   (25,493,282 bytes)
+bbb3de2129cb274515790e84ebc8123704aa536824be8ccad0c13e0700f8ee6c *Manager-ist.zip   (25,346,976 bytes)
+```
+
+**What was run on this build (2026-12-15, the build PC only):**
+
+| Check | Result |
+|---|---|
+| Tests | 60 files, every file run on its own (one run of the whole suite takes too long here): all passed. One exception while running them four-at-a-time to sweep faster: `tests/ui/test_folders_flow.py` crashed once with a fatal error unrelated to this change (code this version did not touch), then passed completely alone — the same kind of one-off crash seen before with `tests/ui/test_task_dialog.py` in the 1.1.2 round; the cause was not found |
+| `ruff check .` | clean |
+| `build.bat fast` | bundle audit OK (46 of 46 modules of `manager_ist` inside, no network, subprocess or packer modules); self-test of `dist\Manager-ist.exe` passed |
+| Fresh unzipped copy of the zip, `PATH` with only the Windows folders, a fresh isolated profile | self-test passed, exit code 0 |
+| Fresh copy of the one-file exe, same isolated profile | self-test passed and wrote its result, exit code 0 (1.1.0, 1.1.1 and 1.1.2 each had a fresh copy exit 0 without writing the self-test result on this PC, where Avast Free runs; this run did write it, so the earlier silence is not a fixed rule either) |
+| Compared with 1.1.2 (the source tree) | 7 of our files differ: `manager_ist/__init__.py` (version string only), `manager_ist/ui/tasks_page.py` and `manager_ist/ui/today_dialog.py` (point at the new module); `manager_ist/mailing.py` and `manager_ist/ui/mail_ui.py` removed; `manager_ist/assignment_text.py` and `manager_ist/ui/assignment_dialog.py` added. No module of Python or of a library was added or removed; the module count of `manager_ist` stays 46 |
+| File properties | FileVersion and ProductVersion are 1.1.3 |
+| Inside the files | the exe, the zip and the unzipped folder were searched for the user name, the name of the project folder and of the build PC: nothing found |
+
+**Not verified:** the corporate antivirus and firewall (a new hash needs a new approval by IT), whether the import gate accepts this file, Windows 10 on a clean
+machine, an old PC (only a CPU cap was used for the old-hardware work), real network shares and a real mouse drag. The new
+dialog was looked at once on a real window (`docs/screenshots/assignment_dialog_1366.png`, fictional data) to check the
+Hebrew and the right-to-left layout; the tests answer the rest.
 
 ## Version 1.1.2: the program no longer opens files (2026-12-14)
 
@@ -508,7 +557,7 @@ manager_ist/db.py              SQLite schema and connection
 manager_ist/repo.py            all reads and writes; Hebrew UserError messages
 manager_ist/workspace.py       workspace folder, backups, recents, path warnings
 manager_ist/excel.py           workbook export / import (no Qt)
-manager_ist/mailing.py         the text, HTML and .eml file of an Outlook draft (no Qt)
+manager_ist/assignment_text.py the plain Hebrew text of "הכנת הודעה להעתקה", ready to copy and paste (no Qt)
 manager_ist/report.py          the personal report: a person's open tasks, their order, the Excel file (no Qt)
 manager_ist/catalog.py         the guide of a task type: stages, folders and their explanations (no Qt)
 manager_ist/folders.py         the numbered folders of a task, their explanation files, reading an existing project folder (no Qt)
@@ -539,16 +588,17 @@ came from, are not changed, and the program never replaces a database by itself.
 program and a backup made by a newer version of the program are refused with an explanation. A restored workspace has
 no Excel workbook until "רענון חוברת העבודה" is pressed.
 
-## Saving a draft message for Outlook
+## A message to copy, for handing a task over
 
-Right mouse button on a task (or tasks) in the task list > "שמירת טיוטה ל־Outlook..." (and the button of the "today" window). The
-program asks where to save the draft (a save dialog proposing the title of the task) and writes a draft message there: an `.eml` file
-with the task details in the text and the same tasks as an Excel file attached. **Since version 1.1.2 the program does not open it**
-(1.1.0 and 1.1.1 wrote it into the temp folder and asked Windows to open it): it says where the file is and offers "פתיחת התיקייה"; the
-user opens the file from its folder (a double click normally starts Outlook with the message as a draft). The draft has no recipient,
-so complete it and press send. The program itself sends nothing and does not connect to Outlook or to the network. **Not verified:**
-opening the draft in a real Outlook (none was available while building). The file holds the text of the tasks and an Excel workbook, and
-the program never deletes it, so save it in a folder you trust.
+Right mouse button on a task (or tasks) in the task list > "הכנת הודעה להעתקה..." (and the button of the "today" window). The
+program builds a short, plain Hebrew text — greeting, the task's title, its steps numbered, who gave it, its due date and a
+closing — and shows it in a read-only box with "העתקה ללוח" (copies the text to the clipboard) and "סגירה". A fact the task
+does not have (no steps, no issuer, no due date) is left out. Several tasks share one greeting and closing, separated by a
+rule line; the "today" window lists the tasks due today or overdue, then the other important ones. **The program writes no
+file, opens nothing and sends nothing**: paste the text yourself wherever it is needed (a chat, a mail program, anywhere
+else). Before version 1.1.3 this was a draft message saved as an `.eml` file for Outlook to open; it was removed because the
+owner suspected, after the import gate rejected 1.1.0 and 1.1.1, that this was the feature a corporate scanner was reacting
+to (see "Version 1.1.3" below).
 
 ## Known limitations (Phase 1)
 
@@ -582,7 +632,7 @@ the program never deletes it, so save it in a folder you trust.
   date on a status that is not "done"; a cell longer than 32,767 characters is cut when a workbook is written; a title or
   path with a lone surrogate character gives a raw error; two copies of the program on one workspace are not prevented.
   `Repo.set_type_steps` is kept only because the tests use it as a short way to set steps.
-- **Updates of a task (version 1.1.1):** they are not in the Excel export, the import, the workspace workbook, the Outlook draft, the task table
+- **Updates of a task (version 1.1.1):** they are not in the Excel export, the import, the workspace workbook, the assignment text, the task table
   or the today window; an update of a step that was removed stays with its title and cannot be moved back to "the whole task"; a step whose
   name is emptied is dropped on save without asking (its updates stay); the list of updates is about one and a half rows high on the
   smallest window; two copies of the program on one workspace are not prevented.
