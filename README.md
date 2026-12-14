@@ -266,6 +266,31 @@ two files below and `SHA256SUMS.txt`; `release-1.1.0`, `release-1.0.0` and the t
 **Not verified:** the corporate antivirus and firewall (a new hash needs a new approval by IT), Windows 10 on a clean machine, an old
 PC (only a CPU cap was used for the old-hardware work), a real Outlook, real network shares and a real mouse drag.
 
+## The owner's import gate and versions 1.1.0 and 1.1.1 (2026-12-14)
+
+The owner reported that the corporate import gate **accepted 1.0.0 and rejected both 1.1.0 and 1.1.1** ("it identified something"). Which
+product, which rule or which detection it was is **not known**: nobody here has the gate's report. What was measured on our own files
+(no detection engine was run against them, and nothing was uploaded anywhere):
+
+- Same tools in all three builds (PyInstaller 6.22, Python 3.12, PySide6 6.8.3). 109 of the 111 files inside the one-file exes are
+  **byte-identical** in 1.0.0 and 1.1.1 (Python, Qt, the libraries); the other two are `base_library.zip` (same members, same CRCs) and an
+  icon that was replaced by two others. The program-loader part of the exe (362,000 bytes) differs in 17 bytes: the build time stamp (twice),
+  the checksum and the version resource.
+- The only real difference is our own compiled code: 311 modules in 1.0.0, 327 in 1.1.1, the 16 new ones all ours. No module of the standard
+  library or of a library was added, and there is still no network, subprocess or e-mail module (the build checks that).
+- The new capabilities (all asked for by the owner) that a reviewer or a scanner might read as suspicious by themselves: the program
+  writes a `.eml` draft (header `X-Unsent: 1`, base64 attachment) into `%TEMP%` and asks Windows to open it; it opens a copy of a ready
+  format with the program Windows chose (43 program and script types are refused); it copies format files and makes folders; it restores
+  a backup into a new workspace; it keeps hashed personal codes and a recovery key. The table with the files and what each does and does
+  not do is in `docs/NOTE_FOR_IT.md`, which now also asks IT for the gate's report.
+
+**Nothing in the program was changed because of this**, on purpose: without the report any change would be a guess made to get past a
+security check, and tuning a build against scanners or against the gate (packing, obfuscating, splitting strings, hiding anything) is
+not something this project does (CLAUDE.md rule 12). The route is IT: send them `docs/NOTE_FOR_IT.md` and the public comparison
+`https://github.com/yardenokun/ManagerList/compare/v1.0.0...main`, and ask for the gate's report on the two rejected files. If it names a
+specific capability, that capability can be changed, or left out of a build, openly and for that reason. Until then 1.0.0 is the file that
+was accepted; a workspace that 1.1.x has upgraded cannot be opened by it. The hashes in the "Version 1.1.1" section above are unchanged.
+
 ## Version 1.1.0: what is new, compatibility and the files
 
 **What is new since 1.0.0** (all of `docs/OWNER_REQUESTS.md`, from main): the task form of the owner's list, recurring tasks (every N days,
@@ -510,6 +535,8 @@ draft in a real Outlook (none was available while building); files in the temp f
   or the today window; an update of a step that was removed stays with its title and cannot be moved back to "the whole task"; a step whose
   name is emptied is dropped on save without asking (its updates stay); the list of updates is about one and a half rows high on the
   smallest window; two copies of the program on one workspace are not prevented.
+- The draft file of "שליחת משימה ב־Outlook" (`Manager-ist-<date>-<number>.eml`) stays in `%TEMP%`: the program never deletes it, and it holds the
+  text of the tasks and the Excel workbook. (Seen while looking into the import gate; not changed.)
 - The pictures in `docs/screenshots` are from before version 1.1.0 and do not show the tab "עדכונים".
 
 - **Windows 10 on a clean machine is UNTESTED.** Development and all tests ran on Windows 11 x64 only.

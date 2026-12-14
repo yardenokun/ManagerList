@@ -40,3 +40,7 @@ which are built; on 2026-12-13 the owner asked directly for the list in `docs/OW
     on an old PC".
 11. Version 1.0.0 goes through a corporate firewall and antivirus: keep the one exe small, with no packer, and with no
     network-capable or process-spawning code inside it (`packaging/build_check.py` fails the build if one comes back).
+12. The owner's import gate rejected 1.1.0 and 1.1.1 (2026-12-14; 1.0.0 passed). Never tune the program or the build against
+    detection engines or that gate: no packers, obfuscation, string tricks, spoofed file data, no hunting for what a scanner
+    flags in order to hide it. IT's approval of the hash, and IT's report of the rejection, are the route (`docs/NOTE_FOR_IT.md`).
+    A change that makes a feature's real footprint smaller is fine when it stands on its own merits and is described openly there.
