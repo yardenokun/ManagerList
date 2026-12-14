@@ -1,8 +1,9 @@
 """A message draft as a file: written by hand, never sent.
 
 The program sends nothing. It writes an .eml file whose header `X-Unsent: 1` makes Outlook open it as a draft that
-the user can still edit (the To line is empty), and Windows opens that file; sending is the user's own click. So
-nothing here may reach a network or start a program, and the module must not import the standard `email` package
+the user can still edit (the To line is empty). The file is saved where the user chooses and the program never
+opens it: the user opens it himself, and sending is his own click. So nothing here may reach a network or start a
+program, and the module must not import the standard `email` package
 (it loads `socket`, which the zip form of the program does not have), `smtplib`, `quopri` or `mimetypes`: the
 message is written out line by line in plain ASCII (RFC 5322, 2045, 2047), every part in base64.
 

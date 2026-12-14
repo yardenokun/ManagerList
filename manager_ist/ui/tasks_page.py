@@ -232,7 +232,7 @@ class TasksPage(QWidget):
         excel_ui.export_selected_dialog(self.ctx, self, self._rows(ids))
 
     def send_by_mail(self, ids: list[int]) -> None:
-        """Prepares a message in Outlook with the tasks (nothing is sent: Outlook opens a draft)."""
+        """Saves a draft message for Outlook with the tasks, where the user chooses (nothing is sent or opened)."""
         from manager_ist.ui import mail_ui  # imported when needed; written as an import so that the build finds the module
         mail_ui.send_tasks_dialog(self.ctx, self, self._rows(ids))
 
@@ -368,7 +368,7 @@ class TasksPage(QWidget):
         folder.triggered.connect(lambda: self.open_folder(ids[0]))
         export = menu.addAction(icon("file-export"), "ייצוא ל־Excel...")
         export.triggered.connect(lambda: self.export_selected(ids))
-        mail = menu.addAction(icon("mail"), "שליחת משימה ב־Outlook...")
+        mail = menu.addAction(icon("mail"), "שמירת טיוטה ל־Outlook...")
         mail.setEnabled(bool(rows))
         mail.triggered.connect(lambda: self.send_by_mail(ids))
         return menu

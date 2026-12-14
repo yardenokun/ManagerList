@@ -77,6 +77,8 @@ FOLDERS = "תיקיות רוחביות"
 FOLDERS_NOTE = "לא נספרות בהתקדמות"
 NEW_STEP = "שלב חדש"
 UPDATES_STAY = "העדכונים של השלב, אם יש, יישארו במשימה עם שם השלב."
+SHOW_FILE_TEXT = "הצגת הקובץ בתיקייה"  # the file itself is never opened: Explorer shows the folder that holds it
+SHOW_FILES_TEXT = "הצגת קובץ בתיקייה"
 
 
 def _marker(name: str | None) -> QIcon:
@@ -580,8 +582,9 @@ class StepsEditor(QWidget):
 
     def _type_actions(self, menu: QMenu, item: QListWidgetItem) -> bool:
         """For a step made from a default step of the task type that has a folder name or formats: opens its folder
-        (when it is linked inside the folder of the task), opens a format (one action, or a list of them) and makes
-        its folder with the formats (`folder_requested`). Only what applies is added; True when something was."""
+        (when it is linked inside the folder of the task), shows the folder of a format (one action, or a list of
+        them; the file itself is never opened) and makes its folder with the formats (`folder_requested`). Only what
+        applies is added; True when something was."""
         row = self.type_rows.get(item.data(TYPE_STEP))
         if row is None or item.data(KIND) != "step" or not item.text().strip():
             return False
@@ -595,11 +598,15 @@ class StepsEditor(QWidget):
                  for f in row["formats"]]  # fmt: skip
         files = [(name, path) for name, path in files if path]
         if len(files) == 1:
-            menu.addAction(icon("file"), "פתיחת הקובץ").triggered.connect(lambda: widgets.open_file(self, files[0][1]))
+            menu.addAction(icon("file"), SHOW_FILE_TEXT).triggered.connect(
+                lambda: widgets.open_folder_in_explorer(self, files[0][1])
+            )
         elif files:
-            submenu = menu.addMenu(icon("file"), "פתיחת קובץ")
+            submenu = menu.addMenu(icon("file"), SHOW_FILES_TEXT)
             for name, path in files:
-                submenu.addAction(widgets.ltr(name)).triggered.connect(lambda _c=False, p=path: widgets.open_file(self, p))
+                submenu.addAction(widgets.ltr(name)).triggered.connect(
+                    lambda _c=False, p=path: widgets.open_folder_in_explorer(self, p)
+                )
         if folders.type_step_folder(row):
             index = [r for r in self._rows() if r.text().strip()].index(item)
             menu.addAction(icon("folder-plus"), "יצירת תיקייה עם הפורמטים...").triggered.connect(

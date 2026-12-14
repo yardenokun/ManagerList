@@ -1020,19 +1020,21 @@ def test_a_late_answer_that_says_why_it_failed_is_still_shown_after_the_still_wo
     assert UNAVAILABLE_TEXT in dialogs.texts("error")[1] and opened == []
 
 
-def test_open_file_opens_a_document_itself_and_only_shows_the_folder_of_anything_that_starts_a_program(
-    qtbot, monkeypatch, tmp_path
-):
+@pytest.mark.parametrize(
+    "name",
+    ["דוח.docx", "טיוטה.eml", "a.exe", "B.URL", "c.exe.", "d.docm", "e.Py", "f.diagcab", "g.search-ms", "noextension"],
+)
+def test_a_file_is_never_opened_itself_only_the_folder_that_holds_it(qtbot, monkeypatch, tmp_path, dialogs, name):
+    """Version 1.1.2: whatever the file is, Windows is asked for its folder, never for the file."""
     opened = fake_startfile(monkeypatch)
     monkeypatch.setattr(widgets, "_folder_status", lambda path: "file")  # the names need not exist on the disk
-    document = str(tmp_path / "דוח.docx")
-    widgets.open_file(None, document)
-    qtbot.waitUntil(lambda: len(opened) == 1, timeout=3000)
-    assert opened == [os.path.normpath(document)]
-    for number, name in enumerate(["a.exe", "B.URL", "c.exe.", "d.exe ", "e.Py", "f.chm", "g.PIF", "h.msc"], start=2):
-        widgets.open_file(None, str(tmp_path / name))
-        qtbot.waitUntil(lambda number=number: len(opened) == number, timeout=3000)
-        assert opened[-1] == str(tmp_path), name  # the folder is shown, the file is never started
+    widgets.open_folder_in_explorer(None, str(tmp_path / name))
+    qtbot.waitUntil(lambda: bool(opened), timeout=3000)
+    assert opened == [str(tmp_path)] and dialogs.calls == []
+
+
+def test_there_is_no_function_that_opens_a_file_itself():
+    assert not hasattr(widgets, "open_file") and not hasattr(widgets, "_PROGRAMS")
 
 
 def test_open_folder_startfile_failure_is_reported(qtbot, monkeypatch, tmp_path, dialogs):
@@ -1060,35 +1062,10 @@ def test_open_folder_with_a_closed_parent_shows_nothing(qtbot, monkeypatch, tmp_
     assert opened == [] and dialogs.calls == []
 
 
-def test_open_file_opens_the_file_itself(qtbot, monkeypatch, tmp_path, dialogs):
+def test_a_real_file_on_the_disk_gives_its_folder_too(qtbot, monkeypatch, tmp_path, dialogs):
     opened = fake_startfile(monkeypatch)
     document = tmp_path / "תבנית דוח.docx"
     document.write_text("x", encoding="utf-8")
-    widgets.open_file(None, str(document))
+    widgets.open_folder_in_explorer(None, str(document))
     qtbot.waitUntil(lambda: bool(opened), timeout=5000)
-    assert opened == [str(document)] and dialogs.calls == []
-
-
-def test_open_file_shows_a_folder_in_explorer(qtbot, monkeypatch, tmp_path, dialogs):
-    opened = fake_startfile(monkeypatch)
-    widgets.open_file(None, str(tmp_path))
-    qtbot.waitUntil(lambda: bool(opened), timeout=5000)
-    assert opened == [str(tmp_path)]
-
-
-@pytest.mark.parametrize("name", ["setup.exe", "RUN.BAT", "x.cmd", "x.ps1", "x.vbs", "x.js", "x.lnk", "x.msi"])
-def test_open_file_never_starts_a_program_or_a_script(qtbot, monkeypatch, tmp_path, dialogs, name):
-    opened = fake_startfile(monkeypatch)
-    program = tmp_path / name
-    program.write_text("x", encoding="utf-8")
-    widgets.open_file(None, str(program))
-    qtbot.waitUntil(lambda: bool(opened), timeout=5000)
-    assert opened == [str(tmp_path)]  # its folder is shown, it is not started
-
-
-def test_open_file_that_is_gone_says_so(qtbot, monkeypatch, tmp_path, dialogs):
-    opened = fake_startfile(monkeypatch)
-    dialogs.expect("error")
-    widgets.open_file(None, str(tmp_path / "נמחק.docx"))
-    qtbot.waitUntil(lambda: bool(dialogs.calls), timeout=5000)
-    assert "לא נמצאו" in dialogs.texts("error")[0] and opened == []
+    assert opened == [str(tmp_path)] and dialogs.calls == []

@@ -553,25 +553,10 @@ def open_folder_in_explorer(parent, path: str) -> None:
     the server or drive unavailable); any other failure is shown with its technical text; one that does not answer
     within 8 seconds gets a "still working" message and is not opened later (a late answer that says why it failed
     is still shown: that is the cause the user wants to know). Nothing here raises."""
-    _open(parent, path, itself=False)
+    _open(parent, path)
 
 
-def open_file(parent, path: str) -> None:
-    """Like `open_folder_in_explorer`, but a file is opened itself, with the program Windows has chosen for it (a
-    folder is shown in Explorer). Only for the copies of ready formats, which the program keeps in its own library:
-    a program or a script (`_PROGRAMS`) is never started, its folder is shown instead."""
-    _open(parent, path, itself=True)
-
-
-_PROGRAMS = (
-    ".exe", ".com", ".scr", ".pif", ".msi", ".msp", ".msc", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".vb",
-    ".js", ".jse", ".wsf", ".wsh", ".ws", ".sct", ".hta", ".lnk", ".url", ".scf", ".jar", ".reg", ".cpl", ".dll",
-    ".sys", ".ocx", ".xll", ".inf", ".chm", ".gadget", ".application", ".appref-ms", ".appx", ".msix",
-    ".diagcab", ".library-ms", ".search-ms", ".py", ".pyw",
-)  # what opening a file must never start
-
-
-def _open(parent, path: str, itself: bool) -> None:
+def _open(parent, path: str) -> None:
     timer = QTimer(parent)
     timer.setSingleShot(True)
     gave_up = False
@@ -590,10 +575,10 @@ def _open(parent, path: str, itself: bool) -> None:
             error(parent, _OPEN_FAILURES[status].format(path=ltr(path)))
         else:
             target = os.path.normpath(path)
-            if status == "file" and not (itself and not target.lower().rstrip(". ").endswith(_PROGRAMS)):
-                target = os.path.dirname(target)  # a document: the folder that holds it
+            if status == "file":
+                target = os.path.dirname(target)  # a document: the folder that holds it, the file is never opened
             try:
-                os.startfile(target)  # noqa: S606 - a folder the user chose, or a document of the formats library
+                os.startfile(target)  # noqa: S606 - always a folder
             except OSError as exc:
                 error(parent, f"לא ניתן לפתוח את התיקייה:\n{ltr(target)}", details=str(exc))
 

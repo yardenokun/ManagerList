@@ -232,7 +232,7 @@ def test_the_outlook_button_hands_the_two_lists_and_the_day_to_the_mail_module(c
     calls = []
     monkeypatch.setattr(mail_ui, "send_today_dialog", lambda *args: calls.append(args))
     dialog = window()
-    assert dialog.mail_button.text() == "הכנת הודעה ב־Outlook" and dialog.mail_button.isEnabled()
+    assert dialog.mail_button.text() == "שמירת טיוטה ל־Outlook" and dialog.mail_button.isEnabled()
     dialog.mail_button.click()
     (args,) = calls
     assert args[0] is ctx and args[1] is dialog and args[2] == dialog.due and args[3] == dialog.fillers

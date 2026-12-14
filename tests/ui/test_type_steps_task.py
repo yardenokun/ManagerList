@@ -493,8 +493,8 @@ def test_the_menu_of_a_step_offers_only_what_applies_to_it(ctx, qtbot, research)
     copy = ["העתק שלבי ברירת מחדל של סוג המשימה"]
     menus = [texts(dlg.steps.steps_menu(dlg.steps.list.item(row))) for row in range(4)]
     assert menus[0] == [*own, *copy] and menus[2] == [*own, *copy]
-    assert menus[1] == [*own, "פתיחת קובץ", MAKE_FOLDER, *copy]  # two formats: a list of them
-    assert menus[3] == [*own, "פתיחת הקובץ", MAKE_FOLDER, *copy]  # one format: the action itself
+    assert menus[1] == [*own, "הצגת קובץ בתיקייה", MAKE_FOLDER, *copy]  # two formats: a list of them
+    assert menus[3] == [*own, "הצגת הקובץ בתיקייה", MAKE_FOLDER, *copy]  # one format: the action itself
 
 
 def test_a_step_with_its_folder_linked_in_the_task_folder_can_open_it(ctx, qtbot, research, monkeypatch, base):
@@ -513,16 +513,18 @@ def test_a_step_with_its_folder_linked_in_the_task_folder_can_open_it(ctx, qtbot
     assert opened == [str(base / "חומרים")]
 
 
-def test_opening_a_format_from_the_menu_opens_the_copy_in_the_library(ctx, qtbot, research, monkeypatch):
+def test_a_format_in_the_menu_shows_the_folder_of_the_copy_in_the_library_and_is_never_opened(
+    ctx, qtbot, research, monkeypatch
+):
     dlg = new_dialog(ctx, qtbot)
     dlg.steps.set_steps([{"title": "כתיבת דוח", "type_step_id": research.ids[3]},
                          {"title": "איסוף חומר", "type_step_id": research.ids[1]}])  # fmt: skip
     opened = []
-    monkeypatch.setattr(widgets, "open_file", lambda parent, path: opened.append(path))
+    monkeypatch.setattr(widgets, "open_folder_in_explorer", lambda parent, path: opened.append(path))
     library = str(ctx.workspace.folder / "פורמטים")
-    trigger(dlg.steps.steps_menu(dlg.steps.list.item(0)), "פתיחת הקובץ")
+    trigger(dlg.steps.steps_menu(dlg.steps.list.item(0)), "הצגת הקובץ בתיקייה")
     menu = dlg.steps.steps_menu(dlg.steps.list.item(1))  # kept: the submenu goes with it
-    several = next(a for a in menu.actions() if a.text() == "פתיחת קובץ")  # kept: the submenu goes with the action
+    several = next(a for a in menu.actions() if a.text() == "הצגת קובץ בתיקייה")  # kept: the submenu goes with it
     submenu = several.menu()
     assert [a.text() for a in submenu.actions()] == [widgets.ltr("טופס איסוף.docx"), widgets.ltr("דוגמאות")]
     submenu.actions()[1].trigger()

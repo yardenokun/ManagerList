@@ -307,23 +307,24 @@ def test_a_format_that_cannot_be_copied_says_why_and_attaches_nothing(ctx, secti
     assert shown_error(section) and rows(ctx, type_id)[0]["formats"] == []
 
 
-def test_a_format_is_opened_by_a_double_click_or_from_its_menu(ctx, section, qtbot, research, monkeypatch):
+def test_a_double_click_or_the_menu_shows_the_folder_of_a_format_and_never_opens_the_file(
+    ctx, section, qtbot, research, monkeypatch
+):
     type_id, ids = research
     rel = "מחקר\\כתיבת דוח\\תבנית.docx"
     ctx.repo.add_step_format(ids[3], rel)
-    opened: list[tuple[str, str]] = []
-    monkeypatch.setattr(widgets, "open_file", lambda parent, path: opened.append(("file", path)))
-    monkeypatch.setattr(widgets, "open_folder_in_explorer", lambda parent, path: opened.append(("folder", path)))
+    opened: list[str] = []
+    monkeypatch.setattr(widgets, "open_folder_in_explorer", lambda parent, path: opened.append(path))
     show(section, qtbot)
     section.table.setCurrentCell(3, 0)
     section.formats.setCurrentRow(0)
     full = step_formats.format_path(ctx.workspace.folder, rel)
     section.formats.itemDoubleClicked.emit(section.formats.item(0))
-    section._open_format(folder=True)
-    assert opened == [("file", full), ("folder", full)]
+    section._open_format()
+    assert opened == [full, full] and not hasattr(widgets, "open_file")
 
 
-def test_the_menu_of_a_format_opens_the_file_its_folder_or_removes_it(ctx, section, qtbot, research, monkeypatch):
+def test_the_menu_of_a_format_opens_its_folder_or_removes_it(ctx, section, qtbot, research, monkeypatch):
     _type_id, ids = research
     ctx.repo.add_step_format(ids[3], "מחקר\\כתיבת דוח\\תבנית.docx")
     shown: list[list[str]] = []
@@ -336,7 +337,7 @@ def test_the_menu_of_a_format_opens_the_file_its_folder_or_removes_it(ctx, secti
     show(section, qtbot)
     section.table.setCurrentCell(3, 0)
     section._show_formats_menu(section.formats.visualItemRect(section.formats.item(0)).center())
-    assert shown == [["פתיחת הקובץ", "פתיחת התיקייה", "הסרת פורמט"]]
+    assert shown == [["פתיחת התיקייה", "הסרת פורמט"]]
     shown.clear()
     section._show_formats_menu(section.formats.viewport().rect().bottomRight())  # empty space: no menu
     assert shown == []
@@ -347,12 +348,12 @@ def test_a_path_that_is_not_clean_is_not_opened(ctx, section, qtbot, research, d
     ctx.repo.add_step_format(ids[3], "מחקר\\כתיבת דוח\\תבנית.docx")
     with ctx.repo.conn:
         ctx.repo.conn.execute("UPDATE type_step_format SET rel_path = ?", ("..\\..\\x.exe",))  # edited by hand
-    monkeypatch.setattr(widgets, "open_file", lambda *a: pytest.fail("opened a path outside the library"))
+    monkeypatch.setattr(widgets, "open_folder_in_explorer", lambda *a: pytest.fail("opened a path outside the library"))
     dialogs.expect("error")
     show(section, qtbot)
     section.table.setCurrentCell(3, 0)
     section.formats.setCurrentRow(0)
-    section._open_format(folder=False)
+    section._open_format()
     assert dialogs.texts("error") == ["נתיב הפורמט אינו תקין"]
 
 

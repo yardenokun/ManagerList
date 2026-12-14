@@ -94,6 +94,20 @@ def test_the_program_code_uses_nothing_that_needs_administrator_rights():
             assert word not in text, f"{path.name} mentions {word}"
 
 
+def test_the_program_opens_no_file_only_folders_through_one_call():
+    """Version 1.1.2: `os.startfile` is called in one place, `widgets._open`, which only ever gets a folder; the Qt
+    desktop services (which open a file by its default program) are not used anywhere."""
+    calls = []
+    for path in [*(ROOT / "manager_ist").rglob("*.py"), ROOT / "main.py"]:
+        text = path.read_text(encoding="utf-8")
+        assert "QDesktopServices" not in text and "openUrl" not in text, path.name
+        if "startfile" in text:
+            calls.append(path.name)
+    assert calls == ["widgets.py"]
+    widgets = (ROOT / "manager_ist" / "ui" / "widgets.py").read_text(encoding="utf-8")
+    assert widgets.count("os.startfile(") == 1 and "def open_file" not in widgets and "_PROGRAMS" not in widgets
+
+
 # What PyInstaller hands to the spec on Windows (destination names with backslashes), as far as it matters.
 KEPT = [
     ("PySide6\\plugins\\platforms\\qwindows.dll", "BINARY"),

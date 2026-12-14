@@ -91,7 +91,7 @@ class StepsSection(QWidget):
         self.formats.setAccessibleName("הפורמטים של השלב")
         self.formats.setLayoutDirection(Qt.LayoutDirection.LeftToRight)  # paths read from left to right
         self.formats.setTextElideMode(Qt.TextElideMode.ElideMiddle)
-        self.formats.itemDoubleClicked.connect(lambda _item: self._open_format(folder=False))
+        self.formats.itemDoubleClicked.connect(lambda _item: self._open_format())
         self.formats.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.formats.customContextMenuRequested.connect(self._show_formats_menu)
         self.formats.itemSelectionChanged.connect(self._update_buttons)
@@ -330,19 +330,19 @@ class StepsSection(QWidget):
             widgets.error(self, "נתיב הפורמט אינו תקין")
         return path
 
-    def _open_format(self, folder: bool) -> None:
-        """Opens the selected format (the file itself) or the folder that holds it."""
+    def _open_format(self) -> None:
+        """Opens the folder that holds the selected format (a format that is a folder: that folder). The file itself
+        is never opened."""
         if path := self._format_path():
-            (widgets.open_folder_in_explorer if folder else widgets.open_file)(self, path)
+            widgets.open_folder_in_explorer(self, path)
 
     def _show_formats_menu(self, pos) -> None:
-        """The menu of the right mouse button on a format: open it, open its folder, take it off the step."""
+        """The menu of the right mouse button on a format: open its folder, take it off the step."""
         if self.formats.itemAt(pos) is None:
             return
         self.formats.setCurrentItem(self.formats.itemAt(pos))
         menu = QMenu(self)
-        menu.addAction(icon("file"), "פתיחת הקובץ", lambda: self._open_format(folder=False))
-        menu.addAction(icon("folder-open"), "פתיחת התיקייה", lambda: self._open_format(folder=True))
+        menu.addAction(icon("folder-open"), "פתיחת התיקייה", self._open_format)
         menu.addSeparator()
         menu.addAction(icon("trash"), "הסרת פורמט", self._remove_format)
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)

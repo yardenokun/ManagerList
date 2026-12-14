@@ -6,7 +6,7 @@ the program: the user can work in the main window while it is open. What it list
 double click on a task opens it for editing.
 
 Below the table: a tick box that switches the window off (it is kept in the workspace preferences), "אני" (whose
-tasks are listed; hidden when a user is logged in, who is "me"), the button "הכנת הודעה ב־Outlook" and "סגירה". The
+tasks are listed; hidden when a user is logged in, who is "me"), the button "שמירת טיוטה ל־Outlook" and "סגירה". The
 same switch and the same "אני" are in the settings (`settings_today.py`), which can also open the window on demand;
 both places follow the preferences, so they never disagree.
 """
@@ -44,7 +44,7 @@ SWITCH_TEXT = "להציג חלון זה בכל פתיחה של סביבת העב
 OTHERS_TEXT = "משימות חשובות נוספות"
 NO_ONE = "ללא"
 ME_LABEL = "אני:"
-MAIL_TEXT = "הכנת הודעה ב־Outlook"
+MAIL_TEXT = "שמירת טיוטה ל־Outlook"
 NOTHING = "אין משימות להצגה"
 
 
@@ -241,7 +241,7 @@ class TodayDialog(QDialog):
             widgets.error(self, str(error))
 
     def _mail(self) -> None:
-        """Prepares a message in Outlook with the tasks of the window."""
+        """Saves a draft message for Outlook with the tasks of the window, where the user chooses."""
         from manager_ist.ui import mail_ui  # imported when needed; written as an import so that the build finds the module
 
         mail_ui.send_today_dialog(self.ctx, self, self.due, self.fillers, self.ctx.today())
