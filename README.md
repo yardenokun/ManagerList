@@ -2,8 +2,8 @@
 
 **מנהל-יסט** (manager + list) is a small, local, offline task and project manager for general use, not only for research.
 Hebrew-only, right-to-left, Windows desktop. Its data stays on this computer and it never connects to the internet.
-**Version 1.0.0.** One program file (`Manager-ist.exe`) or, from the same build, the same program as a folder in
-`Manager-ist.zip` (see "Version 1.0.0" below); no installation, no Python, no database software. (The Python package in the source is
+**Version 1.1.0.** One program file (`Manager-ist.exe`) or, from the same build, the same program as a folder in
+`Manager-ist.zip` (see "Version 1.1.0" and "Version 1.0.0" below); no installation, no Python, no database software. (The Python package in the source is
 `manager_ist`; the list of recent workspaces is kept in `%LOCALAPPDATA%\Manager-ist`.)
 
 **Status: Phase 1 (clean restart) is implemented and closed. The next phase (shared team board, import, templates, Word
@@ -213,6 +213,43 @@ table below.
   order of "משימות דחופות". Without a login an "אני" field limits it to the tasks of one person (responsible or participant);
   with a login it is that user. The three preferences are in `workspace.json`.
 
+## Version 1.1.0: what is new, compatibility and the files
+
+**What is new since 1.0.0** (all of `docs/OWNER_REQUESTS.md`, from main): the task form of the owner's list, recurring tasks (every N days,
+weeks, months or years, with the next cycle made by the program), dates for every step, the "today" window, task types with
+suggested steps and ready formats, the rank of the task giver and a personal report per person, deletions that ask first, an
+Outlook draft for a task, restoring a backup, and a local organisational tree with codes and a login (a view filter, not
+security). The independent review of the final state (six reviewers, then every finding checked by reading and by a test) was
+fixed before this build; what was left open is in "Known limitations".
+
+**Compatibility:** the database is schema 6. The first time 1.1.0 opens a workspace of an older version it asks, makes a copy
+`old-v<N>-...db` next to it and upgrades the workspace. **A workspace that 1.1.0 has upgraded cannot be opened by the 1.0.0 exe**
+(it says the file is newer). Keep the copy if the 1.0.0 exe is still needed.
+
+**The files** (`Manager-ist.exe` one file, `Manager-ist.zip` the same program as a folder; the release branch `release-1.1.0`
+holds exactly these two and `SHA256SUMS.txt`, and `release-1.0.0` is unchanged):
+
+```
+34a9d8a9ce2e2f95c657a2153469a602246bd46df6f136c6f86fe66c689c2c36 *Manager-ist.exe   (25,478,919 bytes)
+d7df3c2f7bae83213ebb496ab4329fadd1efec1f9600e5274c44a2a4ad0dbff3 *Manager-ist.zip   (25,332,580 bytes)
+```
+
+**What was run on this build (2026-12-14, the build PC only):**
+
+| Check | Result |
+|---|---|
+| Tests | 3739 tests in 56 files, every file run on its own on the final tree (a single run of the whole suite takes too long here); the last failures it found (a dialog 1 pixel too wide, three tests that still counted 13 settings sections, one that expected the old urgency rules) were fixed and the files touched afterwards were run again; all passed |
+| `ruff check .` | clean |
+| `build.bat fast` (skips the single-run suite) | bundle audit OK (45 of 45 modules of `manager_ist` inside, no network, subprocess or packer modules, `asInvoker`); self-test of `dist\Manager-ist.exe` passed (9 checks) and of the unzipped folder passed (9 checks) |
+| Fresh unzipped copy of the zip, `PATH` without Python | self-test passed, exit code 0, 6 s |
+| Fresh copy of the one-file exe | **not verified:** it exits with code 0 after 6 to 9 s and writes no self-test file. The 1.0.0 exe, copied fresh the same way as a control, did the same on this PC (Avast Free is running here, and the 1.0.0 notes already say it treats a fresh copy of the one-file exe differently); the same exe passed its self-test when `build.bat` started it from `dist\` |
+| File properties | FileVersion and ProductVersion are 1.1.0 |
+| Inside the files | the exe archive (all 327 modules) and the folder, the zip and its inner zips were searched for the user name, the name of the project folder and of the build PC: nothing found (the word "OneDrive" is in a message of the program) |
+
+**Not verified:** the corporate antivirus and firewall (a new hash needs a new approval by IT), Windows 10 on a clean machine, an old
+PC (only a CPU cap was used for the old-hardware work), a real Outlook, real network shares and a real mouse drag. Everything of
+the screens ran offscreen.
+
 ## Version 1.0.0: which file to use, antivirus and firewall
 
 **The computer it needs:** Windows 10 version 1809 or newer, or Windows 11, 64-bit, and 4 GB of RAM or more (the owner's target: new
@@ -285,7 +322,7 @@ files and their checksums.
 
 ## Verified status (what was actually run)
 
-All of this ran on one machine: Windows 11 Home x64, 16 GB (an Intel i5-11400H), 11 to 13 December 2026.
+This table is about the 1.0.0 build (the checks of 1.1.0 are in "Version 1.1.0" above). All of it ran on one machine: Windows 11 Home x64, 16 GB (an Intel i5-11400H), 11 to 13 December 2026.
 
 | Check | Result |
 |---|---|
@@ -404,6 +441,19 @@ draft in a real Outlook (none was available while building); files in the temp f
   nor the link of a step to the guide, so a task imported from Excel has plain steps without a "?". A step whose name is emptied is dropped when the task is saved,
   together with its links (the same as removing the step); the files themselves are never touched.
 - The tasks page has its own search box next to the one in the window header; both edit the same search text.
+- **Open points of the independent review of version 1.1.0 (not changed, the owner decides):** the rank of a task giver is set with a
+  number box in the settings, not by dragging (dragging exists only in a person's report); an automatic step makes its folder
+  after one combined question with a preview, not "by itself"; the default order of a personal report is the due date, then
+  the priority, then the rank; the organisational tree and the codes only filter what is shown (the branch heads of different
+  top units are not separated from each other, a successful login resets the lock-out count, and the recovery key cannot be
+  changed); moving a recurring task to the next cycle keeps its steps ticked, and marking a recurring task done ends the series
+  without a warning; copying a format or a folder from a slow share blocks the window until it ends (no progress, no cancel);
+  restoring a backup does not bring back the files of the formats (they are not in the backup: copy the `פורמטים` folder
+  from the original workspace); an Excel import drops the old columns of notes, project and receive date and a completion
+  date on a status that is not "done"; a cell longer than 32,767 characters is cut when a workbook is written; a title or
+  path with a lone surrogate character gives a raw error; two copies of the program on one workspace are not prevented.
+  `Repo.set_type_steps` is kept only because the tests use it as a short way to set steps.
+- The pictures in `docs/screenshots` are from before version 1.1.0.
 
 - **Windows 10 on a clean machine is UNTESTED.** Development and all tests ran on Windows 11 x64 only.
 - Hebrew texts were written by Claude. The owner (a native Hebrew speaker) reports wording problems as they
