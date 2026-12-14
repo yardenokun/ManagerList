@@ -234,6 +234,38 @@ Enter or "הוספה". It is **not the status** of the task (that stays a fixed 
 **Not in this version:** the updates are not in the Excel export, the import, the workspace workbook, the Outlook draft, the task
 table (no "last update" column) or the today window. Backups hold them (they are in the database).
 
+## Version 1.1.1: what is new, compatibility and the files
+
+**What is new since 1.1.0:** the journal of updates of a task and of its steps (the tab "עדכונים", see "Updates of a task" above). Nothing else
+changed for the user. For the program: schema 7 (the table `task_update`), and a task that is saved keeps the ids of its stored steps (before,
+every save made new ids), so that the updates stay with their steps.
+
+**Compatibility:** the database is schema 7. The first time 1.1.1 opens a workspace of an older version it asks, makes a copy
+`old-v<N>-...db` next to it and upgrades the workspace. **A workspace that 1.1.1 has upgraded cannot be opened by the 1.1.0 or the 1.0.0
+exe** (they say the file is newer). Keep the copy if an older exe is still needed. The release branch `release-1.1.1` holds exactly the
+two files below and `SHA256SUMS.txt`; `release-1.1.0`, `release-1.0.0` and the tag `v1.0.0` are unchanged.
+
+```
+447fd1ecd02a432400df2b5b958b0d3989f4b93c08e2a724f5448e49036a8659 *Manager-ist.exe   (25,503,160 bytes)
+68894a47df823e672512f32b81c803bf2cbc37b302e1b6083c3d563bc1e7034a *Manager-ist.zip   (25,357,107 bytes)
+```
+
+**What was run on this build (2026-12-14, the build PC only):**
+
+| Check | Result |
+|---|---|
+| Tests | 58 files (22 of the program, 36 of the screens), every file run on its own on the final tree (one run of the whole suite takes too long here); all passed except **one test that failed once**: `test_removing_a_document_unlinks_it_and_leaves_the_file` in `tests/ui/test_task_dialog.py` (PySide6 gave a wrong object for a menu action, in code that this version did not change). It passed three times alone and in a second run of the whole file (136 tests); **the cause was not found**, so it may come back |
+| `ruff check .` | clean |
+| `build.bat fast` (skips the single-run suite) | bundle audit OK (46 of 46 modules of `manager_ist` inside, no network, subprocess or packer modules); self-test of `dist\Manager-ist.exe` passed and of the unzipped folder passed (9 checks each) |
+| Fresh unzipped copy of the zip, `PATH` with only the Windows folders | self-test passed, exit code 0 |
+| Fresh copy of the one-file exe | self-test passed once, exit code 0. **Not verified as a rule:** the 1.1.0 and 1.0.0 exes, copied fresh the same way on this PC (Avast Free is running here), exited with code 0 without running the self-test, so one pass does not show that the antivirus will leave it alone |
+| File properties | FileVersion and ProductVersion are 1.1.1 |
+| Inside the files | the exe archive and the zip were searched for the user name, the name of the project folder and of the build PC: nothing found (the word "OneDrive" is in a message of the program) |
+| The new tab on a real window | looked at once on the real Windows platform with fictional data (right to left, the wide text box, both views); the final fixes after that look were checked offscreen only |
+
+**Not verified:** the corporate antivirus and firewall (a new hash needs a new approval by IT), Windows 10 on a clean machine, an old
+PC (only a CPU cap was used for the old-hardware work), a real Outlook, real network shares and a real mouse drag.
+
 ## Version 1.1.0: what is new, compatibility and the files
 
 **What is new since 1.0.0** (all of `docs/OWNER_REQUESTS.md`, from main): the task form of the owner's list, recurring tasks (every N days,
@@ -474,7 +506,11 @@ draft in a real Outlook (none was available while building); files in the temp f
   date on a status that is not "done"; a cell longer than 32,767 characters is cut when a workbook is written; a title or
   path with a lone surrogate character gives a raw error; two copies of the program on one workspace are not prevented.
   `Repo.set_type_steps` is kept only because the tests use it as a short way to set steps.
-- The pictures in `docs/screenshots` are from before version 1.1.0.
+- **Updates of a task (version 1.1.1):** they are not in the Excel export, the import, the workspace workbook, the Outlook draft, the task table
+  or the today window; an update of a step that was removed stays with its title and cannot be moved back to "the whole task"; a step whose
+  name is emptied is dropped on save without asking (its updates stay); the list of updates is about one and a half rows high on the
+  smallest window; two copies of the program on one workspace are not prevented.
+- The pictures in `docs/screenshots` are from before version 1.1.0 and do not show the tab "עדכונים".
 
 - **Windows 10 on a clean machine is UNTESTED.** Development and all tests ran on Windows 11 x64 only.
 - Hebrew texts were written by Claude. The owner (a native Hebrew speaker) reports wording problems as they
