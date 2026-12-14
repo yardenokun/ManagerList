@@ -6,7 +6,7 @@ the program: the user can work in the main window while it is open. What it list
 double click on a task opens it for editing.
 
 Below the table: a tick box that switches the window off (it is kept in the workspace preferences), "אני" (whose
-tasks are listed; hidden when a user is logged in, who is "me"), the button "שמירת טיוטה ל־Outlook" and "סגירה". The
+tasks are listed; hidden when a user is logged in, who is "me"), the button "הכנת הודעה להעתקה" and "סגירה". The
 same switch and the same "אני" are in the settings (`settings_today.py`), which can also open the window on demand;
 both places follow the preferences, so they never disagree.
 """
@@ -44,7 +44,7 @@ SWITCH_TEXT = "להציג חלון זה בכל פתיחה של סביבת העב
 OTHERS_TEXT = "משימות חשובות נוספות"
 NO_ONE = "ללא"
 ME_LABEL = "אני:"
-MAIL_TEXT = "שמירת טיוטה ל־Outlook"
+COPY_TEXT = "הכנת הודעה להעתקה"
 NOTHING = "אין משימות להצגה"
 
 
@@ -134,8 +134,8 @@ class TodayDialog(QDialog):
         self.me_label = labelled(ME_LABEL, self.me_combo)
         for widget in (self.me_label, self.me_combo):
             widget.setVisible(ctx.me_person_id() is None)  # a logged-in user is "me"
-        self.mail_button = QPushButton(icon("mail"), MAIL_TEXT)
-        self.mail_button.clicked.connect(self._mail)
+        self.copy_button = QPushButton(icon("copy"), COPY_TEXT)
+        self.copy_button.clicked.connect(self._show_assignment_text)
         self.close_button = QPushButton("סגירה")
         self.close_button.clicked.connect(self.close)
 
@@ -145,7 +145,7 @@ class TodayDialog(QDialog):
         options.addWidget(self.me_label)
         options.addWidget(self.me_combo)
         buttons = QHBoxLayout()
-        buttons.addWidget(self.mail_button)
+        buttons.addWidget(self.copy_button)
         buttons.addStretch(1)
         buttons.addWidget(self.close_button)
         layout = QVBoxLayout(self)
@@ -199,7 +199,7 @@ class TodayDialog(QDialog):
             self.table.setSpan(line, 0, 1, len(HEADERS))
             for offset, row in enumerate(self.fillers, start=1):
                 self._fill_row(line + offset, row, muted=True)
-        self.mail_button.setEnabled(bool(self.due or self.fillers))
+        self.copy_button.setEnabled(bool(self.due or self.fillers))
         owner = next((p["name"] for p in ctx.repo.list_people() if p["id"] == me), "")
         whose = f" של {owner}" if owner else ""
         self.status.setText(f"משימות{whose} שהגיע מועד היעד שלהן: {len(self.due)}" if self.due else NOTHING)
@@ -240,8 +240,8 @@ class TodayDialog(QDialog):
         except UserError as error:
             widgets.error(self, str(error))
 
-    def _mail(self) -> None:
-        """Saves a draft message for Outlook with the tasks of the window, where the user chooses."""
-        from manager_ist.ui import mail_ui  # imported when needed; written as an import so that the build finds the module
+    def _show_assignment_text(self) -> None:
+        """Shows the message of "הכנת הודעה להעתקה" with the tasks of the window, ready to copy."""
+        from manager_ist.ui import assignment_dialog  # imported when needed; written as an import so the build finds the module
 
-        mail_ui.send_today_dialog(self.ctx, self, self.due, self.fillers, self.ctx.today())
+        assignment_dialog.show_today_text(self.ctx, self, self.due, self.fillers, self.ctx.today())

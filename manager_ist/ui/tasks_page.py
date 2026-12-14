@@ -231,10 +231,10 @@ class TasksPage(QWidget):
         excel_ui = importlib.import_module("manager_ist.ui.excel_ui")
         excel_ui.export_selected_dialog(self.ctx, self, self._rows(ids))
 
-    def send_by_mail(self, ids: list[int]) -> None:
-        """Saves a draft message for Outlook with the tasks, where the user chooses (nothing is sent or opened)."""
-        from manager_ist.ui import mail_ui  # imported when needed; written as an import so that the build finds the module
-        mail_ui.send_tasks_dialog(self.ctx, self, self._rows(ids))
+    def show_assignment_text(self, ids: list[int]) -> None:
+        """Shows the message of "הכנת הודעה להעתקה..." with the tasks, ready to copy (nothing is sent or opened)."""
+        from manager_ist.ui import assignment_dialog  # imported when needed; written as an import so the build finds the module
+        assignment_dialog.show_tasks_text(self.ctx, self, self._rows(ids))
 
     def next_cycle(self, task_id: int) -> None:
         """"למחזור הבא": asks, then moves the due date of the recurring task one cycle on."""
@@ -368,7 +368,7 @@ class TasksPage(QWidget):
         folder.triggered.connect(lambda: self.open_folder(ids[0]))
         export = menu.addAction(icon("file-export"), "ייצוא ל־Excel...")
         export.triggered.connect(lambda: self.export_selected(ids))
-        mail = menu.addAction(icon("mail"), "שמירת טיוטה ל־Outlook...")
-        mail.setEnabled(bool(rows))
-        mail.triggered.connect(lambda: self.send_by_mail(ids))
+        assignment = menu.addAction(icon("copy"), "הכנת הודעה להעתקה...")
+        assignment.setEnabled(bool(rows))
+        assignment.triggered.connect(lambda: self.show_assignment_text(ids))
         return menu

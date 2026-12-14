@@ -548,7 +548,7 @@ def test_context_menu_of_one_task(ctx, three, qtbot, edits):
     menu = page._build_menu([three.plain])
     assert menu_texts(menu) == [
         "עריכה", "סימון כהושלמה", "העברה לארכיון", "מחיקה...", "פתיחת התיקייה המשויכת", "ייצוא ל־Excel...",
-        "שמירת טיוטה ל־Outlook...",
+        "הכנת הודעה להעתקה...",
     ]  # fmt: skip
     assert all(a.isEnabled() for a in menu.actions())  # it has a folder and is open
     action(menu, "עריכה").trigger()

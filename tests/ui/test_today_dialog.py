@@ -1,4 +1,4 @@
-"""The window "משימות להיום": what it lists, "me", the switch, the Outlook button, double click, opening once a day
+"""The window "משימות להיום": what it lists, "me", the switch, the "copy" button, double click, opening once a day
 and the way the main window opens it. Real repository and widgets; message boxes are patched (see conftest)."""
 
 from __future__ import annotations
@@ -126,7 +126,7 @@ def test_a_recurring_task_that_was_not_moved_on_is_listed_as_due(ctx, people, wi
 def test_with_no_open_task_there_is_nothing_to_show(ctx, window):
     dialog = window()
     assert dialog.table.rowCount() == 0 and dialog.status.text() == today_dialog.NOTHING
-    assert not dialog.mail_button.isEnabled()
+    assert not dialog.copy_button.isEnabled()
 
 
 def test_the_window_lists_again_when_the_data_changes(ctx, busy, window, qtbot):
@@ -226,14 +226,14 @@ def test_a_preference_that_cannot_be_written_is_said_not_lost_in_silence(ctx, bu
 # ------------------------------------------------------------------------------------------------ the buttons and the rows
 
 
-def test_the_outlook_button_hands_the_two_lists_and_the_day_to_the_mail_module(ctx, busy, window, monkeypatch):
-    from manager_ist.ui import mail_ui
+def test_the_copy_button_hands_the_two_lists_and_the_day_to_the_assignment_dialog_module(ctx, busy, window, monkeypatch):
+    from manager_ist.ui import assignment_dialog
 
     calls = []
-    monkeypatch.setattr(mail_ui, "send_today_dialog", lambda *args: calls.append(args))
+    monkeypatch.setattr(assignment_dialog, "show_today_text", lambda *args: calls.append(args))
     dialog = window()
-    assert dialog.mail_button.text() == "שמירת טיוטה ל־Outlook" and dialog.mail_button.isEnabled()
-    dialog.mail_button.click()
+    assert dialog.copy_button.text() == "הכנת הודעה להעתקה" and dialog.copy_button.isEnabled()
+    dialog.copy_button.click()
     (args,) = calls
     assert args[0] is ctx and args[1] is dialog and args[2] == dialog.due and args[3] == dialog.fillers
     assert args[4] == TODAY
