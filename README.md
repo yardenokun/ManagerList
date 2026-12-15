@@ -456,7 +456,7 @@ both files, only the zip, or neither. Before the real upload:
 downloads). Unzip it and open `Manager-ist.bat` (it starts `python\pythonw.exe app\main.py`; if `.bat` files are blocked, start
 that command from a shortcut). It holds the program as plain `.py` files (`app\`, compiled once, so a start compiles nothing),
 the official Python 3.12.10 "embeddable package" (`python\`) and the three libraries cut down to what the program loads
-(`libs\`: 627 files, 61 MB, 28 MB zipped). No Python needs to be installed. Every one of its 43 program files (`.exe`, `.dll`,
+(`libs\`: 482 files, 41 MB, in a 28 MB zip, version 1.1.3). No Python needs to be installed. Every one of its 43 program files (`.exe`, `.dll`,
 `.pyd`) carries a valid digital signature: 23 The Qt Company, 18 the Python Software Foundation, 2 Microsoft; nothing in it is
 unsigned except our own Python text. The sockets, TLS, asyncio, bz2 and lzma parts of the Python package are removed
 (`DROP_FROM_PYTHON`). Checked on the build PC (unzipped fresh, no Python on `PATH`): the self-test passes (9 checks), the window
